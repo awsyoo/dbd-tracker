@@ -1,4 +1,5 @@
 import sqlite3
+from contextlib import closing
 import tempfile
 import unittest
 from pathlib import Path
@@ -45,7 +46,7 @@ class PerkHistoryTests(unittest.TestCase):
             build=next(r for r in tabs["Билды"][1:] if r[0]=="Выживший" and r[6]==2)
             self.assertEqual(build[8],2/3)
             self.assertNotIn("Lara Croft",{r[0] for r in tabs["Игроки"][1:]})
-            with sqlite3.connect(s.path) as db:
+            with closing(sqlite3.connect(s.path)) as db, db:
                 self.assertEqual(db.execute("SELECT nickname FROM encounters WHERE status='anonymous'").fetchone()[0],"")
 
     def test_repeat_improves_unknown_without_duplicates(self):

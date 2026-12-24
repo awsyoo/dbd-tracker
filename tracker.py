@@ -13,6 +13,7 @@ import sqlite3
 import sys
 import threading
 import unicodedata
+from contextlib import closing
 from dataclasses import dataclass, asdict, replace
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -21,7 +22,7 @@ from typing import Optional
 import numpy as np
 from PIL import Image
 
-VERSION = "0.3.4"
+VERSION = "0.3.5"
 ROOT = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
 
 def choose_home(root=ROOT):
@@ -1707,7 +1708,7 @@ class Store:
     def __init__(self, path):
         self.path=Path(path)
         self.path.parent.mkdir(parents=True,exist_ok=True)
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             db.executescript("""
             PRAGMA journal_mode=WAL;
             CREATE TABLE IF NOT EXISTS matches(
@@ -1741,7 +1742,7 @@ class Store:
         known=dead+escapes+left
         result_data=(own.outcome if own.role=="survivor" else "unknown",dead if known else None,escapes if known else None,left if known else None,known)
         fingerprint=signature(rows)
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("PRAGMA foreign_keys=ON")
             result=db.execute("""INSERT OR IGNORE INTO matches(fingerprint,played_at,my_role,my_character,my_score,anonymous_count,bot_count,skipped_count,my_outcome,dead_count,escape_count,left_count,outcome_count,my_perks) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",(fingerprint,datetime.now().astimezone().isoformat(timespec="seconds"),own.role,own.character,own.score,sum(r.status=="anonymous" for r in rows),sum(r.status=="bot" for r in rows),sum(r.status=="skip" for r in rows),*result_data,json.dumps(own.perks,ensure_ascii=False)))
             if not result.rowcount:
@@ -1786,7 +1787,7 @@ class Store:
             return True
 
     def tables(self):
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             history=[Encounter(*r) for r in db.execute("""SELECT m.played_at,e.nickname,e.character,e.role,e.relation,m.my_role,m.my_character,e.score,m.id,e.outcome,e.status,e.slot,e.perks
              FROM encounters e JOIN matches m ON m.id=e.match_id ORDER BY m.id DESC,e.slot""")]
             matches=[MatchData(*r) for r in db.execute("""SELECT id,played_at,my_role,my_character,my_score,my_outcome,dead_count,escape_count,left_count,outcome_count,my_perks FROM matches ORDER BY id DESC""")]

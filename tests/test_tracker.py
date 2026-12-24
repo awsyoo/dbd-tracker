@@ -1,4 +1,5 @@
 import collections
+from contextlib import closing
 import json
 import os
 from pathlib import Path
@@ -88,14 +89,14 @@ class HistoryTests(unittest.TestCase):
             self.assertEqual(players["TestPeer"][1:3],[2,"Друг, Враг"])
             self.assertEqual(tabs["Моя статистика"][8][1],1)
             self.assertEqual(tabs["Моя статистика"][8][8],.5)
-            with sqlite3.connect(s.path) as db:
+            with closing(sqlite3.connect(s.path)) as db, db:
                 self.assertEqual(db.execute("SELECT COUNT(*) FROM encounters WHERE status<>'player' AND nickname<>''").fetchone()[0],0)
             s.export(Path(d)/"csv")
             self.assertTrue((Path(d)/"csv"/"Матчи.csv").exists())
     def test_legacy_migration_and_missing_seats(self):
         with tempfile.TemporaryDirectory() as d:
             p=Path(d)/"legacy.sqlite"
-            with sqlite3.connect(p) as db:
+            with closing(sqlite3.connect(p)) as db, db:
                 db.executescript("""
                 CREATE TABLE matches(id INTEGER PRIMARY KEY,fingerprint TEXT UNIQUE NOT NULL,played_at TEXT NOT NULL,my_role TEXT NOT NULL,my_character TEXT NOT NULL,my_score INTEGER NOT NULL,anonymous_count INTEGER NOT NULL,bot_count INTEGER NOT NULL,skipped_count INTEGER NOT NULL);
                 CREATE TABLE encounters(match_id INTEGER NOT NULL,slot INTEGER NOT NULL,nickname TEXT NOT NULL,nickname_key TEXT NOT NULL,character TEXT NOT NULL,role TEXT NOT NULL,relation TEXT NOT NULL,score INTEGER NOT NULL,PRIMARY KEY(match_id,slot));
@@ -130,6 +131,38 @@ def all_named_killer_rows():
 
 
 class RegressionTests(unittest.TestCase):
+    def test_store_closes_every_connection_even_on_error(self):
+        connect=sqlite3.connect
+        connections=[]
+        def track(*args, **kwargs):
+            db=connect(*args, **kwargs)
+            connections.append(db)
+            return db
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/"db.sqlite"
+            try:
+                with patch.object(tracker.sqlite3,"connect",side_effect=track):
+                    store=tracker.Store(path)
+                    self.assertTrue(store.add(rows(1),"TestSelf"))
+                    self.assertFalse(store.add(rows(1),"TestSelf"))
+                    store.tables()
+                    store.export(Path(d)/"csv")
+                    with closing(connect(path)) as db, db:
+                        db.execute("""CREATE TRIGGER fail_insert BEFORE INSERT ON encounters
+                                      BEGIN SELECT RAISE(ABORT,'test rollback'); END""")
+                    with self.assertRaises(sqlite3.IntegrityError):
+                        store.add(rows(2),"TestSelf")
+                    self.assertEqual(len(store.tables()["Матчи"]),2)
+                self.assertGreaterEqual(len(connections),7)
+                for db in connections:
+                    with self.assertRaises(sqlite3.ProgrammingError):
+                        db.execute("SELECT 1")
+            finally:
+                for db in connections:
+                    db.close()
+            # Windows refuses to unlink a database with a live SQLite handle.
+            path.unlink()
+
     def test_four_nicks_including_spaced_digits(self):
         with tempfile.TemporaryDirectory() as d:
             s = tracker.Store(Path(d) / "db.sqlite")
