@@ -121,7 +121,7 @@ class HistoryTests(unittest.TestCase):
 
 def all_named_killer_rows():
     result = rows(9, "killer")
-    for row, nickname in zip(result, ["TestPeer1", "2 0 2 7", "TestPeer3", "TestPeer4", "TestSelf"]):
+    for row, nickname in zip(result, ["TestPeer1", "1 2 3 4", "TestPeer3", "TestPeer4", "TestSelf"]):
         row.nickname = nickname
         row.status = "self" if nickname == "TestSelf" else "player"
         if row.role == "survivor":
@@ -139,9 +139,9 @@ class RegressionTests(unittest.TestCase):
             self.assertEqual(tabs["Матчи"][1][5:10], ["4K", 4, 0, "4/4", "4/4"])
             self.assertEqual(tabs["Матчи"][2][9], "2/4")
             encounters = [r[1] for r in tabs["Встречи"][1:] if r[8] == 2]
-            self.assertEqual(set(encounters), {"TestPeer1", "2 0 2 7", "TestPeer3", "TestPeer4"})
+            self.assertEqual(set(encounters), {"TestPeer1", "1 2 3 4", "TestPeer3", "TestPeer4"})
             self.assertEqual(len(encounters), 4)
-            self.assertIn("2 0 2 7", {r[0] for r in tabs["Игроки"][1:]})
+            self.assertIn("1 2 3 4", {r[0] for r in tabs["Игроки"][1:]})
 
     def test_migrate_existing_installation(self):
         with tempfile.TemporaryDirectory() as d:

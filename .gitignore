@@ -42,3 +42,11 @@ Thumbs.db
 .DS_Store
 
 perk-references.tmp
+
+# Backup and local tooling files.
+*.bak
+*.backup
+*.tmp
+*.credentials
+.idea/
+.vscode/
