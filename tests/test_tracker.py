@@ -46,6 +46,33 @@ class ConfigTests(unittest.TestCase):
             with self.assertRaises(ValueError):tracker.validate_settings({"my_nickname":"TestSelf","spreadsheet_id":"TestSheet","service_account_file":"nonexistent.json"},root)
 
 class HistoryTests(unittest.TestCase):
+    def test_role_tabs_partition_history_and_keep_original_ids(self):
+        with tempfile.TemporaryDirectory() as d:
+            store=tracker.Store(Path(d)/"db.sqlite")
+            survivor=rows(1)
+            survivor[0].perks=("Bond","Lithe","Adrenaline","Hyperfocus")
+            killer=rows(2,"killer")
+            killer[4].perks=("Spirit Fury","Rancor","No Way Out","Corrupt Intervention")
+            unknown=rows(3)
+            unknown[0].nickname="OtherPlayer"
+            unknown[0].status="player"
+            store.add(survivor,"TestSelf")
+            store.add(killer,"TestSelf")
+            store.add(unknown,"TestSelf")
+            tabs=store.tables()
+            all_rows=tabs["Матчи"]
+            surv=tabs["Матчи (выживший)"]
+            kill=tabs["Матчи (убийца)"]
+            self.assertEqual([row[0] for row in all_rows[1:]],[3,2,1])
+            self.assertEqual(surv,[all_rows[0],all_rows[3]])
+            self.assertEqual(kill,[all_rows[0],all_rows[2]])
+            self.assertEqual(all_rows[1][2],"Не определена")
+            self.assertEqual(surv[1][10:15],["Bond","Lithe","Adrenaline","Hyperfocus","4/4"])
+            self.assertEqual(kill[1][10:15],["Spirit Fury","Rancor","No Way Out","Corrupt Intervention","4/4"])
+            store.export(Path(d)/"csv")
+            self.assertTrue((Path(d)/"csv"/"Матчи (выживший).csv").exists())
+            self.assertTrue((Path(d)/"csv"/"Матчи (убийца).csv").exists())
+
     def test_anonymous_and_repeat(self):
         with tempfile.TemporaryDirectory() as d:
             s=tracker.Store(Path(d)/"db.sqlite")
@@ -151,6 +178,7 @@ class SheetsTests(unittest.TestCase):
             dates=s.tables()["Матчи"][1]
             # A native Sheets date serial must be accepted, but unrelated data must not.
             remote={"values":[["Матч","Дата"],[1,tracker.sheet_date(dates[1])]]}
+            alternate_remote=None
             class Response:
                 def __init__(self,value):self.value=value
                 def raise_for_status(self):pass
@@ -162,7 +190,10 @@ class SheetsTests(unittest.TestCase):
                 def __init__(self,*a):pass
                 def request(self,method,url,**kwargs):
                     calls.append((method,url,kwargs))
-                    return Response(remote if "/values/" in url else meta if method=="GET" else {})
+                    if "/values/" in url:
+                        from urllib.parse import unquote
+                        return Response(alternate_remote if alternate_remote is not None and "(убийца)" in unquote(url) else remote)
+                    return Response(meta if method=="GET" else {})
             mods={name:types.ModuleType(name) for name in ["google","google.oauth2","google.oauth2.service_account","google.auth","google.auth.transport","google.auth.transport.requests"]}
             mods["google.oauth2.service_account"].Credentials=Cred
             mods["google.auth.transport.requests"].AuthorizedSession=Session
@@ -176,10 +207,28 @@ class SheetsTests(unittest.TestCase):
                 self.assertEqual(updates[0]["range"]["endColumnIndex"], 15)
                 self.assertEqual(updates[0]["rows"][0]["values"][9]["userEnteredValue"]["stringValue"], "Ники других игроков")
                 self.assertEqual(updates[0]["rows"][1]["values"][9]["userEnteredValue"]["stringValue"], "4/4")
+                requests=calls[-1][2]["json"]["requests"]
+                created={q["addSheet"]["properties"]["title"]:q["addSheet"]["properties"] for q in requests if "addSheet" in q}
+                killer_id=created["DBD_Матчи (убийца)"]["sheetId"]
+                survivor_id=created["DBD_Матчи (выживший)"]["sheetId"]
+                self.assertNotEqual(killer_id,survivor_id)
+                self.assertTrue(any(q.get("updateSheetProperties",{}).get("properties",{}).get("hidden") is True for q in requests))
+                values={q["updateCells"]["range"]["sheetId"]:q["updateCells"]["rows"] for q in requests if "updateCells" in q}
+                self.assertEqual(len(values[killer_id]),2)
+                self.assertEqual(values[killer_id][1]["values"][0]["userEnteredValue"]["numberValue"],1)
+                self.assertEqual(len(values[survivor_id]),1)
+                self.assertIsInstance(values[killer_id][1]["values"][1]["userEnteredValue"]["numberValue"],float)
                 remote["values"].append([99,tracker.sheet_date(dates[1])])
                 calls.clear()
                 with self.assertRaisesRegex(ValueError,"отсутствующие"):tracker.sync_google(s,cfg)
                 self.assertEqual([x[0] for x in calls],["GET","GET"])
+                # A foreign match on either split sheet cannot be overwritten.
+                remote["values"].pop()
+                meta["sheets"].append({"properties":{"sheetId":2,"title":"DBD_Матчи (убийца)","gridProperties":{"rowCount":1000,"columnCount":15}}})
+                alternate_remote={"values":[["Матч","Дата"],[99,tracker.sheet_date(dates[1])]]}
+                calls.clear()
+                with self.assertRaisesRegex(ValueError,"отсутствующие"):tracker.sync_google(s,cfg)
+                self.assertEqual([x[0] for x in calls],["GET","GET","GET"])
 
 if __name__=="__main__":
     unittest.main()

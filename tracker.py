@@ -21,7 +21,7 @@ from typing import Optional
 import numpy as np
 from PIL import Image
 
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 ROOT = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
 
 def choose_home(root=ROOT):
@@ -388,6 +388,7 @@ Zanshin Tactics""".splitlines(),
 
 BOT = re.compile(r"\bBOT\b", re.I)
 ROLES = {"survivor": "Выживший", "killer": "Убийца", "unknown": "Не определена"}
+ROLE_MATCH_TABS = {"Матчи (выживший)": "survivor", "Матчи (убийца)": "killer"}
 RELATIONS = {"ally": "Друг", "opponent": "Враг", "unknown": "Не определено"}
 OUTCOMES = {"unknown": "Не определён", "escaped": "Побег", "dead": "Погиб", "left": "Выход"}
 STATUS = {"player": "Игрок", "self": "Я", "anonymous": "Аноним", "bot": "Бот", "skip": "Пропустить"}
@@ -1408,11 +1409,14 @@ class Store:
                 result=(1 if e.outcome=="escaped" else 0 if e.outcome=="dead" else None) if e.role=="survivor" else killer_result
                 perk_observations.append((e.role,e.relation,perks,e.date,result))
                 encounter_rows.append([local_datetime(e.date),e.display_nick,e.character,ROLES.get(e.role,"Не определена"),RELATIONS.get(e.relation,"Не определено"),ROLES.get(e.my_role,"Не определена"),e.my_character,e.score if e.score>=0 else "",e.match_id,OUTCOMES.get(e.outcome,"Не определён") if e.role=="survivor" else "",*perk_display(perks)])
+        match_header=["Матч","Дата","Моя роль","Мой персонаж","Мои очки","Мой итог","Погибло","Сбежало","Исходы выживших","Ники других игроков","Мой перк 1","Мой перк 2","Мой перк 3","Мой перк 4","Перки прочитаны"]
+        role_tables={name:[match_header.copy()]+[row for row in match_rows if row[2]==ROLES[role]] for name,role in ROLE_MATCH_TABS.items()}
         return {
             "Моя статистика":build_dashboard(matches),
             "Игроки":[["Ник","Матчей","Отношение","Первая встреча","Последняя встреча"]]+players,
             "Встречи":[["Дата","Ник","Персонаж","Роль игрока","Отношение","Моя роль","Мой персонаж","Очки","Матч","Исход игрока","Перк 1","Перк 2","Перк 3","Перк 4","Перки прочитаны"]]+encounter_rows,
-            "Матчи":[["Матч","Дата","Моя роль","Мой персонаж","Мои очки","Мой итог","Погибло","Сбежало","Исходы выживших","Ники других игроков","Мой перк 1","Мой перк 2","Мой перк 3","Мой перк 4","Перки прочитаны"]]+match_rows,
+            "Матчи":[match_header]+match_rows,
+            **role_tables,
             "Мои перки":perk_stats(perk_observations,True),
             "Перки":perk_stats(perk_observations,False),
             "Билды":build_stats(perk_observations)
@@ -1466,7 +1470,8 @@ MUTED_LIGHT=rgb(.92,.94,.96)
 STRIPE=rgb(.95,.97,.99)
 SEPARATOR=rgb(.74,.79,.86)
 
-TAB_COLORS={"Моя статистика":NAVY,"Игроки":FRIEND,"Встречи":SURVIVOR,"Матчи":KILLER,"Мои перки":KILLER,"Перки":SURVIVOR,"Билды":NAVY}
+TAB_COLORS={"Моя статистика":NAVY,"Игроки":FRIEND,"Встречи":SURVIVOR,"Матчи":MUTED,"Мои перки":KILLER,"Перки":SURVIVOR,"Билды":NAVY,
+            "Матчи (выживший)":SURVIVOR,"Матчи (убийца)":KILLER}
 
 def encounter_blocks(rows):
     """Consecutive ranges based on match ID, even when some IDs were skipped."""
@@ -1530,6 +1535,8 @@ def rule_signature(rule):
     return (values[0].get("userEnteredValue"),rng,bg,fg)
 
 def format_requests(name, sheet_id, rows, nrows, target_cols, existing_rules=()):
+    # Match views use the identical schema, date format and result rules.
+    name = "Матчи" if name in ROLE_MATCH_TABS else name
     count=len(rows);cols=max(map(len,rows))
     req=[]
     def grid(r0,r1,c0,c1):
@@ -1674,14 +1681,16 @@ def sync_google(store,cfg):
         response=session.request(method,url,timeout=30,**kw)
         response.raise_for_status()
         return response.json()
-    meta=call("GET",base,params={"fields":"sheets(properties(sheetId,title,index,gridProperties),conditionalFormats)"})
+    meta=call("GET",base,params={"fields":"sheets(properties(sheetId,title,index,hidden,gridProperties),conditionalFormats)"})
     existing={s["properties"]["title"]:s["properties"] for s in meta.get("sheets",[])}
     previous_rules={s["properties"]["sheetId"]:s.get("conditionalFormats",[]) for s in meta.get("sheets",[])}
     requests=[]
     # Do not erase an existing tracker history after reinstalling or pointing
     # a second installation at the same spreadsheet.
-    remote_tab=sheet_tab_name("Матчи")
-    if remote_tab in existing:
+    # Validate every existing match tab before writing; the legacy master is
+    # kept hidden and up to date, including any matches with an unknown role.
+    for remote_tab in (sheet_tab_name(name) for name in ("Матчи",*ROLE_MATCH_TABS)):
+        if remote_tab not in existing:continue
         from urllib.parse import quote
         a1="'"+remote_tab.replace("'","''")+"'!A:B"
         remote=call("GET",base+"/values/"+quote(a1,safe=""),params={"valueRenderOption":"UNFORMATTED_VALUE","dateTimeRenderOption":"SERIAL_NUMBER"}).get("values",[])
@@ -1716,11 +1725,11 @@ def sync_google(store,cfg):
             if not any(any(cell not in ("",None) for cell in row) for row in values):
                 requests.append({"updateSheetProperties":{"properties":{"sheetId":default["sheetId"],"title":dashboard,"index":0},"fields":"title,index"}})
                 existing[dashboard]={**default,"title":dashboard}
-    dates={"Игроки":{3,4},"Встречи":{0},"Матчи":{1}}
+    dates={"Игроки":{3,4},"Встречи":{0},"Матчи":{1},**{name:{1} for name in ROLE_MATCH_TABS}}
     for name,rows in tables.items():
         title=sheet_tab_name(name)
         cols=max(map(len,rows));count=len(rows)
-        old_cols={"Игроки":6,"Встречи":15,"Матчи":15}.get(name,cols)
+        old_cols={"Игроки":6,"Встречи":15,"Матчи":15,**{name:15 for name in ROLE_MATCH_TABS}}.get(name,cols)
         target_cols=max(cols,old_cols)
         frozen=0 if name==dashboard else 1
         if title not in existing:
@@ -1728,6 +1737,7 @@ def sync_google(store,cfg):
             nrows=max(1000,count);ncols=max(13,target_cols)
             prop={"sheetId":sheet_id,"title":title,"gridProperties":{"rowCount":nrows,"columnCount":ncols,"frozenRowCount":frozen,"hideGridlines":True},"tabColorStyle":{"rgbColor":TAB_COLORS[name]}}
             if name==dashboard:prop["index"]=0
+            if name=="Матчи":prop["hidden"]=True
             requests.append({"addSheet":{"properties":prop}})
         else:
             prop=existing[title];sheet_id=prop["sheetId"]
@@ -1737,6 +1747,8 @@ def sync_google(store,cfg):
             fields="gridProperties(rowCount,columnCount,frozenRowCount,hideGridlines),tabColorStyle"
             if name==dashboard:
                 new_prop["index"]=0;fields+=",index"
+            if name=="Матчи" or name in ROLE_MATCH_TABS:
+                new_prop["hidden"]=(name=="Матчи");fields+=",hidden"
             requests.append({"updateSheetProperties":{"properties":new_prop,"fields":fields}})
         # Always include the nickname-coverage column, even over a legacy 9-column sync.
         # A single atomic API batch clears obsolete columns and rows and writes
