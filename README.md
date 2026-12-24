@@ -1,6 +1,6 @@
 # DBD Tracker | Dead by Daylight Match Tracker
 
-<img src="assets/logo.png" alt="DBD Tracker logo" width="104">
+<img src="assets/brand-banner.webp" alt="DBD Tracker banner" width="760">
 
 **Your matches, your stats, your data.**
 

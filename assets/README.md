@@ -29,3 +29,7 @@ English/Russian mapping cross-checked with the [DBD Perk Randomizer translation 
 Historical names were checked against the [bilingual Steam guide](https://steamcommunity.com/sharedfiles/filedetails/?id=3393442544), [5.3.0 localized patch notes](https://www.playground.ru/dead_by_daylight/news/spisok_izmenenij_obnovleniya_5_3_0_v_dead_by_daylight-1146946), and [BHVR's 6.5.0 Russian patch notes](https://forums.bhvr.com/dead-by-daylight/discussion/362009/spisok-izmeneniy-6-5-0-obnovlenie-mezhdu-glavami).
 These are community/archival references, not a direct extraction from the installed game.
 The same Russian historical title may have been used for two different perks (Deadlock and Iron Grasp). The complete current-and-former label disambiguates them; no statistics are merged.
+
+## Project branding
+
+The user-supplied banner is stored unchanged in `brand-banner.webp`. The separate chart-and-hook app icon is stored in `logo.png` and `logo.ico`; it does not include the game logo. DBD Tracker is an independent fan project. The MIT license covers the code, not third-party marks.

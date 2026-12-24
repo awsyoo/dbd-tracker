@@ -25,7 +25,7 @@ from PIL import Image
 from localization import EN, language_of, translate
 from scripts.update_app import latest_release, validate_checkout
 
-VERSION = "0.4.2"
+VERSION = "0.4.3"
 ROOT = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
 
 def choose_home(root=ROOT):

@@ -1,6 +1,6 @@
 # DBD Tracker | Трекер матчей Dead by Daylight
 
-<img src="assets/logo.png" alt="Логотип DBD Tracker" width="104">
+<img src="assets/brand-banner.webp" alt="Баннер DBD Tracker" width="760">
 
 **Твои матчи, твоя статистика, твои данные.**
 
