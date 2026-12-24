@@ -1,25 +1,57 @@
-# DBD Tracker
+# DBD Tracker | Dead by Daylight Match Tracker
+
+**Your matches, your stats, your data.**
+
+[![Windows tests](https://github.com/awsyoo/dbd-tracker/actions/workflows/tests.yml/badge.svg)](https://github.com/awsyoo/dbd-tracker/actions/workflows/tests.yml)
+[![MIT license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Windows](https://img.shields.io/badge/platform-Windows-0078D4.svg)](#quick-start)
 
 English · [Русский](README.ru.md)
 
-A local match tracker for Dead by Daylight on Windows. Press F9 on the post-match scoreboard, review the recognized results and save. Track encounters, outcomes, characters, perks and builds in SQLite and CSV, with optional Google Sheets synchronization.
+Free, open-source match tracker for **Dead by Daylight** on Windows. Remember who you played with, discover your most-used perks, and track your performance over time without manually filling spreadsheets.
 
-The tracker captures the visible game window on demand. It does not access game memory, modify the game, or automate gameplay. No Ollama or cloud OCR is required. The interface and spreadsheet labels are currently in Russian.
+**Finish a match → press F9 on MATCH SCOREBOARD → review → save.**
+
+[Install DBD Tracker](#quick-start) · [Report a bug or suggest a feature](https://github.com/awsyoo/dbd-tracker/issues/new/choose) · [Changelog](CHANGELOG.md)
+
+> Early beta. The application and spreadsheet labels are currently in Russian. Recognition may need manual correction; the English documentation is available below.
+
+## What you can track
+
+| Feature | What you get |
+| --- | --- |
+| Match history | Separate survivor and killer histories, scores, escapes and kills |
+| Player encounters | Repeat encounters, allies and opponents, first and last seen |
+| Perks and builds | Your own and other players' perks, including anonymous participants |
+| Personal statistics | Match totals, character usage, escape and kill rates, plus 7/30-day trends |
+| Your data | Local SQLite database, CSV exports and optional Google Sheets sync |
+
+**Local by default.** Screenshot recognition runs on your PC. No cloud OCR, Ollama, game-memory reading or gameplay automation. Google Sheets is an optional export destination; no Google account is needed for local tracking. Hidden nicknames are not retained.
 
 ## Quick start
 
 1. Install [Git for Windows](https://git-scm.com/download/win) and [Python 3.12 x64](https://www.python.org/downloads/).
 2. Clone the repository:
 
-   ```sh
+   ```powershell
    git clone https://github.com/awsyoo/dbd-tracker.git
+   cd dbd-tracker
    ```
 
 3. Open the cloned folder and run `install.bat`.
 4. If upgrading an older installation, close it and run `migrate.bat` **before** starting the new version. Select the old folder to copy your local data and credentials without deleting the originals.
-5. Run `start.bat` and enter your in-game nickname.
+5. Run `start.bat` and enter your in-game nickname. Google Sheets setup is optional.
+
+### Record your first match
 
 After each match, open **MATCH SCOREBOARD**, press **F9**, review the results, and press Save (Ctrl+Enter). Anonymous players are included in match and perk statistics, but their nicknames are not recorded. Visible nicknames are retained even when a player is replaced by a bot.
+
+Example of the encounter summary (fictional data):
+
+| Player | Matches | Relationship | First seen | Last seen |
+| --- | ---: | --- | --- | --- |
+| ExamplePlayer | 3 | Ally, opponent | 18.12.2026 20:15 | 24.12.2026 21:31 |
+| ExampleKiller | 2 | Opponent | 20.12.2026 18:42 | 23.12.2026 19:06 |
 
 ## Perk recognition
 
@@ -47,6 +79,14 @@ Run unit tests locally after installation:
 ```sh
 python -m unittest discover -s tests -v
 ```
+
+## Help the project
+
+- Try it for a few real matches and [report recognition errors or installation problems](https://github.com/awsyoo/dbd-tracker/issues/new/choose).
+- Request features or contribute a fix through a pull request.
+- Star the repository if it is useful to you.
+
+Please read [Security](SECURITY.md) before sharing diagnostic data.
 
 ## License
 
