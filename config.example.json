@@ -2,5 +2,7 @@
   "my_nickname": "",
   "spreadsheet_id": "",
   "service_account_file": "",
-  "auto_review_min_confidence": 0.8
+  "auto_review_min_confidence": 0.8,
+  "language": "en",
+  "auto_check_updates": true
 }

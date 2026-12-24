@@ -10,6 +10,7 @@ import os
 import queue
 import re
 import sqlite3
+import subprocess
 import sys
 import threading
 import unicodedata
@@ -21,8 +22,10 @@ from typing import Optional
 
 import numpy as np
 from PIL import Image
+from localization import EN, language_of, translate
+from scripts.update_app import latest_release, validate_checkout
 
-VERSION = "0.3.5"
+VERSION = "0.4.0"
 ROOT = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
 
 def choose_home(root=ROOT):
@@ -41,7 +44,7 @@ APP_HOME = choose_home()
 DATA = APP_HOME / "data"
 CONFIG = APP_HOME / "config.json"
 DEFAULT_CONFIG = {"my_nickname": "", "spreadsheet_id": "", "service_account_file": "",
-                  "auto_review_min_confidence": 0.80}
+                  "auto_review_min_confidence": 0.80, "language": "en", "auto_check_updates": True}
 
 # Perk names are identifiers only; source: DBD Toolbox, patch 10.3.2b (2026-12-19).
 # No game images, descriptions, or match data are bundled.
@@ -429,10 +432,13 @@ def config(path=None, require_nick=True):
         if not isinstance(content, dict):
             raise ValueError("Файл настроек должен содержать JSON-объект.")
         cfg.update(content)
+        if "language" not in content: cfg["language"]="ru"
     for key in ("my_nickname","spreadsheet_id","service_account_file"):
         if not isinstance(cfg[key],str):
             raise ValueError(f"Некорректное значение настройки {key}.")
         cfg[key] = cfg[key].strip()
+    cfg["language"]=language_of(cfg)
+    cfg["auto_check_updates"]=cfg.get("auto_check_updates") is not False
     if require_nick and not cfg["my_nickname"]:
         raise ValueError("Сначала запусти трекер и укажи свой ник.")
     return cfg
@@ -446,6 +452,8 @@ def save_config(cfg, path=None):
 
 def validate_settings(cfg, home=None):
     out = dict(cfg)
+    out["language"]=language_of(out)
+    out["auto_check_updates"]=out.get("auto_check_updates") is not False
     nick = out.get("my_nickname", "").strip()
     if not nick:
         raise ValueError("Укажи свой ник из итоговой таблицы игры.")
@@ -470,40 +478,46 @@ def validate_settings(cfg, home=None):
 def settings_dialog(parent,cfg):
     import tkinter as tk
     from tkinter import ttk,filedialog,messagebox
+    L=lambda text:translate(language_of(cfg),text)
     win=tk.Toplevel(parent)
-    win.title("DBD Tracker · Настройки / Settings")
+    win.title(L("DBD Tracker · Настройки / Settings"))
     win.resizable(False,False)
     if parent.winfo_viewable():win.transient(parent)
     frame=ttk.Frame(win,padding=16);frame.grid(sticky="nsew")
     nickname=tk.StringVar(value=cfg.get("my_nickname",""))
     sheet=tk.StringVar(value=cfg.get("spreadsheet_id",""))
     key=tk.StringVar(value=cfg.get("service_account_file",""))
-    ttk.Label(frame,text="Твой ник в игре / Your in-game nickname",font=("Segoe UI",10,"bold")).grid(row=0,column=0,columnspan=2,sticky="w")
+    ttk.Label(frame,text=L("Твой ник в игре / Your in-game nickname"),font=("Segoe UI",10,"bold")).grid(row=0,column=0,columnspan=2,sticky="w")
     entry=ttk.Entry(frame,textvariable=nickname,width=54);entry.grid(row=1,column=0,columnspan=2,sticky="ew",pady=(4,12))
     ttk.Separator(frame).grid(row=2,column=0,columnspan=2,sticky="ew",pady=8)
-    ttk.Label(frame,text="Google Sheets (необязательно / optional)",font=("Segoe UI",10,"bold")).grid(row=3,column=0,columnspan=2,sticky="w")
-    ttk.Label(frame,text="Ссылка на отдельную таблицу / Spreadsheet URL").grid(row=4,column=0,columnspan=2,sticky="w",pady=(10,3))
+    ttk.Label(frame,text=L("Google Sheets (необязательно / optional)"),font=("Segoe UI",10,"bold")).grid(row=3,column=0,columnspan=2,sticky="w")
+    ttk.Label(frame,text=L("Ссылка на отдельную таблицу / Spreadsheet URL")).grid(row=4,column=0,columnspan=2,sticky="w",pady=(10,3))
     ttk.Entry(frame,textvariable=sheet,width=54).grid(row=5,column=0,columnspan=2,sticky="ew")
-    ttk.Label(frame,text="JSON сервисного аккаунта / Service account JSON").grid(row=6,column=0,columnspan=2,sticky="w",pady=(10,3))
+    ttk.Label(frame,text=L("JSON сервисного аккаунта / Service account JSON")).grid(row=6,column=0,columnspan=2,sticky="w",pady=(10,3))
     ttk.Entry(frame,textvariable=key,width=42).grid(row=7,column=0,sticky="ew")
     def browse():
         path=filedialog.askopenfilename(parent=win,filetypes=[("JSON","*.json"),("All files","*.*")])
         if path:key.set(path)
-    ttk.Button(frame,text="Выбрать / Browse",command=browse).grid(row=7,column=1,padx=(6,0))
-    ttk.Label(frame,text="Оставь Google Sheets пустым для локального режима.\nLeave Google Sheets empty for local-only use.",justify="left").grid(row=8,column=0,columnspan=2,sticky="w",pady=10)
+    ttk.Button(frame,text=L("Выбрать / Browse"),command=browse).grid(row=7,column=1,padx=(6,0))
+    ttk.Label(frame,text=L("Оставь Google Sheets пустым для локального режима.\nLeave Google Sheets empty for local-only use."),justify="left").grid(row=8,column=0,columnspan=2,sticky="w",pady=10)
+    lang=tk.StringVar(value="Русский" if language_of(cfg)=="ru" else "English")
+    auto_update=tk.BooleanVar(value=cfg.get("auto_check_updates",True))
+    ttk.Label(frame,text="Language / Язык").grid(row=9,column=0,sticky="w",pady=(4,2))
+    ttk.Combobox(frame,textvariable=lang,values=("English","Русский"),state="readonly",width=16).grid(row=9,column=1,sticky="e")
+    ttk.Checkbutton(frame,text=L("Автоматически проверять обновления"),variable=auto_update).grid(row=10,column=0,columnspan=2,sticky="w",pady=6)
     answer=[]
     def commit(event=None):
         try:
-            result=validate_settings({**cfg,"my_nickname":nickname.get(),"spreadsheet_id":sheet.get(),"service_account_file":key.get()})
+            result=validate_settings({**cfg,"my_nickname":nickname.get(),"spreadsheet_id":sheet.get(),"service_account_file":key.get(),"language":"ru" if lang.get()=="Русский" else "en","auto_check_updates":auto_update.get()})
             save_config(result)
         except (ValueError,OSError) as exc:
-            messagebox.showerror("DBD Tracker",str(exc),parent=win)
+            messagebox.showerror("DBD Tracker",translate("ru" if lang.get()=="Русский" else "en",str(exc)),parent=win)
             return
         answer.append(result)
         win.destroy()
-    foot=ttk.Frame(frame);foot.grid(row=9,column=0,columnspan=2,pady=(2,0))
-    ttk.Button(foot,text="Сохранить / Save",command=commit).pack(side="left",padx=5)
-    ttk.Button(foot,text="Отмена / Cancel",command=win.destroy).pack(side="left",padx=5)
+    foot=ttk.Frame(frame);foot.grid(row=11,column=0,columnspan=2,pady=(2,0))
+    ttk.Button(foot,text=L("Сохранить / Save"),command=commit).pack(side="left",padx=5)
+    ttk.Button(foot,text=L("Отмена / Cancel"),command=win.destroy).pack(side="left",padx=5)
     win.bind("<Return>",commit);win.bind("<Escape>",lambda _:win.destroy())
     win.lift();win.wait_visibility();win.grab_set();entry.focus_set()
     parent.wait_window(win)
@@ -594,7 +608,7 @@ def perk_search_choices(choices, query):
     return sorted(matches,key=lambda name:not perk_key(name).startswith(key))
 
 
-def make_perk_picker(parent, var, choices, width, tk, ttk):
+def make_perk_picker(parent, var, choices, width, tk, ttk, no_matches="Нет совпадений"):
     """Editable picker with a live list that does not take keyboard focus."""
     frame=ttk.Frame(parent)
     entry=tk.Entry(frame,textvariable=var,width=width)
@@ -643,7 +657,7 @@ def make_perk_picker(parent, var, choices, width, tk, ttk):
         lb=state["list"]
         state["matches"]=matches
         lb.delete(0,"end")
-        for name in matches or ["Нет совпадений"]:
+        for name in matches or [no_matches]:
             lb.insert("end",name)
         if matches:
             selected=matches.index(var.get()) if all_choices and var.get() in matches else 0
@@ -723,9 +737,9 @@ def canonical_perk(value, role):
     if value is None:
         return None
     value = str(value).strip()
-    if not value or value == PERK_EMPTY:
+    if not value or value in (PERK_EMPTY,EN[PERK_EMPTY]):
         return ""
-    if value in (PERK_UNKNOWN, PERK_UNRECORDED):
+    if value in (PERK_UNKNOWN, PERK_UNRECORDED,EN[PERK_UNKNOWN],EN[PERK_UNRECORDED]):
         return None
     # Do not accept a name from the wrong role or an OCR-invented name.
     target = perk_key(value)
@@ -2308,8 +2322,14 @@ def run_gui(cfg, store):
     except Exception:
         pass
     root=tk.Tk()
+    L=lambda text:translate(language_of(cfg),text)
+    logo=ImageTk.PhotoImage(Image.open(ROOT/"assets"/"logo.png").resize((48,48)))
+    root.iconphoto(True,logo)
+    try:root.iconbitmap(default=str(ROOT/"assets"/"logo.ico"))
+    except tk.TclError:pass
+    root._logo=logo
+    root.geometry("820x315")
     root.title(f"DBD Tracker {VERSION}")
-    root.geometry("720x280")
     root.resizable(False,False)
     if not cfg.get("my_nickname"):
         root.withdraw()
@@ -2323,16 +2343,24 @@ def run_gui(cfg, store):
     busy=threading.Event()
     stop=threading.Event()
     reader=None
-    status=tk.StringVar(value="Готов. После матча нажми F9 на экране MATCH SCOREBOARD.")
-    ttk.Label(root,text="DBD Tracker",font=("Segoe UI",18,"bold")).pack(pady=(15,5))
+    status=tk.StringVar(value=L("Готов. После матча нажми F9 на экране MATCH SCOREBOARD."))
+    localized_widgets=[]
+    def localized(widget,text):
+        localized_widgets.append((widget,text));widget.configure(text=L(text));return widget
+    update_tag=None
+    update_checking=False
+    pending_update=None
+    def ref_text():
+        return L("Перки: {count} эталонов; импорт необязателен.").format(count=PerkReferences().count())
+    ttk.Label(root,text="DBD Tracker",image=logo,compound="left",font=("Segoe UI",18,"bold"),padding=6).pack(pady=(9,3))
     ttk.Label(root,textvariable=status,wraplength=570,justify="center").pack(pady=10)
-    ttk.Label(root,text="F9 • поиск окна DBD • локальная обработка").pack()
+    localized(ttk.Label(root),"F9 • поиск окна DBD • локальная обработка").pack()
     buttons=ttk.Frame(root);buttons.pack(pady=10)
-    ttk.Button(buttons,text="Открыть CSV",command=lambda:os.startfile(str(DATA))).pack(side="left",padx=5)
+    localized(ttk.Button(buttons,command=lambda:os.startfile(str(DATA))),"Открыть CSV").pack(side="left",padx=5)
     def edit_settings():
         nonlocal reader
         if busy.is_set():
-            messagebox.showinfo("DBD Tracker","Дождись завершения текущей операции.",parent=root)
+            messagebox.showinfo("DBD Tracker",L("Дождись завершения текущей операции."),parent=root)
             return
         busy.set()
         try:
@@ -2340,32 +2368,34 @@ def run_gui(cfg, store):
             if changed:
                 cfg.clear();cfg.update(changed)
                 reader=None
-                status.set("Настройки сохранены. Можно продолжать играть.")
+                for widget,label in localized_widgets: widget.configure(text=L(label))
+                ref_status.set(ref_text())
+                status.set(L("Настройки сохранены. Можно продолжать играть."))
         finally:
             busy.clear()
-    ttk.Button(buttons,text="Настройки",command=edit_settings).pack(side="left",padx=5)
+    localized(ttk.Button(buttons,command=edit_settings),"Настройки").pack(side="left",padx=5)
     def reference_import():
         nonlocal reader
         if busy.is_set():return
-        answer=messagebox.askyesnocancel("Эталоны перков","Выбери источник эталонов.\nДа: ZIP-файл; Нет: папка с PNG.\nИмпорт не изменяет файлы игры.",parent=root)
+        answer=messagebox.askyesnocancel(L("Эталоны перков"),L("Выбери источник эталонов.\nДа: ZIP-файл; Нет: папка с PNG.\nИмпорт не изменяет файлы игры."),parent=root)
         if answer is None:return
         location=filedialog.askopenfilename(parent=root,filetypes=[("ZIP","*.zip")]) if answer else filedialog.askdirectory(parent=root)
         if not location:return
         busy.set()
-        status.set("Импорт эталонов перков...")
+        status.set(L("Импорт эталонов перков..."))
         root.update_idletasks()
         try:
             refs=PerkReferences()
             added,unmapped=refs.import_pack(location)
             reader=None
-            status.set(f"Эталонов перков: {refs.count()}; добавлено вариантов: {added}. Не сопоставлено файлов: {unmapped}.")
-            ref_status.set(f"Перки: {refs.count()} эталонов.")
+            status.set(L("Эталонов перков: {count}; добавлено вариантов: {added}. Не сопоставлено файлов: {unmapped}.").format(count=refs.count(),added=added,unmapped=unmapped))
+            ref_status.set(L("Перки: {count} эталонов.").format(count=refs.count()))
         except Exception as exc:
-            status.set(f"Ошибка импорта эталонов: {exc}")
+            status.set(L("Ошибка импорта эталонов: ")+L(str(exc)))
         finally:
             busy.clear()
-    ttk.Button(buttons,text="Эталоны перков",command=reference_import).pack(side="left",padx=5)
-    ref_status=tk.StringVar(value=f"Перки: {PerkReferences().count()} эталонов; импорт необязателен.")
+    localized(ttk.Button(buttons,command=reference_import),"Эталоны перков").pack(side="left",padx=5)
+    ref_status=tk.StringVar(value=ref_text())
     ttk.Label(root,textvariable=ref_status,wraplength=660).pack()
     def beep(success):
         try:
@@ -2379,15 +2409,53 @@ def run_gui(cfg, store):
     def sync_worker(prefix=""):
         try:
             store.export(DATA)
-            msg=sync_google(store,cfg)
+            msg=L(sync_google(store,cfg))
             events.put(("complete",prefix+msg,True))
         except Exception as exc:
-            events.put(("complete",prefix+"Синхронизация не удалась. Данные в SQLite сохранены; повтори позже. "+str(exc)[:300],False))
+            events.put(("complete",prefix+L("Синхронизация не удалась. Данные в SQLite сохранены; повтори позже. ")+L(str(exc))[:300],False))
     def manual_sync():
         if not busy.is_set():
-            busy.set();status.set("Синхронизация...")
+            busy.set();status.set(L("Синхронизация..."))
             threading.Thread(target=sync_worker,daemon=True).start()
-    ttk.Button(buttons,text="Синхронизировать",command=manual_sync).pack(side="left",padx=5)
+    localized(ttk.Button(buttons,command=manual_sync),"Синхронизировать").pack(side="left",padx=5)
+    def check_updates(manual=False):
+        nonlocal update_checking
+        if update_checking or (manual and busy.is_set()):
+            return
+        if not (ROOT/".git").exists():
+            if manual: messagebox.showinfo("DBD Tracker",L("Для обновления из приложения установи трекер через git clone."),parent=root)
+            return
+        update_checking=True
+        if manual:status.set(L("Проверка обновлений..."))
+        def worker():
+            try:
+                tag=latest_release(VERSION)
+                # Validate without touching the checkout before offering an install.
+                if tag:validate_checkout(ROOT)
+                events.put(("update",tag,None,manual))
+            except Exception as exc:
+                events.put(("update",None,str(exc),manual))
+        threading.Thread(target=worker,daemon=True).start()
+    localized(ttk.Button(buttons,command=lambda:check_updates(True)),"Обновления").pack(side="left",padx=5)
+    def offer_update():
+        nonlocal update_tag,pending_update
+        if pending_update is None or busy.is_set():
+            return False
+        if root.state()=="iconic":
+            return False
+        tag=pending_update
+        pending_update=None
+        busy.set()
+        try:
+            if messagebox.askyesno("DBD Tracker",L("Доступна версия {tag}. Установить и перезапустить трекер?").format(tag=tag),parent=root):
+                update_tag=tag
+                stop.set()
+                root.destroy()
+                return True
+            status.set(L("Новая версия доступна."))
+        finally:
+            busy.clear()
+        return False
     def save_worker(rows, learning=()):
         try:
             rows,own=normalize_submission(rows,cfg["my_nickname"])
@@ -2401,30 +2469,32 @@ def run_gui(cfg, store):
             learning_warning=""
             if learned:
                 try:refs.save()
-                except OSError:learning_warning=" Эталоны не удалось сохранить локально. "
-            prefix=f"Матч сохранён: участников {participants}, ников {named}. " if added else "Этот матч уже сохранён; итог обновлён при наличии новых данных. "
-            if own.role=="unknown":prefix+="Своя роль не определена. "
-            prefix+=f"Перков определено: {sum(v is not None for r in rows for v in r.perks)}/20. "+learning_warning
+                except OSError:learning_warning=L(" Эталоны не удалось сохранить локально. ")
+            prefix=L("Матч сохранён: участников {participants}, ников {named}. ").format(participants=participants,named=named) if added else L("Этот матч уже сохранён; итог обновлён при наличии новых данных. ")
+            if own.role=="unknown":prefix+=L("Своя роль не определена. ")
+            prefix+=L("Перков определено: {count}/20. ").format(count=sum(v is not None for r in rows for v in r.perks))+learning_warning
             sync_worker(prefix)
         except Exception as exc:
-            events.put(("complete",f"Ошибка сохранения: {exc}",False))
+            events.put(("complete",L("Ошибка сохранения: ")+L(str(exc)),False))
     def start_save(rows,learning=()):
-        status.set("Сохранение...")
+        status.set(L("Сохранение..."))
         threading.Thread(target=save_worker,args=(rows,learning),daemon=True).start()
     def review(image, rows):
         root.deiconify()
-        win=tk.Toplevel(root);win.title("DBD Tracker · Проверка матча")
+        ui_status={k:L(v) for k,v in STATUS.items()}
+        ui_outcomes={k:L(v) for k,v in OUTCOMES.items()}
+        win=tk.Toplevel(root);win.title(L("DBD Tracker · Проверка матча"))
         compact=win.winfo_screenwidth()<1500
         win.geometry(f"{min(1480,win.winfo_screenwidth()-40)}x{min(720,win.winfo_screenheight()-90)}")
         win.minsize(min(1120,win.winfo_screenwidth()-60),min(580,win.winfo_screenheight()-90));win.attributes("-topmost",True)
-        ttk.Label(win,text="Проверь ники, исходы и перки. Исправь нужные поля и нажми «Сохранить».",font=("Segoe UI",12)).pack(pady=(12,4))
+        ttk.Label(win,text=L("Проверь ники, исходы и перки. Исправь нужные поля и нажми «Сохранить»."),font=("Segoe UI",12)).pack(pady=(12,4))
         legend=ttk.Frame(win);legend.pack(pady=(0,6))
-        tk.Label(legend,text="  НЕ РАСПОЗНАНО  ",bg="#FFD0D0",fg="#8B1020",font=("Segoe UI",9,"bold")).pack(side="left",padx=4)
-        tk.Label(legend,text="  ПРОВЕРИТЬ  ",bg="#FFE19A",fg="#854100",font=("Segoe UI",9,"bold")).pack(side="left",padx=4)
-        ttk.Label(legend,text="Сохранение доступно всегда. Анонимы сохраняются без ника.").pack(side="left",padx=6)
+        tk.Label(legend,text=L("  НЕ РАСПОЗНАНО  "),bg="#FFD0D0",fg="#8B1020",font=("Segoe UI",9,"bold")).pack(side="left",padx=4)
+        tk.Label(legend,text=L("  ПРОВЕРИТЬ  "),bg="#FFE19A",fg="#854100",font=("Segoe UI",9,"bold")).pack(side="left",padx=4)
+        ttk.Label(legend,text=L("Сохранение доступно всегда. Анонимы сохраняются без ника.")).pack(side="left",padx=6)
         grid=ttk.Frame(win,padding=10);grid.pack(fill="both",expand=True)
         for j,t in enumerate(("Фрагмент","Персонаж","Ник","Очки","Исход","Статус","Примечание")):
-            ttk.Label(grid,text=t,font=("Segoe UI",9,"bold")).grid(row=0,column=j,sticky="w",padx=4)
+            ttk.Label(grid,text=L(t),font=("Segoe UI",9,"bold")).grid(row=0,column=j,sticky="w",padx=4)
         vals=[]; photos=[]; nick_entries=[]; perk_vars=[]; refresh_rows=[]; first_warning=[]
         refs=reader.references if reader else PerkReferences()
         im=image.convert("RGB").resize((2048,1148),Image.Resampling.LANCZOS)
@@ -2432,8 +2502,8 @@ def run_gui(cfg, store):
             y=298+116*i
             p=ImageTk.PhotoImage(im.crop((215,y-19,700,y+19)).resize((285 if compact else 388,30)))
             photos.append(p);ttk.Label(grid,image=p).grid(row=2*i+1,column=0,pady=(5,2),padx=4)
-            c=tk.StringVar(value=r.character);n=tk.StringVar(value=r.nickname);s=tk.StringVar(value="" if r.score is None else str(r.score));st=tk.StringVar(value=STATUS[r.status])
-            outcome=tk.StringVar(value=OUTCOMES.get(r.outcome,OUTCOMES["unknown"]) if r.role=="survivor" else "")
+            c=tk.StringVar(value=r.character);n=tk.StringVar(value=r.nickname);s=tk.StringVar(value="" if r.score is None else str(r.score));st=tk.StringVar(value=ui_status[r.status])
+            outcome=tk.StringVar(value=ui_outcomes.get(r.outcome,ui_outcomes["unknown"]) if r.role=="survivor" else "")
             vals.append((c,n,s,st,outcome,r))
             fields={}
             edited=set()
@@ -2445,12 +2515,12 @@ def run_gui(cfg, store):
             wrappers={}
             if r.role=="survivor":
                 wrapper=tk.Frame(grid,padx=3,pady=3);wrapper.grid(row=2*i+1,column=4,padx=4,sticky="ew")
-                ttk.Combobox(wrapper,textvariable=outcome,values=list(OUTCOMES.values()),state="readonly",width=14).pack(fill="x")
+                ttk.Combobox(wrapper,textvariable=outcome,values=list(ui_outcomes.values()),state="readonly",width=14).pack(fill="x")
                 wrappers["outcome"]=wrapper
             else:
                 ttk.Label(grid,text="—").grid(row=2*i+1,column=4)
             wrapper=tk.Frame(grid,padx=3,pady=3);wrapper.grid(row=2*i+1,column=5,padx=4,sticky="ew")
-            combo=ttk.Combobox(wrapper,textvariable=st,values=[v for k,v in STATUS.items() if k!="bot"],state="readonly",width=12)
+            combo=ttk.Combobox(wrapper,textvariable=st,values=[v for k,v in ui_status.items() if k!="bot"],state="readonly",width=12)
             combo.pack(fill="x")
             wrappers["status"]=wrapper
             # Recalculate auto status when an OCR nickname is corrected;
@@ -2459,31 +2529,31 @@ def run_gui(cfg, store):
             def on_select(event,manual=manual,st=st,edited=edited):
                 manual["selected"]=True
                 edited.add("status")
-                if st.get()==STATUS["self"]:
+                if st.get()==ui_status["self"]:
                     for _,_,_,other_st,_,_ in vals:
-                        if other_st is not st and other_st.get()==STATUS["self"]:
-                            other_st.set(STATUS["player"])
+                        if other_st is not st and other_st.get()==ui_status["self"]:
+                            other_st.set(ui_status["player"])
                 for refresh in refresh_rows:
                     refresh()
             combo.bind("<<ComboboxSelected>>",on_select)
             def on_edit(*_,c=c,n=n,st=st,r=r,manual=manual):
                 if not manual["selected"] and r.status!="self":
-                    st.set(STATUS[classify(c.get(),n.get(),False,cfg["my_nickname"])])
+                    st.set(ui_status[classify(c.get(),n.get(),False,cfg["my_nickname"])])
             c.trace_add("write",on_edit);n.trace_add("write",on_edit)
             note=tk.Label(grid,wraplength=120 if compact else 180,justify="left",font=("Segoe UI",9,"bold"),padx=4,pady=2)
             note.grid(row=2*i+1,column=6,sticky="w")
             def refresh(*_,c=c,n=n,s=s,st=st,outcome=outcome,r=r,fields=fields,wrappers=wrappers,edited=edited,note=note):
-                status_key=next((k for k,v in STATUS.items() if v==st.get()),"skip")
-                outcome_key=next((k for k,v in OUTCOMES.items() if v==outcome.get()),"unknown")
+                status_key=next((k for k,v in ui_status.items() if v==st.get()),"skip")
+                outcome_key=next((k for k,v in ui_outcomes.items() if v==outcome.get()),"unknown")
                 warnings=review_field_warnings(r,c.get(),n.get(),s.get(),outcome_key,status_key,edited)
-                if sum(v.get()==STATUS["self"] for _,_,_,v,_,_ in vals)==1:
+                if sum(v.get()==ui_status["self"] for _,_,_,v,_,_ in vals)==1:
                     warnings.pop("status",None)
                 for key,entry in fields.items():
                     set_review_entry_warning(entry,warnings.get(key))
                 for key,wrapper in wrappers.items():
                     wrapper.configure(bg={"missing":"#C51E32","uncertain":"#C77500"}.get(warnings.get(key),grid.winfo_toplevel().cget("bg")))
-                labels={"character":"персонаж","nickname":"ник","score":"очки","outcome":"исход","status":"свой игрок"}
-                note.configure(text="Проверь: "+", ".join(labels[k] for k in warnings) if warnings else "OK",
+                labels={k:L(v) for k,v in {"character":"персонаж","nickname":"ник","score":"очки","outcome":"исход","status":"свой игрок"}.items()}
+                note.configure(text=L("Проверь: ")+", ".join(labels[k] for k in warnings) if warnings else "OK",
                                fg="#8B1020" if warnings else "#21713a",
                                bg="#FFD0D0" if "missing" in warnings.values() else "#FFE19A" if warnings else win.cget("bg"))
                 return warnings
@@ -2504,10 +2574,10 @@ def run_gui(cfg, store):
                 ttk.Label(cell,image=icon).pack(side="left",padx=(0,3))
                 accepted,ranked=refs.suggest(crop,r.role)
                 value=r.perks[j]
-                var=tk.StringVar(value=PERK_UNKNOWN if value is None else PERK_EMPTY if value=="" else value)
+                var=tk.StringVar(value=L(PERK_UNKNOWN) if value is None else L(PERK_EMPTY) if value=="" else value)
                 preferred=[name for name,score in ranked]
-                choices=list(dict.fromkeys(preferred+[PERK_UNKNOWN,PERK_EMPTY]+sorted({unified_perk_name(p) for p in PERK_NAMES.get(r.role,[])},key=str.casefold)))
-                field,entry=make_perk_picker(cell,var,choices,21 if compact else 29,tk,ttk)
+                choices=list(dict.fromkeys(preferred+[L(PERK_UNKNOWN),L(PERK_EMPTY)]+sorted({unified_perk_name(p) for p in PERK_NAMES.get(r.role,[])},key=str.casefold)))
+                field,entry=make_perk_picker(cell,var,choices,21 if compact else 29,tk,ttk,L("Нет совпадений"))
                 field.pack(side="left",fill="x",expand=True)
                 flag=tk.Label(cell,text="?" if value is None else "✓",font=("Segoe UI",10,"bold"),
                               fg="#a34700" if value is None else "#21713a")
@@ -2531,15 +2601,15 @@ def run_gui(cfg, store):
             refresh()
         win.photos=photos
         def cancel():
-            win.destroy();finish("Матч отменён. Можно повторить F9.",False)
+            win.destroy();finish(L("Матч отменён. Можно повторить F9."),False)
         def commit(event=None):
             out=[];learning=[]
             for (c,n,s,st,outcome,r),variables in zip(vals,perk_vars):
-                st_key=next((k for k,v in STATUS.items() if v==st.get()),"player")
+                st_key=next((k for k,v in ui_status.items() if v==st.get()),"player")
                 character=canonical_character(c.get().strip())
                 nickname=n.get().strip()
                 st_key=review_status(character,nickname,st_key,cfg["my_nickname"])
-                out_key=next((k for k,v in OUTCOMES.items() if v==outcome.get()),"unknown")
+                out_key=next((k for k,v in ui_outcomes.items() if v==outcome.get()),"unknown")
                 perks=normalize_perks([canonical_perk(var.get(),r.role) if var.get().strip() else None for var,_,_ in variables],r.role)
                 for name,(var,crop,initial) in zip(perks,variables):
                     # Only learn explicit corrections, not automatic guesses.
@@ -2551,8 +2621,8 @@ def run_gui(cfg, store):
             win.destroy();root.iconify();start_save(out,learning)
             return "break"
         foot=ttk.Frame(win);foot.pack(pady=(4,12))
-        ttk.Button(foot,text="Сохранить (Ctrl+Enter)",command=commit).pack(side="left",padx=8)
-        ttk.Button(foot,text="Отмена",command=cancel).pack(side="left",padx=8)
+        ttk.Button(foot,text=L("Сохранить (Ctrl+Enter)"),command=commit).pack(side="left",padx=8)
+        ttk.Button(foot,text=L("Отмена"),command=cancel).pack(side="left",padx=8)
         win.bind("<Control-Return>",commit)
         win.bind("<Escape>",lambda event:cancel())
         win.protocol("WM_DELETE_WINDOW",cancel)
@@ -2571,11 +2641,11 @@ def run_gui(cfg, store):
             rows=reader.read(image)
             events.put(("recognized",image,rows))
         except Exception as exc:
-            events.put(("complete",f"Ошибка распознавания: {exc}",False))
+            events.put(("complete",L("Ошибка распознавания: ")+L(str(exc)),False))
     def hotkey_loop():
         u=ctypes.windll.user32
         if not u.RegisterHotKey(None,1,0x4000,0x78): # MOD_NOREPEAT, VK_F9
-            events.put(("complete","Не удалось зарегистрировать F9. Возможно, клавиша уже занята.",False))
+            events.put(("complete",L("Не удалось зарегистрировать F9. Возможно, клавиша уже занята."),False))
             return
         msg=wintypes.MSG()
         try:
@@ -2588,33 +2658,43 @@ def run_gui(cfg, store):
                         image=capture_game()
                         events.put(("image",image))
                     except Exception as exc:
-                        events.put(("complete",str(exc),False))
+                        events.put(("complete",L(str(exc)),False))
         finally:
             u.UnregisterHotKey(None,1)
     def pump():
+        nonlocal update_checking,pending_update
         try:
             while True:
                 e=events.get_nowait()
                 if e[0]=="image":
-                    status.set("Распознавание... Можно выйти из итоговой таблицы.")
+                    status.set(L("Распознавание... Можно выйти из итоговой таблицы."))
                     threading.Thread(target=recognize,args=(e[1],),daemon=True).start()
                 elif e[0]=="recognized":
                     rows=e[2]
                     review(e[1],rows)
+                elif e[0]=="update":
+                    update_checking=False
+                    _,tag,error,manual=e
+                    if error and manual:status.set(L("Обновление не удалось: ")+error[:220])
+                    elif tag:pending_update=tag
+                    elif manual:status.set(L("Установлена последняя версия."))
                 elif e[0]=="complete":
                     finish(e[1],e[2])
                     if not e[2]:
                         root.deiconify()
         except queue.Empty:
             pass
+        if offer_update():return
         root.after(100,pump)
     store.export(DATA)
     threading.Thread(target=hotkey_loop,daemon=True).start()
     root.after(100,pump)
     if cfg.get("spreadsheet_id"):
         root.after(400,manual_sync)
+    if cfg.get("auto_check_updates",True):root.after(1500,check_updates)
     root.mainloop()
     stop.set()
+    return update_tag
 
 def main():
     p=argparse.ArgumentParser(description="Local DBD encounter tracker")
@@ -2659,9 +2739,14 @@ def main():
     try:
         if error==183:
             raise RuntimeError("DBD Tracker уже запущен / already running.")
-        run_gui(cfg,Store(DATA/"dbd.sqlite"))
+        update_tag=run_gui(cfg,Store(DATA/"dbd.sqlite"))
     finally:
         kernel.CloseHandle(mutex)
+    if update_tag:
+        python=Path(sys.executable).with_name("python.exe")
+        subprocess.Popen([str(python if python.is_file() else sys.executable),
+                          str(ROOT/"scripts"/"update_app.py"),update_tag],
+                         cwd=ROOT,creationflags=subprocess.CREATE_NEW_CONSOLE)
 
 if __name__=="__main__":
     try:

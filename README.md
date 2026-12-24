@@ -1,5 +1,7 @@
 # DBD Tracker | Dead by Daylight Match Tracker
 
+<img src="assets/logo.png" alt="DBD Tracker logo" width="104">
+
 **Your matches, your stats, your data.**
 
 [![Windows tests](https://github.com/awsyoo/dbd-tracker/actions/workflows/tests.yml/badge.svg)](https://github.com/awsyoo/dbd-tracker/actions/workflows/tests.yml)
@@ -12,9 +14,9 @@ Free, open-source match tracker for **Dead by Daylight** on Windows. Remember wh
 
 **Finish a match → press F9 on MATCH SCOREBOARD → review → save.**
 
-[Install DBD Tracker](#quick-start) · [Report a bug or suggest a feature](https://github.com/awsyoo/dbd-tracker/issues/new/choose) · [Changelog](CHANGELOG.md)
+[Install DBD Tracker](#quick-start) · [Stable releases](https://github.com/awsyoo/dbd-tracker/releases) · [Report a bug or suggest a feature](https://github.com/awsyoo/dbd-tracker/issues/new/choose) · [Changelog](CHANGELOG.md)
 
-> Early beta. The application and spreadsheet labels are currently in Russian. Recognition may need manual correction; the English documentation is available below.
+> Early beta. English and Russian desktop interfaces are available in Settings (Language / Язык). CSV and Google Sheets labels remain in Russian for compatibility. Recognition may need manual correction.
 
 ## What you can track
 
@@ -70,7 +72,9 @@ Keep the JSON key outside the repository. Your match history, configuration, ref
 
 ## Updates and troubleshooting
 
-Close the tracker, run `update.bat`, then `start.bat`. Updates pull source changes and install dependencies without replacing your local match history. For startup errors, use `start-debug.bat`.
+The tracker checks for new stable GitHub releases at startup. Use **Updates** to check manually, or disable automatic checks in Settings. Confirm an available update to close the app, fast-forward a clean Git clone on the main branch to the official release tag, install dependencies and restart. Local history, settings and credentials are preserved. A ZIP source download does not support in-app updates; use the Git clone installation above.
+
+If automatic updating fails, close the tracker, run `update.bat`, then `start.bat`. For startup errors, use `start-debug.bat`.
 
 To report a bug, open an issue with the app version and steps to reproduce. Do not attach unredacted screenshots, credentials, configuration or match history.
 
