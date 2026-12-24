@@ -25,7 +25,7 @@ from PIL import Image
 from localization import EN, language_of, translate
 from scripts.update_app import latest_release, validate_checkout
 
-VERSION = "0.4.0"
+VERSION = "0.4.1"
 ROOT = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
 
 def choose_home(root=ROOT):
@@ -539,14 +539,6 @@ PERK_MODEL_BITS = 512
 PERK_MODELS_PATHS = tuple(ROOT / "assets" / f"perk-models-{role}.tsv.gz" for role in ("survivor","killer"))
 _PERK_POPCOUNT = np.unpackbits(np.arange(256,dtype=np.uint8)[:,None],axis=1).sum(1)
 _SIGNATURE_PROJECTIONS = {}
-# Shared/renamed illustrations cannot be uniquely identified by a glyph.
-AMBIGUOUS_PERKS = {
-    "Object of Obsession", "Bound by Obsession",
-    # The Chucky variants have distinct artwork in the default 10.3.1 pack;
-    # their names can be distinguished by visual matching.
-    "Dying Light", "Cull the Weak", "Play with Your Food", "See How They Run",
-    "Hex: Plaything", "Hex: Fortune's Fool",
-}
 # Filename exceptions from the current default pack; identifiers, not images.
 PERK_FILENAME_ALIASES = {
     "generatorovercharge": ("killer", "Overcharge"),
@@ -567,8 +559,8 @@ PERK_FILENAME_ALIASES = {
     "toywiththem": ("killer", "Keep Them Waiting"),
     "desperatefocus": ("survivor", "Down to the Last"),
 }
-# Renamed licensed variants: add both labels for a shared candidate, but require
-# manual confirmation for pairs whose artwork cannot prove ownership.
+# Raw model labels that share artwork in the source pack. Keep both entries
+# for compatibility with existing signature files; scoring merges their identity.
 PERK_SHARED_NAMES = {
     ("survivor", "Object of Obsession"): "Bound by Obsession",
     ("survivor", "Decisive Strike"): "Will to Live",
@@ -577,10 +569,41 @@ PERK_SHARED_NAMES = {
     ("killer", "Hex: Plaything"): "Hex: Fortune's Fool",
 }
 
-# The two Halloween names refer to the same perk. Keep raw catalog labels
-# for compatibility with existing template files, but use one history label.
+# Verified DLC renames: (role, current public name, former name).
+# Stranger Things returned in 2023; its original titles are current again.
+# Keep raw catalog labels and models unchanged, but use one history identity.
+PERK_RENAMES = (
+    # Halloween: The Shape and Laurie Strode
+    ("survivor", "Will to Live", "Decisive Strike"),
+    ("survivor", "Bound by Obsession", "Object of Obsession"),
+    ("survivor", "Down to the Last", "Sole Survivor"),
+    ("killer", "Keep Them Waiting", "Save the Best for Last"),
+    ("killer", "See How They Run", "Play with Your Food"),
+    ("killer", "Cull the Weak", "Dying Light"),
+    # Hellraiser: The Cenobite
+    ("killer", "No Holds Barred", "Deadlock"),
+    ("killer", "Hex: Fortune's Fool", "Hex: Plaything"),
+    ("killer", "Scourge Hook: Weeping Wounds", "Scourge Hook: Gift of Pain"),
+    # Chucky: The Good Guy
+    ("killer", "Hex: Eye for an Eye", "Hex: Two Can Play"),
+    ("killer", "One-Track Mind", "Friends 'til the End"),
+    ("killer", "Gaining Steam", "Batteries Included"),
+    # Stranger Things: restored licensed names, with past general names
+    ("survivor", "Babysitter", "Guardian"),
+    ("survivor", "Camaraderie", "Kinship"),
+    ("survivor", "Second Wind", "Renewal"),
+    ("survivor", "Better Together", "Situational Awareness"),
+    ("survivor", "Fixated", "Self-Aware"),
+    ("survivor", "Inner Strength", "Inner Healing"),
+    ("killer", "Surge", "Jolt"),
+    ("killer", "Cruel Limits", "Claustrophobia"),
+    ("killer", "Mindbreaker", "Fearmonger"),
+)
 WILL_TO_LIVE = "Will to Live (Decisive Strike)"
-PERK_EQUIVALENT_NAMES = {"Decisive Strike": WILL_TO_LIVE, "Will to Live": WILL_TO_LIVE}
+PERK_EQUIVALENT_NAMES = {
+    name: f"{current} ({former})"
+    for _,current,former in PERK_RENAMES for name in (current,former)
+}
 
 
 def unified_perk_name(name):
@@ -598,6 +621,19 @@ def collapse_perk_rank(ranked):
 def perk_key(value):
     return "".join(c for c in unicodedata.normalize("NFKD", str(value)).casefold()
                    if c.isalnum() and not unicodedata.combining(c))
+
+# Role-specific validation includes historical general names even when absent
+# from the present raw catalog. Both combined and single names are accepted.
+PERK_CANONICAL_BY_ROLE = {
+    role: {
+        **{perk_key(name):unified_perk_name(name) for name in names},
+        **{perk_key(value):f"{current} ({former})"
+           for r,current,former in PERK_RENAMES if r==role
+           for value in (current,former,f"{current} ({former})",f"{former} ({current})")},
+    }
+    for role,names in PERK_NAMES.items()
+}
+
 
 def perk_search_choices(choices, query):
     """Case-insensitive substring search; prefix matches first, stable order."""
@@ -664,8 +700,11 @@ def make_perk_picker(parent, var, choices, width, tk, ttk, no_matches="Нет с
             lb.selection_set(selected);lb.activate(selected);lb.see(selected)
         lb.configure(height=min(9,max(1,len(matches))))
         popup.update_idletasks()
-        w=max(frame.winfo_width(),260);h=popup.winfo_reqheight()
+        from tkinter import font as tkfont
+        measure=tkfont.Font(font=lb.cget("font")).measure
         owner=frame.winfo_toplevel()
+        w=min(owner.winfo_width(),max(frame.winfo_width(),260,max(map(measure,matches or [no_matches]))+40))
+        h=popup.winfo_reqheight()
         x=min(frame.winfo_rootx(),owner.winfo_rootx()+owner.winfo_width()-w)
         y=frame.winfo_rooty()+frame.winfo_height()
         if y+h>owner.winfo_rooty()+owner.winfo_height():
@@ -742,10 +781,7 @@ def canonical_perk(value, role):
     if value in (PERK_UNKNOWN, PERK_UNRECORDED,EN[PERK_UNKNOWN],EN[PERK_UNRECORDED]):
         return None
     # Do not accept a name from the wrong role or an OCR-invented name.
-    target = perk_key(value)
-    if role=="survivor" and target in {perk_key(name) for name in (*PERK_EQUIVALENT_NAMES,WILL_TO_LIVE)}:
-        return WILL_TO_LIVE
-    return next((p for p in PERK_NAMES.get(role, []) if perk_key(p) == target), None)
+    return PERK_CANONICAL_BY_ROLE.get(role,{}).get(perk_key(value))
 
 def normalize_perks(values, role):
     values = list(values or [])[:4]
@@ -892,7 +928,12 @@ def perk_icon_name(filename):
             key=perk_key(name)
             if key==k or perk_key(name.replace("&","and"))==k or key in ("hex"+k,"boon"+k,"scourgehook"+k,"teamwork"+k,"invocation"+k):
                 matches.append((role,name))
-    return matches[0] if len(matches)==1 else None
+    if len(matches)==1:
+        return matches[0]
+    historical=[(role,current) for role,current,former in PERK_RENAMES
+                if perk_key(former)==k and former not in PERK_NAMES[role]
+                and k!="selfaware"]
+    return historical[0] if not matches and len(historical)==1 else None
 
 def _similarity_hash(feature,bits):
     if feature is None:
@@ -964,7 +1005,7 @@ def choose_perk_candidate(shape,frame):
     if not name and len(shape)>=2 and len(frame)>=2 and shape[0][0]==frame[0][0]:
         if confident(shape,.90,.018) and confident(frame,.83,.008):
             name=shape[0][0]
-    return None if name in AMBIGUOUS_PERKS else name
+    return name
 
 
 class PerkReferences:
@@ -1105,7 +1146,7 @@ class PerkReferences:
         threshold=PERK_BUILTIN_THRESHOLD if self.builtin else PERK_THRESHOLD
         margin=PERK_BUILTIN_MARGIN if self.builtin else PERK_MARGIN
         accepted=(len(ranked)>=2 and first[1]>=(threshold if len(ranked)>=10 else .96)
-                  and first[1]-ranked[1][1]>=margin and first[0] not in AMBIGUOUS_PERKS)
+                  and first[1]-ranked[1][1]>=margin)
         return (first[0] if accepted else None), ranked[:4]
 
     def import_pack(self, location):
@@ -2049,7 +2090,19 @@ def format_requests(name, sheet_id, rows, nrows, target_cols, existing_rules=())
             "Перки":[120,105,240,110,115,105,110,120,95,95,120,130],
             "Билды":[120,105,200,200,200,200,120,110,115,120,130]
         }[name]
+        perk_columns={"Встречи":range(10,14),"Матчи":range(10,14),
+                      "Мои перки":(2,),"Перки":(2,),"Билды":range(2,6)}.get(name,())
+        for c in perk_columns:
+            widths[c]=max(widths[c],240)
         for c,w in enumerate(widths):width(c,w)
+        # Combined names can span more than one line. Keep the actual cell
+        # value intact and make long labels readable without horizontal overflow.
+        for c in perk_columns:
+            fmt(1,count,c,c+1,{"wrapStrategy":"WRAP"},"userEnteredFormat.wrapStrategy")
+        if perk_columns:
+            for r,row in enumerate(rows[1:],1):
+                longest=max(len(str(row[c])) for c in perk_columns)
+                if longest>32:height(r,54 if longest>60 else 42)
         fmt(0,1,0,cols,band(NAVY));height(0,34)
         if name=="Встречи":
             for group,(start,end) in enumerate(encounter_blocks(rows)):

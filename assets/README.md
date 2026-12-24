@@ -5,7 +5,7 @@ DBD Toolbox 10.3.2b (2026-12-19). The legacy database contains 256-bit similarit
 models contain 512-bit recognition hashes of multiple simulated sizes and offsets,
 using normalized shape and fixed-frame features. Neither contains original images
 or pixel vectors.
-Shared visual identities are deliberately not accepted automatically.
+Raw labels for alternate artwork are retained for model compatibility. Verified DLC rename pairs are combined before scoring and export; unrelated competing candidates still require sufficient confidence. See [rename sources](../docs/perk-renames.md).
 The downloaded ZIP and all PNG files remain outside this repository.
 
 To update after a patch, obtain the **full** Default Icons archive (not just

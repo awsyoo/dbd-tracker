@@ -173,6 +173,48 @@ class PerkImageTests(unittest.TestCase):
         self.assertEqual(t.normalize_perks(["Decisive Strike","Will to Live"],"survivor"),(None,None,None,None))
         self.assertEqual(t.perk_search_choices([t.WILL_TO_LIVE],"decisive"),[t.WILL_TO_LIVE])
 
+    def test_every_dlc_rename_is_a_single_role_specific_identity(self):
+        self.assertEqual(len(t.PERK_RENAMES),21)
+        for role,current,former in t.PERK_RENAMES:
+            with self.subTest(current=current):
+                label=f"{current} ({former})"
+                different="Bond" if role=="survivor" else "Rancor"
+                for name in (current,former,label,f"{former} ({current})"):
+                    self.assertEqual(t.canonical_perk(name,role),label)
+                    self.assertIsNone(t.canonical_perk(name,"killer" if role=="survivor" else "survivor"))
+                self.assertEqual(t.perk_search_choices([label,different],former),[label])
+                self.assertEqual(t.perk_search_choices([label,different],current),[label])
+                self.assertEqual(t.choose_perk_candidate(
+                    [(current,.98),(former,.98),(different,.80)],
+                    [(former,.97),(current,.97),(different,.79)]),label)
+                self.assertIsNone(t.choose_perk_candidate(
+                    [(current,.98),(former,.98),(different,.80)],
+                    [(different,.99),(current,.80),(former,.80)]))
+                self.assertEqual(t.normalize_perks([current,former],role),(None,None,None,None))
+        self.assertEqual(t.canonical_perk("One Track Mind","killer"),"One-Track Mind (Friends 'til the End)")
+        self.assertEqual(t.perk_icon_name("Perks/iconPerks_Jolt.png"),("killer","Surge"))
+
+    def test_old_and_new_stored_labels_merge_in_stats(self):
+        import json
+        with tempfile.TemporaryDirectory() as d:
+            store=t.Store(Path(d)/"db.sqlite")
+            for seed in (1,2):
+                rows=make_rows(seed)
+                rows[-1].perks=("No Holds Barred","Scourge Hook: Weeping Wounds","Gaining Steam","One-Track Mind")
+                self.assertTrue(store.add(rows,"TestSelf"))
+            old=["Deadlock","Scourge Hook: Gift of Pain","Batteries Included","Friends 'til the End"]
+            with closing(sqlite3.connect(store.path)) as db, db:
+                db.execute("UPDATE matches SET my_perks=? WHERE id=1",(json.dumps(old),))
+            tabs=store.tables()
+            names=[t.canonical_perk(name,"killer") for name in old]
+            self.assertEqual(tabs["Матчи"][1][10:14],names)
+            self.assertEqual(tabs["Матчи"][2][10:14],names)
+            self.assertEqual({row[2]:row[3] for row in tabs["Мои перки"][1:]},{name:2 for name in names})
+            self.assertEqual(len(tabs["Билды"])-1,1)
+            self.assertEqual(tabs["Билды"][1][6],2)
+            with closing(sqlite3.connect(store.path)) as db:
+                self.assertEqual(json.loads(db.execute("SELECT my_perks FROM matches WHERE id=1").fetchone()[0]),old)
+
     def test_perk_crop_alignment_for_shifted_diamonds(self):
         image=Image.new("RGB",(2048,1148),(36,45,53))
         draw=ImageDraw.Draw(image)
@@ -203,7 +245,7 @@ class PerkImageTests(unittest.TestCase):
         for mode in ("shape","frame"):
             self.assertEqual({(role,name) for m,role,name in refs.models if m==mode},expected)
         self.assertTrue(all(len(h)==t.PERK_MODEL_BITS//8 for values in refs.models.values() for h in values))
-        self.assertEqual(refs.count(),len(expected)-1)
+        self.assertEqual(refs.count(),len({(role,t.unified_perk_name(name)) for role,name in expected}))
         self.assertIsNone(refs.suggest(Image.new("RGB",(52,52),"black"),"survivor")[0])
 
     def test_layout_all_twenty_slots(self):
