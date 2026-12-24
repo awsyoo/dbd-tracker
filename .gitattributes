@@ -1,4 +1,6 @@
 * text=auto
-*.bat text eol=crlf
+# Batch files are already stored as CRLF. Preserve their bytes on checkout
+# instead of making every Windows clone appear to have local source changes.
+*.bat -text
 *.py text eol=lf
 *.md text eol=lf
