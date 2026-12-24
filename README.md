@@ -16,7 +16,7 @@ Free, open-source match tracker for **Dead by Daylight** on Windows. Remember wh
 
 [Install DBD Tracker](#quick-start) · [Stable releases](https://github.com/awsyoo/dbd-tracker/releases) · [Report a bug or suggest a feature](https://github.com/awsyoo/dbd-tracker/issues/new/choose) · [Changelog](CHANGELOG.md)
 
-> Early beta. English and Russian desktop interfaces are available in Settings (Language / Язык). CSV and Google Sheets labels remain in Russian for compatibility. Recognition may need manual correction.
+> Early beta. English and Russian desktop interfaces are available in Settings (Language / Язык). Perk names follow the selected language in the review screen, CSV and Google Sheets, including past matches. Sheet names and column headers remain in Russian for compatibility. Recognition may need manual correction.
 
 ## What you can track
 
@@ -59,7 +59,7 @@ Example of the encounter summary (fictional data):
 
 A built-in multi-template database of compact similarity hashes covers all 339 perk names in the current catalog. No icon download or manual installation is required. After capture, review the four perk slots per participant. Type part of a perk name to filter the live list, then select with the mouse or arrow keys and Enter. Missing fields are highlighted in red and uncertain fields in amber; saving is never blocked. Renamed perks from Halloween, Hellraiser, Chucky and the historical Stranger Things removal are treated as a single identity with both names displayed, e.g. Will to Live (Decisive Strike). Old and new names are searchable, and historical statistics are merged on export. Visually ambiguous unrelated perks may require manual selection; empty and unknown slots are distinct.
 
-The optional perk reference button (`Эталоны перков`) can import a local ZIP or extracted PNG folder, for example an updated [NightLight Default Icons](https://nightlight.gg/packs/default) pack. Local corrections stay on your PC and are preserved by updates. The repository contains only recognition hashes and names, not game images. Recognition is best-effort; unusual UI scaling and new or visually identical icons may require correction. Perk pick rates use fully recognized builds; partial builds contribute to a separate count.
+The optional perk reference button (`Эталоны перков`) can import a local ZIP or extracted PNG folder, for example an updated [NightLight Default Icons](https://nightlight.gg/packs/default) pack. Local corrections stay on your PC and are preserved by updates. The repository contains only recognition hashes and names, not game images. Search by either English or Russian titles, including historical names, regardless of the selected language. The game-name catalogue is sourced from [DBD FOG](https://dbdfog.ru/perks/) and archived Russian naming references; see [assets/README.md](assets/README.md). Recognition is best-effort; unusual UI scaling and new or visually identical icons may require correction. Perk pick rates use fully recognized builds; partial builds contribute to a separate count.
 
 ## Google Sheets (optional)
 

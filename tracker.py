@@ -25,7 +25,7 @@ from PIL import Image
 from localization import EN, language_of, translate
 from scripts.update_app import latest_release, validate_checkout
 
-VERSION = "0.4.1"
+VERSION = "0.4.2"
 ROOT = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
 
 def choose_home(root=ROOT):
@@ -635,16 +635,59 @@ PERK_CANONICAL_BY_ROLE = {
 }
 
 
-def perk_search_choices(choices, query):
-    """Case-insensitive substring search; prefix matches first, stable order."""
+# All current titles are sourced from Russian game-name catalogues.
+# Historic names come from archived localized notes and catalogues.
+PERK_RUSSIAN = json.loads((ROOT / "assets" / "perk-names.ru.json").read_text(encoding="utf-8"))
+PERK_RU_DISPLAY = {
+    unified_perk_name(name): PERK_RUSSIAN[name]
+    for names in PERK_NAMES.values() for name in names
+    if name in PERK_RUSSIAN
+}
+for role, current, former in PERK_RENAMES:
+    label = unified_perk_name(current)
+    current_ru = PERK_RUSSIAN[current]
+    former_ru = PERK_RUSSIAN[former]
+    localized = f"{current_ru} ({former_ru})"
+    PERK_RU_DISPLAY[label] = localized
+    for alias in (current_ru, former_ru, localized, f"{former_ru} ({current_ru})"):
+        PERK_CANONICAL_BY_ROLE[role][perk_key(alias)] = label
+# Current standalone titles take precedence over identical historical titles
+# (Iron Grasp and the former Deadlock both appeared as Мертвая хватка).
+# Search still offers both; the combined name always selects Deadlock.
+for role, names in PERK_NAMES.items():
+    for name in names:
+        if name in PERK_RUSSIAN and name not in {former for _,_,former in PERK_RENAMES}:
+            PERK_CANONICAL_BY_ROLE[role][perk_key(PERK_RUSSIAN[name])] = unified_perk_name(name)
+
+# Keep internal recognition, learned references, and database names canonical.
+def perk_display_name(name, language="en"):
+    if language == "ru":
+        return PERK_RU_DISPLAY.get(name, name)
+    return name
+
+
+def perk_search_choices(choices, query, role=None):
+    """Search both game languages and both historical names; prefix first."""
     key=perk_key(query)
     if not key:
         return list(choices)
-    matches=[name for name in choices if key in perk_key(name)]
-    return sorted(matches,key=lambda name:not perk_key(name).startswith(key))
+    def keys(name):
+        canonical=canonical_perk(name,role) if role else None
+        if not canonical:
+            return (perk_key(name),)
+        aliases=[name,canonical,perk_display_name(canonical,"ru")]
+        for r,current,former in PERK_RENAMES:
+            if r==role and unified_perk_name(current)==canonical:
+                aliases.extend((current,former,PERK_RUSSIAN[current],PERK_RUSSIAN.get(former,former)))
+                break
+        return tuple(perk_key(v) for v in aliases)
+    matches=[(name,keys(name)) for name in choices]
+    return [name for name,variants in sorted(
+        ((name,variants) for name,variants in matches if any(key in v for v in variants)),
+        key=lambda item:not any(v.startswith(key) for v in item[1]))]
 
 
-def make_perk_picker(parent, var, choices, width, tk, ttk, no_matches="Нет совпадений"):
+def make_perk_picker(parent, var, choices, width, tk, ttk, no_matches="Нет совпадений", role=None):
     """Editable picker with a live list that does not take keyboard focus."""
     frame=ttk.Frame(parent)
     entry=tk.Entry(frame,textvariable=var,width=width)
@@ -674,7 +717,7 @@ def make_perk_picker(parent, var, choices, width, tk, ttk, no_matches="Нет с
     def show(all_choices=False):
         if not entry.winfo_exists():
             return
-        matches=choices if all_choices else perk_search_choices(choices,var.get())
+        matches=choices if all_choices else perk_search_choices(choices,var.get(),role)
         popup=state["popup"]
         if popup is None or not popup.winfo_exists():
             popup=tk.Toplevel(frame)
@@ -1841,7 +1884,7 @@ class Store:
             db.executemany(ENCOUNTER_INSERT,[encounter_values(mid,r,own) for r in rows if r.status!="self"])
             return True
 
-    def tables(self):
+    def tables(self, language="en"):
         with closing(sqlite3.connect(self.path)) as db, db:
             history=[Encounter(*r) for r in db.execute("""SELECT m.played_at,e.nickname,e.character,e.role,e.relation,m.my_role,m.my_character,e.score,m.id,e.outcome,e.status,e.slot,e.perks
              FROM encounters e JOIN matches m ON m.id=e.match_id ORDER BY m.id DESC,e.slot""")]
@@ -1877,7 +1920,7 @@ class Store:
                 encounter_rows.append([local_datetime(e.date),e.display_nick,e.character,ROLES.get(e.role,"Не определена"),RELATIONS.get(e.relation,"Не определено"),ROLES.get(e.my_role,"Не определена"),e.my_character,e.score if e.score>=0 else "",e.match_id,OUTCOMES.get(e.outcome,"Не определён") if e.role=="survivor" else "",*perk_display(perks)])
         match_header=["Матч","Дата","Моя роль","Мой персонаж","Мои очки","Мой итог","Погибло","Сбежало","Исходы выживших","Ники других игроков","Мой перк 1","Мой перк 2","Мой перк 3","Мой перк 4","Перки прочитаны"]
         role_tables={name:[match_header.copy()]+[row for row in match_rows if row[2]==ROLES[role]] for name,role in ROLE_MATCH_TABS.items()}
-        return {
+        tables = {
             "Моя статистика":build_dashboard(matches),
             "Игроки":[["Ник","Матчей","Отношение","Первая встреча","Последняя встреча"]]+players,
             "Встречи":[["Дата","Ник","Персонаж","Роль игрока","Отношение","Моя роль","Мой персонаж","Очки","Матч","Исход игрока","Перк 1","Перк 2","Перк 3","Перк 4","Перки прочитаны"]]+encounter_rows,
@@ -1888,10 +1931,23 @@ class Store:
             "Билды":build_stats(perk_observations)
         }
 
-    def export(self, directory):
+        # Translate only output cells, after aggregating canonical identities.
+        if language == "ru":
+            columns = {"Встречи":range(10,14), "Матчи":range(10,14),
+                       **{name:range(10,14) for name in ROLE_MATCH_TABS},
+                       "Мои перки":(2,), "Перки":(2,), "Билды":range(2,6)}
+            # Role-specific match tabs share row objects with the master tab.
+            # Localizing a name twice is idempotent.
+            for name, indexes in columns.items():
+                for row in tables[name][1:]:
+                    for i in indexes:
+                        row[i] = perk_display_name(row[i], language)
+        return tables
+
+    def export(self, directory, language="en"):
         directory=Path(directory)
         directory.mkdir(parents=True,exist_ok=True)
-        for name,rows in self.tables().items():
+        for name,rows in self.tables(language).items():
             p=directory/(name+".csv")
             tmp=p.with_suffix(".tmp")
             with tmp.open("w",encoding="utf-8-sig",newline="") as f:
@@ -2144,7 +2200,7 @@ def sync_google(store,cfg):
     sid=parse_spreadsheet_id(cfg.get("spreadsheet_id",""))
     if not sid:
         return "Google Sheets не подключён; CSV сохранены локально."
-    tables=store.tables()
+    tables=store.tables(language_of(cfg))
     if len(tables["Матчи"])<=1:
         return "Локальная база пуста. Google Таблица не изменена."
     from google.oauth2.service_account import Credentials
@@ -2416,6 +2472,7 @@ def run_gui(cfg, store):
             messagebox.showinfo("DBD Tracker",L("Дождись завершения текущей операции."),parent=root)
             return
         busy.set()
+        old_language=language_of(cfg)
         try:
             changed=settings_dialog(root,cfg)
             if changed:
@@ -2426,6 +2483,8 @@ def run_gui(cfg, store):
                 status.set(L("Настройки сохранены. Можно продолжать играть."))
         finally:
             busy.clear()
+        if old_language!=language_of(cfg):
+            manual_sync()
     localized(ttk.Button(buttons,command=edit_settings),"Настройки").pack(side="left",padx=5)
     def reference_import():
         nonlocal reader
@@ -2461,7 +2520,7 @@ def run_gui(cfg, store):
         beep(ok)
     def sync_worker(prefix=""):
         try:
-            store.export(DATA)
+            store.export(DATA,language_of(cfg))
             msg=L(sync_google(store,cfg))
             events.put(("complete",prefix+msg,True))
         except Exception as exc:
@@ -2627,10 +2686,10 @@ def run_gui(cfg, store):
                 ttk.Label(cell,image=icon).pack(side="left",padx=(0,3))
                 accepted,ranked=refs.suggest(crop,r.role)
                 value=r.perks[j]
-                var=tk.StringVar(value=L(PERK_UNKNOWN) if value is None else L(PERK_EMPTY) if value=="" else value)
-                preferred=[name for name,score in ranked]
-                choices=list(dict.fromkeys(preferred+[L(PERK_UNKNOWN),L(PERK_EMPTY)]+sorted({unified_perk_name(p) for p in PERK_NAMES.get(r.role,[])},key=str.casefold)))
-                field,entry=make_perk_picker(cell,var,choices,21 if compact else 29,tk,ttk,L("Нет совпадений"))
+                var=tk.StringVar(value=L(PERK_UNKNOWN) if value is None else L(PERK_EMPTY) if value=="" else perk_display_name(value,language_of(cfg)))
+                preferred=[perk_display_name(name,language_of(cfg)) for name,score in ranked]
+                choices=list(dict.fromkeys(preferred+[L(PERK_UNKNOWN),L(PERK_EMPTY)]+sorted({perk_display_name(unified_perk_name(p),language_of(cfg)) for p in PERK_NAMES.get(r.role,[])},key=str.casefold)))
+                field,entry=make_perk_picker(cell,var,choices,21 if compact else 29,tk,ttk,L("Нет совпадений"),r.role)
                 field.pack(side="left",fill="x",expand=True)
                 flag=tk.Label(cell,text="?" if value is None else "✓",font=("Segoe UI",10,"bold"),
                               fg="#a34700" if value is None else "#21713a")
@@ -2739,7 +2798,7 @@ def run_gui(cfg, store):
             pass
         if offer_update():return
         root.after(100,pump)
-    store.export(DATA)
+    store.export(DATA,language_of(cfg))
     threading.Thread(target=hotkey_loop,daemon=True).start()
     root.after(100,pump)
     if cfg.get("spreadsheet_id"):
@@ -2776,7 +2835,7 @@ def main():
         return
     if args.sync:
         store=Store(DATA/"dbd.sqlite")
-        store.export(DATA); print(sync_google(store,cfg));return
+        store.export(DATA,language_of(cfg)); print(sync_google(store,cfg));return
     if sys.platform!="win32":
         raise SystemExit("GUI is supported on Windows.")
     # One GUI instance per data directory. Prevent competing hotkeys/writes.

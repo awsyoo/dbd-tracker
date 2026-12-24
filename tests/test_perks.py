@@ -73,6 +73,68 @@ class PerkHistoryTests(unittest.TestCase):
         self.assertEqual(row[3:8],[1,0,0,1,""])
         self.assertEqual(row[10:12],[1,1.0])
 
+class PerkLocalizationTests(unittest.TestCase):
+    def test_current_and_historical_titles_are_localized_and_role_safe(self):
+        current = set()
+        for role, names in t.PERK_NAMES.items():
+            for name in names:
+                canonical = t.unified_perk_name(name)
+                current.add(canonical)
+                ru = t.perk_display_name(canonical, "ru")
+                self.assertRegex(ru, r"[А-Яа-яЁё]")
+                self.assertEqual(t.canonical_perk(ru, role), canonical)
+                self.assertEqual(t.perk_display_name(canonical, "en"), canonical)
+                self.assertIsNone(t.canonical_perk(ru, "killer" if role == "survivor" else "survivor"))
+        self.assertEqual(len(current), 327)
+        for role, new, old in t.PERK_RENAMES:
+            self.assertIn(new, t.PERK_RUSSIAN)
+            self.assertIn(old, t.PERK_RUSSIAN)
+            canonical = t.unified_perk_name(new)
+            ru = t.perk_display_name(canonical, "ru")
+            self.assertEqual(ru, f"{t.PERK_RUSSIAN[new]} ({t.PERK_RUSSIAN[old]})")
+            for query in (new, old, t.PERK_RUSSIAN[new], t.PERK_RUSSIAN[old]):
+                self.assertEqual(t.perk_search_choices([ru], query, role), [ru])
+                self.assertEqual(t.perk_search_choices([canonical], query, role), [canonical])
+
+    def test_bilingual_search_and_historical_name_collision(self):
+        ru = "Воля к жизни (Решающий удар)"
+        self.assertEqual(t.perk_search_choices([ru, "Адреналин"], "decisive", "survivor"), [ru])
+        self.assertEqual(t.perk_search_choices([t.WILL_TO_LIVE, "Adrenaline"], "решающ", "survivor"), [t.WILL_TO_LIVE])
+        self.assertEqual(t.canonical_perk("Решающий удар", "survivor"), t.WILL_TO_LIVE)
+        deadlock = "Все средства хороши (Мертвая хватка)"
+        iron = "Мертвая хватка"
+        self.assertEqual(t.canonical_perk(iron, "killer"), "Iron Grasp")
+        self.assertEqual(t.canonical_perk(deadlock, "killer"), "No Holds Barred (Deadlock)")
+        self.assertCountEqual(t.perk_search_choices([iron, deadlock], "мёртвая хватка", "killer"), [iron, deadlock])
+
+    def test_language_switch_localizes_every_export_without_changing_history(self):
+        import json
+        import csv
+        with tempfile.TemporaryDirectory() as d:
+            store=t.Store(Path(d)/"db.sqlite")
+            rows=make_rows()
+            rows[0].perks=("Решающий удар","Адреналин","Bond","Lithe")
+            rows[4].perks=("No Holds Barred","Corrupt Intervention","Rancor","Spirit Fury")
+            store.add(rows,"TestSelf")
+            en=store.tables("en")
+            ru=store.tables("ru")
+            self.assertEqual(ru["Встречи"][1][10],"Воля к жизни (Решающий удар)")
+            self.assertEqual(en["Встречи"][1][10],t.WILL_TO_LIVE)
+            self.assertEqual(ru["Матчи"][1][10],"Все средства хороши (Мертвая хватка)")
+            self.assertEqual(ru["Матчи (убийца)"][1][10],ru["Матчи"][1][10])
+            self.assertEqual(ru["Матчи (выживший)"],en["Матчи (выживший)"])
+            for tab in ("Мои перки","Перки","Билды"):
+                self.assertEqual(ru[tab][0],en[tab][0])
+                for a,b in zip(ru[tab][1:],en[tab][1:]):
+                    self.assertEqual(a[6:],b[6:])
+            self.assertEqual(store.tables("en"),en)
+            store.export(d,"ru")
+            with (Path(d)/"Матчи.csv").open(encoding="utf-8-sig",newline="") as f:
+                self.assertEqual(list(csv.reader(f,delimiter=";"))[1][10],ru["Матчи"][1][10])
+            with closing(sqlite3.connect(store.path)) as db:
+                saved=json.loads(db.execute("SELECT perks FROM encounters WHERE slot=1").fetchone()[0])
+                self.assertEqual(saved[0],t.WILL_TO_LIVE)
+
 class PerkImageTests(unittest.TestCase):
     def glyph(self, kind, dim=255):
         # Original synthetic geometric test glyphs, not actual game artwork.
