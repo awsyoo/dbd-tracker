@@ -33,3 +33,7 @@ The same Russian historical title may have been used for two different perks (De
 ## Project branding
 
 The user-supplied banner is stored unchanged in `brand-banner.webp`. The separate chart-and-hook app icon is stored in `logo.png` and `logo.ico`; it does not include the game logo. DBD Tracker is an independent fan project. The MIT license covers the code, not third-party marks.
+
+## Character names
+
+See [character identity catalog and sources](../docs/character-names.md) for the bilingual `characters.json` mapping.

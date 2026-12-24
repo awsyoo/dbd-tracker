@@ -130,6 +130,61 @@ def all_named_killer_rows():
     return result
 
 
+class CharacterNamesTests(unittest.TestCase):
+    def test_catalog_roundtrip(self):
+        self.assertEqual(collections.Counter(v["role"] for v in tracker.CHARACTERS.values()),
+                         {"survivor":55,"killer":45})
+        for base,data in tracker.CHARACTERS.items():
+            for name in (base,data["ru"],data.get("en",base),*data["aliases"]):
+                with self.subTest(name=name):
+                    self.assertEqual(tracker.canonical_character(name),base)
+                    self.assertEqual(tracker.character_display_name(name,"ru"),data["ru"])
+                    self.assertEqual(tracker.character_display_name(name,"en"),data.get("en",base))
+        for name in ("Vecna","Векна","Future Character"):
+            self.assertEqual(tracker.canonical_character(name),name)
+
+    def test_skin_prefix_and_nick(self):
+        cases=[("HENRY CREEL player42","THE FIRST"),
+               ("ГЕНРИ КРИЛ player42","THE FIRST"),
+               ("BABA YAGA player42","THE HUNTRESS"),
+               ("ALUCARD player42","TREVOR BELMONT"),
+               ("2B player42","FENG MIN"), ("A2 player42","YUI KIMURA")]
+        for text,base in cases:
+            with self.subTest(text=text):
+                name,nick,_,_,_=tracker.Reader.parse_boxes([(6,200,text,.96)])
+                self.assertEqual(name,base)
+                self.assertEqual(nick,"player42")
+        self.assertEqual(tracker.classify("THE FIRST","Henry Creel",False,"TestSelf"),"anonymous")
+        self.assertEqual(tracker.classify("THE FIRST","player42",True,"TestSelf"),"player")
+
+    def test_history_aliases_and_recapture(self):
+        with tempfile.TemporaryDirectory() as d:
+            store=tracker.Store(Path(d)/"db.sqlite")
+            match=rows(9,"killer")
+            match[4].character="Henry Creel"
+            match[3].character="Alucard"
+            self.assertTrue(store.add(match,"TestSelf"))
+            with closing(sqlite3.connect(store.path)) as db, db:
+                db.execute("UPDATE matches SET my_character='HENRY CREEL',fingerprint='legacy-skin'")
+                db.execute("UPDATE encounters SET character='ALUCARD' WHERE slot=4")
+            match[4].character="Первый"
+            match[3].character="Тревор Бельмонт"
+            self.assertFalse(store.add(match,"TestSelf"))
+            second=rows(10,"killer")
+            second[4].character="THE FIRST"
+            self.assertTrue(store.add(second,"TestSelf"))
+            ru=store.tables("ru");en=store.tables("en")
+            self.assertEqual([r[3] for r in ru["Матчи"][1:]],["Первый","Первый"])
+            self.assertEqual([r[3] for r in en["Матчи"][1:]],["THE FIRST","THE FIRST"])
+            self.assertTrue(any(r[2]=="Тревор Бельмонт" and r[8]==1 for r in ru["Встречи"][1:]))
+            self.assertEqual([r[8] for r in ru["Моя статистика"] if r[7]=="Первый"],[2])
+            self.assertEqual([r[8] for r in en["Моя статистика"] if r[7]=="THE FIRST"],[2])
+            store.export(Path(d)/"csv","ru")
+            self.assertIn("Первый",(Path(d)/"csv"/"Матчи.csv").read_text(encoding="utf-8-sig"))
+            with closing(sqlite3.connect(store.path)) as db, db:
+                self.assertEqual(db.execute("SELECT my_character FROM matches WHERE id=1").fetchone()[0],"HENRY CREEL")
+
+
 class RegressionTests(unittest.TestCase):
     def test_store_closes_every_connection_even_on_error(self):
         connect=sqlite3.connect

@@ -25,7 +25,7 @@ from PIL import Image
 from localization import EN, language_of, translate
 from scripts.update_app import latest_release, validate_checkout
 
-VERSION = "0.4.3"
+VERSION = "0.4.4"
 ROOT = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
 
 def choose_home(root=ROOT):
@@ -396,16 +396,37 @@ ROLE_MATCH_TABS = {"Матчи (выживший)": "survivor", "Матчи (у�
 RELATIONS = {"ally": "Друг", "opponent": "Враг", "unknown": "Не определено"}
 OUTCOMES = {"unknown": "Не определён", "escaped": "Побег", "dead": "Погиб", "left": "Выход"}
 STATUS = {"player": "Игрок", "self": "Я", "anonymous": "Аноним", "bot": "Бот", "skip": "Пропустить"}
-# Character aliases useful when OCR merges the character and nickname.
-# More names are accepted without a dictionary when there are separate OCR boxes.
-KNOWN = """DWIGHT FAIRFIELD|MEG THOMAS|CLAUDETTE MOREL|JAKE PARK|NEA KARLSSON|LAURIE STRODE|ACE VISCONTI|WILLIAM BILL OVERBECK|FENG MIN|DAVID KING|QUENTIN SMITH|DAVID TAPP|KATE DENSON|ADAM FRANCIS|JEFF JOHANSEN|JANE ROMERO|ASHLEY J WILLIAMS|NANCY WHEELER|STEVE HARRINGTON|YUI KIMURA|ZARINA KASSIR|CHERYL MASON|FELIX RICHTER|ELODIE RAKOTO|YUN-JIN LEE|JILL VALENTINE|LEON S KENNEDY|MIKAELA REID|JONAH VASQUEZ|YOICHI ASAKAWA|HADDIE KAUR|ADA WONG|REBECCA CHAMBERS|VITTORIO TOSCANO|THALITA LYRA|RENATO LYRA|GABRIEL SOMA|NICOLAS CAGE|ELLEN RIPLEY|ALAN WAKE|SABLE WARD|AESTRI YAZAR|BAERMAR URAZ|LARA CROFT|TREVOR BELMONT|TAURIE CAIN|ORELA ROSE|RICK GRIMES|MICHONNE|VEE BOONYASAK|KWON TAE-YOUNG|THE TRAPPER|THE WRAITH|THE HILLBILLY|THE NURSE|THE SHAPE|THE HAG|THE DOCTOR|THE HUNTRESS|THE CANNIBAL|THE NIGHTMARE|THE PIG|THE CLOWN|THE SPIRIT|THE LEGION|THE PLAGUE|THE GHOST FACE|THE DEMOGORGON|THE ONI|THE DEATHSLINGER|THE EXECUTIONER|THE BLIGHT|THE TWINS|THE TRICKSTER|THE NEMESIS|THE CENOBITE|THE ARTIST|THE ONRYO|THE DREDGE|THE MASTERMIND|THE KNIGHT|THE SKULL MERCHANT|THE SINGULARITY|THE XENOMORPH|THE GOOD GUY|THE UNKNOWN|THE LICH|THE DARK LORD|THE HOUNDMASTER|THE GHOUL|THE ANIMATRONIC|THE KRASUE|THE FIRST|HENRY CREEL|THE SLASHER|THE JUDGMENT|TERRIFIER"""
-KNOWN_NAMES = sorted((KNOWN+"|ALUCARD|GLENN RHEE").split("|"), key=len, reverse=True)
+# Canonical character identities, localized display names and known alternate
+# outfits are independent of the current interface language.
+CHARACTERS = json.loads((ROOT / "assets" / "characters.json").read_text(encoding="utf-8"))
 
 def text_key(s: str) -> str:
     return unicodedata.normalize("NFC", s.strip()).casefold()
 
 def char_key(s: str) -> str:
     return "".join(c for c in unicodedata.normalize("NFKD", s).upper() if c.isalnum() and not unicodedata.combining(c))
+
+CHARACTER_ALIASES = {}
+for base, data in CHARACTERS.items():
+    for name in (base, data.get("en",base), data["ru"], *data["aliases"]):
+        key = char_key(name)
+        previous = CHARACTER_ALIASES.setdefault(key, base)
+        if previous != base:
+            raise ValueError(f"Ambiguous character alias: {name}")
+KNOWN_NAMES = sorted({name.upper() for base, data in CHARACTERS.items()
+                      for name in (base, data.get("en",base), data["ru"], *data["aliases"])},
+                     key=lambda name: (-len(char_key(name)), -len(name), name))
+
+def canonical_character(name):
+    name = name.strip()
+    return CHARACTER_ALIASES.get(char_key(name), name)
+
+def character_display_name(name, language="en"):
+    base = canonical_character(name)
+    return CHARACTERS.get(base, {}).get(language, base)
+
+def same_character(a, b):
+    return bool(a and b and char_key(canonical_character(a)) == char_key(canonical_character(b)))
 
 def parse_spreadsheet_id(value):
     value = value.strip()
@@ -1299,7 +1320,7 @@ def review_field_warnings(row, character, nickname, score, outcome, status, edit
     checks={}
     if not character.strip():
         checks["character"]="missing"
-    elif char_key(character) not in {char_key(n) for n in KNOWN_NAMES} or ("персонаж" in notes and "character" not in edited):
+    elif char_key(character) not in CHARACTER_ALIASES or CHARACTERS[canonical_character(character)]["role"] != row.role or ("персонаж" in notes and "character" not in edited):
         checks["character"]="uncertain"
     # Intentional anonymity is not a recognition failure. Flag ambiguous
     # anonymous guesses until the user confirms the status or corrects it.
@@ -1329,12 +1350,9 @@ def classify(character, nickname, bot, my_nick):
     # never override a visible nickname, including our own.
     if nickname and text_key(nickname) == text_key(my_nick):
         return "self"
-    if nickname and char_key(character) == char_key(nickname):
+    if same_character(character, nickname):
         return "anonymous"
     return "player" if nickname.strip() else "skip"
-
-def canonical_character(name):
-    return next((n for n in KNOWN_NAMES if char_key(n)==char_key(name)), name.strip())
 
 def strip_bot_badge(text):
     return re.sub(r"(?:^|\s+)BOT\s*$", "", text, flags=re.I).strip()
@@ -1399,7 +1417,7 @@ def choose_row(candidates, my_nick, threshold=0.80):
         elif len(valid)>1 and any(c[2]>=max(0.62,conf-0.18) and not similar_nick(nick,c[1]) for c in valid):
             # When all attempts differ substantially, ask rather than guess.
             reasons.append("сильно различаются варианты ника")
-    if any(char_key(c[0])==char_key(c[1]) for c in valid) and status=="player":
+    if any(same_character(c[0],c[1]) for c in valid) and status=="player":
         # A variant that reads the character name as the nickname may be a
         # hidden nickname; don't allow a typo to defeat the anonymity rule.
         reasons.append("неясно, скрыт ли ник")
@@ -1428,7 +1446,7 @@ def prefix_split(text):
             if not wanted.startswith(actual):
                 break
     # Unknown/legendary outfits: preserve the visible uppercase name.
-    m = re.match(r"^([A-ZÀ-ÖØ-Þ0-9][A-ZÀ-ÖØ-Þ0-9 .'’\-]*(?: [A-ZÀ-ÖØ-Þ0-9][A-ZÀ-ÖØ-Þ0-9 .'’\-]*)?)\s+(.+)$", text)
+    m = re.match(r"^([A-ZÀ-ÖØ-ÞА-ЯЁ0-9][A-ZÀ-ÖØ-ÞА-ЯЁ0-9 .'’\-]*(?: [A-ZÀ-ÖØ-ÞА-ЯЁ0-9][A-ZÀ-ÖØ-ÞА-ЯЁ0-9 .'’\-]*)?)\s+(.+)$", text)
     if m and m.group(2) and not m.group(2).isupper():
         return m.group(1).strip(), m.group(2).strip()
     return text.strip(), ""
@@ -1497,7 +1515,7 @@ class Reader:
     @staticmethod
     def parse_boxes(boxes):
         # The name starts near x=6 or x=46 with a cross-play icon.
-        chars = [(i,b) for i,b in enumerate(boxes) if -8 <= b[0] <= 65 and sum(c.isalpha() for c in b[2])>=3]
+        chars = [(i,b) for i,b in enumerate(boxes) if -8 <= b[0] <= 65 and (sum(c.isalpha() for c in b[2])>=3 or re.match(r"^(?:2[BБ]|[AА]2)(?:\s|$)", b[2], re.I))]
         if not chars:
             return "", "", 0., False, False
         i, first = chars[0]
@@ -1614,7 +1632,7 @@ def validate(rows,my_nick):
 def signature(rows):
     # Preserve the existing match fingerprint for complete scoreboards, to
     # avoid duplicating already recorded matches after updating the app.
-    keys=sorted((r.role,char_key(r.character),optional_score(r.score)) for r in rows)
+    keys=sorted((r.role,char_key(canonical_character(r.character)),optional_score(r.score)) for r in rows)
     if any(score<0 or not char for role,char,score in keys):
         # For incomplete scoreboards include the visible names as evidence:
         # avoid treating all missing-score matches as one match.
@@ -1667,7 +1685,7 @@ DASH_HEADER_ROW=15
 DASH_DATA_START=16
 DASH_TOP_PERCENTAGES=((5,1),(5,8),(8,1),(8,8),(9,8))
 
-def build_dashboard(matches, now=None):
+def build_dashboard(matches, now=None, language="en"):
     now=(now or datetime.now().astimezone()).timestamp()
     def recent(m,days):
         return now-days*86400<=safe_date_order(m.date)<=now
@@ -1703,12 +1721,12 @@ def build_dashboard(matches, now=None):
     ]
     def by_char(group, killer):
         result=collections.defaultdict(list)
-        for m in group: result[m.character or "Не определён"].append(m)
+        for m in group: result[canonical_character(m.character) or "Не определён"].append(m)
         out=[]
         for char,ms in sorted(result.items(),key=lambda p:(-len(p[1]),p[0].casefold())):
             valid=[m for m in ms if m.complete] if killer else [m for m in ms if m.my_outcome in ("escaped","dead")]
             outcomes=sum((m.dead or 0) if killer else (m.my_outcome=="escaped") for m in valid)
-            out.append([char,len(ms),ratio(len(ms),len(group)),average([m.dead for m in valid]) if killer else outcomes,ratio(outcomes,len(valid)*(4 if killer else 1)),len(valid)])
+            out.append([character_display_name(char,language),len(ms),ratio(len(ms),len(group)),average([m.dead for m in valid]) if killer else outcomes,ratio(outcomes,len(valid)*(4 if killer else 1)),len(valid)])
         return out
     ls,rs=by_char(surv,False),by_char(kill,True)
     for i in range(max(len(ls),len(rs))):
@@ -1831,6 +1849,30 @@ class Store:
                 for name,definition in columns.items():
                     if name not in present: db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
 
+    @staticmethod
+    def legacy_alias_fingerprint(db, rows, own, fingerprint):
+        if len(rows)!=5 or own.role not in ("killer","survivor") or any(
+            not r.character or r.score<0 for r in rows
+        ):
+            return fingerprint
+        if db.execute("SELECT 1 FROM matches WHERE fingerprint=?",(fingerprint,)).fetchone():
+            return fingerprint
+        # Match only complete historical scoreboards with the same own role and
+        # score, and the same multiset of canonical (role, character, score).
+        wanted=sorted((r.role,canonical_character(r.character),r.score) for r in rows)
+        for mid,old_fp,old_char in db.execute(
+            "SELECT id,fingerprint,my_character FROM matches WHERE my_role=? AND my_score=?",
+            (own.role,own.score)
+        ):
+            saved=db.execute("SELECT role,character,score FROM encounters WHERE match_id=?",(mid,)).fetchall()
+            if len(saved)!=4:
+                continue
+            old=sorted([(own.role,canonical_character(old_char),own.score)]+[
+                (role,canonical_character(char),score) for role,char,score in saved])
+            if old==wanted:
+                return old_fp
+        return fingerprint
+
     def add(self, rows, my_nick):
         rows,own=normalize_submission(rows,my_nick)
         survivors=[r for r in rows if r.role=="survivor"]
@@ -1842,6 +1884,7 @@ class Store:
         fingerprint=signature(rows)
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("PRAGMA foreign_keys=ON")
+            fingerprint=self.legacy_alias_fingerprint(db,rows,own,fingerprint)
             result=db.execute("""INSERT OR IGNORE INTO matches(fingerprint,played_at,my_role,my_character,my_score,anonymous_count,bot_count,skipped_count,my_outcome,dead_count,escape_count,left_count,outcome_count,my_perks) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",(fingerprint,datetime.now().astimezone().isoformat(timespec="seconds"),own.role,own.character,own.score,sum(r.status=="anonymous" for r in rows),sum(r.status=="bot" for r in rows),sum(r.status=="skip" for r in rows),*result_data,json.dumps(own.perks,ensure_ascii=False)))
             if not result.rowcount:
                 mid,old_known,old_role,old_my_perks=db.execute("SELECT id,outcome_count,my_role,my_perks FROM matches WHERE fingerprint=?",(fingerprint,)).fetchone()
@@ -1860,7 +1903,7 @@ class Store:
                         slot,char,role,score,status=saved
                         r=incoming.get(slot)
                         return (r is not None and r.role==role
-                                and (not char or not r.character or char_key(char)==char_key(r.character))
+                                and (not char or not r.character or same_character(char,r.character))
                                 and (score<0 or r.score<0 or score==r.score))
                     if len(incoming)==4 and all(compatible(e) for e in existing):
                         db.execute("UPDATE matches SET my_perks=? WHERE id=?",(json.dumps(merge_perks(old_my_perks,own.perks,own.role),ensure_ascii=False),mid))
@@ -1912,16 +1955,16 @@ class Store:
             killer_result=(m.dead/4 if m.complete else None)
             own_result=(1 if m.my_outcome=="escaped" else 0 if m.my_outcome=="dead" else None) if m.role=="survivor" else killer_result
             perk_observations.append((m.role,"self",own_perks,m.date,own_result))
-            match_rows.append([m.id,local_datetime(m.date),ROLES.get(m.role,"Не определена"),m.character,m.score if m.score>=0 else "",outcome,m.dead if m.known else "",m.escaped if m.known else "",f"{m.known}/4" if m.known else "",nickname_coverage,*perk_display(own_perks)])
+            match_rows.append([m.id,local_datetime(m.date),ROLES.get(m.role,"Не определена"),character_display_name(m.character,language),m.score if m.score>=0 else "",outcome,m.dead if m.known else "",m.escaped if m.known else "",f"{m.known}/4" if m.known else "",nickname_coverage,*perk_display(own_perks)])
             for e in entries:
                 perks=decode_perks(e.perks_json,e.role)
                 result=(1 if e.outcome=="escaped" else 0 if e.outcome=="dead" else None) if e.role=="survivor" else killer_result
                 perk_observations.append((e.role,e.relation,perks,e.date,result))
-                encounter_rows.append([local_datetime(e.date),e.display_nick,e.character,ROLES.get(e.role,"Не определена"),RELATIONS.get(e.relation,"Не определено"),ROLES.get(e.my_role,"Не определена"),e.my_character,e.score if e.score>=0 else "",e.match_id,OUTCOMES.get(e.outcome,"Не определён") if e.role=="survivor" else "",*perk_display(perks)])
+                encounter_rows.append([local_datetime(e.date),e.display_nick,character_display_name(e.character,language),ROLES.get(e.role,"Не определена"),RELATIONS.get(e.relation,"Не определено"),ROLES.get(e.my_role,"Не определена"),character_display_name(e.my_character,language),e.score if e.score>=0 else "",e.match_id,OUTCOMES.get(e.outcome,"Не определён") if e.role=="survivor" else "",*perk_display(perks)])
         match_header=["Матч","Дата","Моя роль","Мой персонаж","Мои очки","Мой итог","Погибло","Сбежало","Исходы выживших","Ники других игроков","Мой перк 1","Мой перк 2","Мой перк 3","Мой перк 4","Перки прочитаны"]
         role_tables={name:[match_header.copy()]+[row for row in match_rows if row[2]==ROLES[role]] for name,role in ROLE_MATCH_TABS.items()}
         tables = {
-            "Моя статистика":build_dashboard(matches),
+            "Моя статистика":build_dashboard(matches,language=language),
             "Игроки":[["Ник","Матчей","Отношение","Первая встреча","Последняя встреча"]]+players,
             "Встречи":[["Дата","Ник","Персонаж","Роль игрока","Отношение","Моя роль","Мой персонаж","Очки","Матч","Исход игрока","Перк 1","Перк 2","Перк 3","Перк 4","Перки прочитаны"]]+encounter_rows,
             "Матчи":[match_header]+match_rows,
@@ -2614,7 +2657,7 @@ def run_gui(cfg, store):
             y=298+116*i
             p=ImageTk.PhotoImage(im.crop((215,y-19,700,y+19)).resize((285 if compact else 388,30)))
             photos.append(p);ttk.Label(grid,image=p).grid(row=2*i+1,column=0,pady=(5,2),padx=4)
-            c=tk.StringVar(value=r.character);n=tk.StringVar(value=r.nickname);s=tk.StringVar(value="" if r.score is None else str(r.score));st=tk.StringVar(value=ui_status[r.status])
+            c=tk.StringVar(value=character_display_name(r.character,language_of(cfg)));n=tk.StringVar(value=r.nickname);s=tk.StringVar(value="" if r.score is None else str(r.score));st=tk.StringVar(value=ui_status[r.status])
             outcome=tk.StringVar(value=ui_outcomes.get(r.outcome,ui_outcomes["unknown"]) if r.role=="survivor" else "")
             vals.append((c,n,s,st,outcome,r))
             fields={}

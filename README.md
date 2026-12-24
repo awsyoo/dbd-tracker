@@ -14,9 +14,11 @@ Free, open-source match tracker for **Dead by Daylight** on Windows. Remember wh
 
 **Finish a match → press F9 on MATCH SCOREBOARD → review → save.**
 
-[Install DBD Tracker](#quick-start) · [Stable releases](https://github.com/awsyoo/dbd-tracker/releases) · [Report a bug or suggest a feature](https://github.com/awsyoo/dbd-tracker/issues/new/choose) · [Changelog](CHANGELOG.md)
+[Install DBD Tracker](#quick-start) · [Stable releases](https://github.com/awsyoo/dbd-tracker/releases) · [Report a bug or suggest a feature](https://github.com/awsyoo/dbd-tracker/issues/new/choose) · [Changelog](CHANGELOG.md) · [Roadmap](ROADMAP.md)
 
-> Early beta. English and Russian desktop interfaces are available in Settings (Language / Язык). Perk names follow the selected language in the review screen, CSV and Google Sheets, including past matches. Sheet names and column headers remain in Russian for compatibility. Recognition may need manual correction.
+> Early beta. English and Russian desktop interfaces are available in Settings (Language / Язык). Perk and character names follow the selected language in the review screen, CSV and Google Sheets, including past matches. Sheet names and column headers remain in Russian for compatibility. Recognition may need manual correction.
+
+Legendary outfit names are grouped under the base character. See the [character catalog](docs/character-names.md).
 
 ## What you can track
 

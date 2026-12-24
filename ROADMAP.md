@@ -1,0 +1,25 @@
+# DBD Tracker roadmap
+
+Ideas agreed for future development. These are planned improvements, not promises or release dates.
+
+## High priority
+
+- [ ] Standalone Windows installer and executable, without installing Python or Git.
+- [ ] Modern dark desktop interface matching the project branding.
+- [ ] Improve screenshot, nickname, outcome and perk recognition, with regression tests.
+- [ ] Browse, edit and delete saved matches from inside the application.
+- [ ] Built-in personal dashboards and charts, without requiring Google Sheets.
+
+## Next
+
+- [ ] Simplify Google Sheets setup through an optional Google sign-in (OAuth).
+- [ ] Player profiles, encounter history and repeat-player search.
+- [ ] Analyze perk and build usage and outcomes, with sample-size caveats.
+- [ ] Import and review historical screenshots in batches.
+- [ ] Streamline verified catalog updates after game patches.
+
+## Later
+
+- [ ] Project website with screenshots, a quick-start guide and release downloads.
+
+Local-first processing, privacy, manual review, compatibility with existing data, and no game-memory access remain core requirements.

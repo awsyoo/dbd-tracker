@@ -1,0 +1,979 @@
+{
+  "DWIGHT FAIRFIELD": {
+    "role": "survivor",
+    "ru": "Дуайт Фэйрфилд",
+    "aliases": []
+  },
+  "MEG THOMAS": {
+    "role": "survivor",
+    "ru": "Мэг Томас",
+    "aliases": []
+  },
+  "CLAUDETTE MOREL": {
+    "role": "survivor",
+    "ru": "Клодетт Морель",
+    "aliases": []
+  },
+  "JAKE PARK": {
+    "role": "survivor",
+    "ru": "Джейк Парк",
+    "aliases": []
+  },
+  "NEA KARLSSON": {
+    "role": "survivor",
+    "ru": "Нея Карлссон",
+    "aliases": []
+  },
+  "LAURIE STRODE": {
+    "role": "survivor",
+    "ru": "Лори Строуд",
+    "aliases": []
+  },
+  "ACE VISCONTI": {
+    "role": "survivor",
+    "ru": "Эйс Висконти",
+    "aliases": []
+  },
+  "WILLIAM BILL OVERBECK": {
+    "role": "survivor",
+    "ru": "Билл",
+    "aliases": [
+      "BILL",
+      "BILL OVERBECK",
+      "WILLIAM OVERBECK",
+      "Уильям Билл Овербек",
+      "Билл Овербек"
+    ],
+    "en": "BILL OVERBECK"
+  },
+  "FENG MIN": {
+    "role": "survivor",
+    "ru": "Фенг Мин",
+    "aliases": [
+      "2B",
+      "2Б"
+    ]
+  },
+  "DAVID KING": {
+    "role": "survivor",
+    "ru": "Дэвид Кинг",
+    "aliases": []
+  },
+  "QUENTIN SMITH": {
+    "role": "survivor",
+    "ru": "Квентин Смит",
+    "aliases": []
+  },
+  "DAVID TAPP": {
+    "role": "survivor",
+    "ru": "Детектив Тэпп",
+    "aliases": [
+      "DETECTIVE TAPP",
+      "Дэвид Тэпп",
+      "Дэвид Тапп"
+    ],
+    "en": "DETECTIVE TAPP"
+  },
+  "KATE DENSON": {
+    "role": "survivor",
+    "ru": "Кейт Денсон",
+    "aliases": []
+  },
+  "ADAM FRANCIS": {
+    "role": "survivor",
+    "ru": "Адам Фрэнсис",
+    "aliases": []
+  },
+  "JEFF JOHANSEN": {
+    "role": "survivor",
+    "ru": "Джефф Йохансен",
+    "aliases": []
+  },
+  "JANE ROMERO": {
+    "role": "survivor",
+    "ru": "Джейн Ромеро",
+    "aliases": []
+  },
+  "ASHLEY J WILLIAMS": {
+    "role": "survivor",
+    "ru": "Эш Уильямс",
+    "aliases": [
+      "ASH WILLIAMS",
+      "ASHLEY WILLIAMS",
+      "ASHLEY JOANNA WILLIAMS",
+      "Эшли Уильямс",
+      "Эшли Джей Уильямс"
+    ],
+    "en": "ASH WILLIAMS"
+  },
+  "NANCY WHEELER": {
+    "role": "survivor",
+    "ru": "Нэнси Уиллер",
+    "aliases": [
+      "Robin Buckley",
+      "Робин Бакли"
+    ]
+  },
+  "STEVE HARRINGTON": {
+    "role": "survivor",
+    "ru": "Стив Харрингтон",
+    "aliases": [
+      "Jonathan Byers",
+      "Джонатан Байерс",
+      "Джонатан Баерс"
+    ]
+  },
+  "YUI KIMURA": {
+    "role": "survivor",
+    "ru": "Юи Кимура",
+    "aliases": [
+      "A2",
+      "А2"
+    ]
+  },
+  "ZARINA KASSIR": {
+    "role": "survivor",
+    "ru": "Зарина Кассир",
+    "aliases": []
+  },
+  "CHERYL MASON": {
+    "role": "survivor",
+    "ru": "Шерил Мейсон",
+    "aliases": [
+      "Cybil Bennett",
+      "Сибил Беннетт",
+      "Сибил Беннет",
+      "James Sunderland",
+      "Джеймс Сандерленд",
+      "Lisa Garland",
+      "Лиза Гарленд",
+      "Maria",
+      "Мария",
+      "Shimizu Hinako",
+      "Hinako Shimizu",
+      "Хинако Симидзу",
+      "Хинако Шимизу",
+      "Симидзу Хинако"
+    ]
+  },
+  "FELIX RICHTER": {
+    "role": "survivor",
+    "ru": "Феликс Рихтер",
+    "aliases": []
+  },
+  "ELODIE RAKOTO": {
+    "role": "survivor",
+    "ru": "Элоди Ракото",
+    "aliases": []
+  },
+  "YUN-JIN LEE": {
+    "role": "survivor",
+    "ru": "Ли Юнчин",
+    "aliases": [
+      "LEE YUN-JIN",
+      "Юн-Чжин Ли",
+      "Ли Юн Чжин",
+      "Юн Джин Ли"
+    ]
+  },
+  "JILL VALENTINE": {
+    "role": "survivor",
+    "ru": "Джилл Валентайн",
+    "aliases": [
+      "Claire Redfield",
+      "Клэр Редфилд",
+      "Клэр Рэдфилд",
+      "Sheva Alomar",
+      "Шева Аломар"
+    ]
+  },
+  "LEON S KENNEDY": {
+    "role": "survivor",
+    "ru": "Леон Кеннеди",
+    "aliases": [
+      "LEON SCOTT KENNEDY",
+      "LEON KENNEDY",
+      "Леон С. Кеннеди",
+      "Леон Скотт Кеннеди",
+      "Carlos Oliveira",
+      "Карлос Оливейра",
+      "Chris Redfield",
+      "Крис Редфилд"
+    ],
+    "en": "LEON S. KENNEDY"
+  },
+  "MIKAELA REID": {
+    "role": "survivor",
+    "ru": "Микаэла Рид",
+    "aliases": []
+  },
+  "JONAH VASQUEZ": {
+    "role": "survivor",
+    "ru": "Хонас Васкес",
+    "aliases": [
+      "Джона Васкес"
+    ]
+  },
+  "YOICHI ASAKAWA": {
+    "role": "survivor",
+    "ru": "Ёити Асакава",
+    "aliases": [
+      "Йоити Асакава",
+      "Йоичи Асакава",
+      "Ёичи Асакава"
+    ]
+  },
+  "HADDIE KAUR": {
+    "role": "survivor",
+    "ru": "Хэдди Каур",
+    "aliases": []
+  },
+  "ADA WONG": {
+    "role": "survivor",
+    "ru": "Ада Вонг",
+    "aliases": []
+  },
+  "REBECCA CHAMBERS": {
+    "role": "survivor",
+    "ru": "Ребекка Чемберс",
+    "aliases": []
+  },
+  "VITTORIO TOSCANO": {
+    "role": "survivor",
+    "ru": "Витторио Тоскано",
+    "aliases": [
+      "Geralt of Rivia",
+      "Геральт из Ривии",
+      "Геральт"
+    ]
+  },
+  "THALITA LYRA": {
+    "role": "survivor",
+    "ru": "Талита Лира",
+    "aliases": []
+  },
+  "RENATO LYRA": {
+    "role": "survivor",
+    "ru": "Ренато Лира",
+    "aliases": [
+      "Tubarão",
+      "Тубарао",
+      "Тубаран"
+    ]
+  },
+  "GABRIEL SOMA": {
+    "role": "survivor",
+    "ru": "Габриэль Сома",
+    "aliases": []
+  },
+  "NICOLAS CAGE": {
+    "role": "survivor",
+    "ru": "Николас Кейдж",
+    "aliases": []
+  },
+  "ELLEN RIPLEY": {
+    "role": "survivor",
+    "ru": "Эллен Рипли",
+    "aliases": [
+      "Rain Carradine",
+      "Рейн Каррадайн",
+      "Рэйн Каррадайн",
+      "Рейн Кэррадайн",
+      "William Hudson",
+      "Уильям Хадсон"
+    ]
+  },
+  "ALAN WAKE": {
+    "role": "survivor",
+    "ru": "Алан Уэйк",
+    "aliases": [
+      "Saga Anderson",
+      "Сага Андерсон",
+      "Rose Marigold",
+      "Роуз Мэриголд",
+      "Роуз Мариголд"
+    ]
+  },
+  "SABLE WARD": {
+    "role": "survivor",
+    "ru": "Сейбл Уорд",
+    "aliases": [
+      "Сэйбл Уорд",
+      "Сабл Уорд"
+    ]
+  },
+  "AESTRI YAZAR": {
+    "role": "survivor",
+    "ru": "Аэстри Язар",
+    "aliases": [
+      "BAERMAR URAZ",
+      "The Troupe",
+      "Бармар Ураз",
+      "Баэрмар Ураз",
+      "Бэрмар Ураз",
+      "Труппа"
+    ]
+  },
+  "LARA CROFT": {
+    "role": "survivor",
+    "ru": "Лара Крофт",
+    "aliases": []
+  },
+  "TREVOR BELMONT": {
+    "role": "survivor",
+    "ru": "Тревор Бельмонт",
+    "aliases": [
+      "Alucard",
+      "Алукард",
+      "Richter Belmont",
+      "Рихтер Бельмонт",
+      "Soma Cruz",
+      "Сома Круз"
+    ]
+  },
+  "TAURIE CAIN": {
+    "role": "survivor",
+    "ru": "Тори Кейн",
+    "aliases": [
+      "Таури Кейн"
+    ]
+  },
+  "ORELA ROSE": {
+    "role": "survivor",
+    "ru": "Орела Роуз",
+    "aliases": []
+  },
+  "RICK GRIMES": {
+    "role": "survivor",
+    "ru": "Рик Граймс",
+    "aliases": [
+      "Daryl Dixon",
+      "Дэрил Диксон",
+      "Дерил Диксон",
+      "Glenn Rhee",
+      "Гленн Ри",
+      "Глен Ри",
+      "Negan Smith",
+      "Ниган Смит"
+    ]
+  },
+  "MICHONNE": {
+    "role": "survivor",
+    "ru": "Мишон Граймс",
+    "aliases": [
+      "MICHONNE GRIMES",
+      "Мишонн",
+      "Мишонн Граймс",
+      "Мишон",
+      "Maggie Rhee",
+      "Мэгги Ри",
+      "Мэгги Ри Грин"
+    ],
+    "en": "MICHONNE GRIMES"
+  },
+  "VEE BOONYASAK": {
+    "role": "survivor",
+    "ru": "Ви Бунясак",
+    "aliases": [
+      "Ви Буниясак",
+      "Ви Буньясак"
+    ]
+  },
+  "KWON TAE-YOUNG": {
+    "role": "survivor",
+    "ru": "Квон Тхэён",
+    "aliases": [
+      "Квон Тэён",
+      "Квон Тэ-ён",
+      "Квон Тхэ-ён"
+    ]
+  },
+  "DUSTIN HENDERSON": {
+    "role": "survivor",
+    "ru": "Дастин Хендерсон",
+    "aliases": [
+      "Eddie Munson",
+      "Эдди Мансон",
+      "Эдди Мэнсон"
+    ]
+  },
+  "ELEVEN": {
+    "role": "survivor",
+    "ru": "Одиннадцатая",
+    "aliases": [
+      "Одиннадцать",
+      "Jane Hopper",
+      "Джейн Хоппер"
+    ]
+  },
+  "SHANE WIIGWAAS": {
+    "role": "survivor",
+    "ru": "Шейн Уиигваас",
+    "aliases": [
+      "Шейн Виигваас",
+      "Шейн Вигваас"
+    ]
+  },
+  "AURORA STARDOTTER": {
+    "role": "survivor",
+    "ru": "Аврора Стардоттир",
+    "aliases": []
+  },
+  "SIENNA SHAW": {
+    "role": "survivor",
+    "ru": "Сиенна Шоу",
+    "aliases": []
+  },
+  "THE TRAPPER": {
+    "role": "killer",
+    "ru": "Охотник",
+    "aliases": [
+      "Trapper",
+      "Траппер",
+      "Evan MacMillan",
+      "Эван Макмиллан",
+      "Attack Titan",
+      "Атакующий титан",
+      "Naughty Bear",
+      "Непослушный медведь",
+      "The Krampus",
+      "Krampus",
+      "Крампус"
+    ]
+  },
+  "THE WRAITH": {
+    "role": "killer",
+    "ru": "Призрак",
+    "aliases": [
+      "Wraith",
+      "Philip Ojomo",
+      "Филип Оджомо"
+    ]
+  },
+  "THE HILLBILLY": {
+    "role": "killer",
+    "ru": "Деревенщина",
+    "aliases": [
+      "Hillbilly",
+      "Max Thompson Jr",
+      "Макс Томпсон младший"
+    ]
+  },
+  "THE NURSE": {
+    "role": "killer",
+    "ru": "Медсестра",
+    "aliases": [
+      "Nurse",
+      "Sally Smithson",
+      "Салли Смитсон",
+      "The Collector",
+      "Collector",
+      "Коллекционер",
+      "Mephisto",
+      "Мефисто"
+    ]
+  },
+  "THE SHAPE": {
+    "role": "killer",
+    "ru": "Тень",
+    "aliases": [
+      "Shape",
+      "Michael Myers",
+      "Майкл Майерс",
+      "Майкл Майерз",
+      "Майерс"
+    ]
+  },
+  "THE HAG": {
+    "role": "killer",
+    "ru": "Ведьма",
+    "aliases": [
+      "Hag",
+      "Lisa Sherwood",
+      "Лиза Шервуд"
+    ]
+  },
+  "THE DOCTOR": {
+    "role": "killer",
+    "ru": "Доктор",
+    "aliases": [
+      "Doctor",
+      "Herman Carter",
+      "Герман Картер",
+      "Pharaoh Eddie",
+      "Фараон Эдди",
+      "Эдди-фараон",
+      "The Look-See",
+      "Look-See",
+      "Лук-Си",
+      "Лукси"
+    ]
+  },
+  "THE HUNTRESS": {
+    "role": "killer",
+    "ru": "Охотница",
+    "aliases": [
+      "Huntress",
+      "Anna",
+      "Анна",
+      "The Baba Yaga",
+      "Baba Yaga",
+      "Баба-яга",
+      "The Mordeo",
+      "Mordeo",
+      "Мордео",
+      "The Were-Elk",
+      "Were-Elk",
+      "Лось-оборотень",
+      "Олень-оборотень",
+      "Facemelter Eddie",
+      "Эдди Плавитель лиц",
+      "Эдди-плавитель лиц"
+    ]
+  },
+  "THE CANNIBAL": {
+    "role": "killer",
+    "ru": "Каннибал",
+    "aliases": [
+      "Cannibal",
+      "Leatherface",
+      "Bubba Sawyer",
+      "Кожаное лицо",
+      "Бубба Сойер"
+    ]
+  },
+  "THE NIGHTMARE": {
+    "role": "killer",
+    "ru": "Кошмар",
+    "aliases": [
+      "Nightmare",
+      "Freddy Krueger",
+      "Фредди Крюгер"
+    ]
+  },
+  "THE PIG": {
+    "role": "killer",
+    "ru": "Свинья",
+    "aliases": [
+      "Pig",
+      "Amanda Young",
+      "Аманда Янг"
+    ]
+  },
+  "THE CLOWN": {
+    "role": "killer",
+    "ru": "Клоун",
+    "aliases": [
+      "Clown",
+      "Kenneth Chase",
+      "Кеннет Чейз",
+      "Jeffrey Hawk",
+      "Джеффри Хоук"
+    ]
+  },
+  "THE SPIRIT": {
+    "role": "killer",
+    "ru": "Дух",
+    "aliases": [
+      "Spirit",
+      "Rin Yamaoka",
+      "Рин Ямаока",
+      "Bubble Head Nurse",
+      "Медсестра с пузырём на голове",
+      "Медсестра с пузырем на голове",
+      "Tomie Kawakami",
+      "Томиэ Каваками",
+      "Томие Каваками",
+      "The War Hammer Titan",
+      "War Hammer Titan",
+      "Титан-молот"
+    ]
+  },
+  "THE LEGION": {
+    "role": "killer",
+    "ru": "Легион",
+    "aliases": [
+      "Legion",
+      "Frank Morrison",
+      "Julie Kostenko",
+      "Susie Lavoie",
+      "Joey Cadogan",
+      "Фрэнк Моррисон",
+      "Джули Костенко",
+      "Сьюзи Лавуа",
+      "Джоуи Кадоган",
+      "HUNK",
+      "ХАНК"
+    ]
+  },
+  "THE PLAGUE": {
+    "role": "killer",
+    "ru": "Чума",
+    "aliases": [
+      "Plague",
+      "Adiris",
+      "Адирис"
+    ]
+  },
+  "THE GHOST FACE": {
+    "role": "killer",
+    "ru": "Гоуст Фейс",
+    "aliases": [
+      "Ghost Face",
+      "Ghostface",
+      "Гоустфейс",
+      "Danny Johnson",
+      "Дэнни Джонсон",
+      "Jed Olsen",
+      "Джед Олсен"
+    ]
+  },
+  "THE DEMOGORGON": {
+    "role": "killer",
+    "ru": "Демогоргон",
+    "aliases": [
+      "Demogorgon"
+    ]
+  },
+  "THE ONI": {
+    "role": "killer",
+    "ru": "Они",
+    "aliases": [
+      "Oni",
+      "Kazan Yamaoka",
+      "Казан Ямаока",
+      "The Minotaur",
+      "Minotaur",
+      "Минотавр",
+      "Murderous Grizzly",
+      "Гризли-убийца",
+      "Samurai Eddie",
+      "Эдди-самурай",
+      "Самурай Эдди",
+      "The Armoured Titan",
+      "Armored Titan",
+      "Armoured Titan",
+      "Бронированный титан"
+    ]
+  },
+  "THE DEATHSLINGER": {
+    "role": "killer",
+    "ru": "Стрелок",
+    "aliases": [
+      "Deathslinger",
+      "Caleb Quinn",
+      "Калеб Куинн",
+      "Кейлеб Куинн",
+      "Stranger Eddie",
+      "Эдди-незнакомец",
+      "Незнакомец Эдди"
+    ]
+  },
+  "THE EXECUTIONER": {
+    "role": "killer",
+    "ru": "Палач",
+    "aliases": [
+      "Executioner",
+      "Pyramid Head",
+      "Pyramidhead",
+      "Пирамидоголовый"
+    ]
+  },
+  "THE BLIGHT": {
+    "role": "killer",
+    "ru": "Мор",
+    "aliases": [
+      "Blight",
+      "Talbot Grimes",
+      "Тальбот Граймс",
+      "William Birkin",
+      "Уильям Биркин",
+      "The Ferryman",
+      "Ferryman",
+      "Паромщик",
+      "Перевозчик"
+    ]
+  },
+  "THE TWINS": {
+    "role": "killer",
+    "ru": "Близнецы",
+    "aliases": [
+      "Twins",
+      "Charlotte and Victor",
+      "Charlotte Deshayes",
+      "Victor Deshayes",
+      "Шарлотта и Виктор",
+      "Шарлотта Деше",
+      "Виктор Деше"
+    ]
+  },
+  "THE TRICKSTER": {
+    "role": "killer",
+    "ru": "Трюкач",
+    "aliases": [
+      "Trickster",
+      "Hak Ji-woon",
+      "Хак Чиун",
+      "MiNA",
+      "МиНА"
+    ]
+  },
+  "THE NEMESIS": {
+    "role": "killer",
+    "ru": "Немезис",
+    "aliases": [
+      "Nemesis"
+    ]
+  },
+  "THE CENOBITE": {
+    "role": "killer",
+    "ru": "Сенобит",
+    "aliases": [
+      "Cenobite",
+      "Pinhead",
+      "Elliot Spencer",
+      "Пинхед",
+      "Эллиот Спенсер",
+      "The Chatterer",
+      "Chatterer",
+      "Болтун",
+      "Щёлкун",
+      "Чаттерер"
+    ]
+  },
+  "THE ARTIST": {
+    "role": "killer",
+    "ru": "Художница",
+    "aliases": [
+      "Artist",
+      "Carmina Mora",
+      "Кармина Мора",
+      "Boulet Artist",
+      "Художница Буле",
+      "Lilith",
+      "Лилит",
+      "Miss Fuchi",
+      "Мисс Фути",
+      "Мисс Фучи",
+      "The Jabberwock",
+      "Jabberwock",
+      "Бармаглот",
+      "The Leshen",
+      "Leshen",
+      "Леший"
+    ]
+  },
+  "THE ONRYO": {
+    "role": "killer",
+    "ru": "Онрё",
+    "aliases": [
+      "Onryo",
+      "Sadako Yamamura",
+      "Садако Ямамура"
+    ],
+    "en": "THE ONRYŌ"
+  },
+  "THE DREDGE": {
+    "role": "killer",
+    "ru": "Грязь",
+    "aliases": [
+      "Dredge",
+      "Belial",
+      "Белиал",
+      "Eddie's Tribute",
+      "Дань Эдди",
+      "Half Spirits' Torments",
+      "Мучения полудухов"
+    ]
+  },
+  "THE MASTERMIND": {
+    "role": "killer",
+    "ru": "Кукловод",
+    "aliases": [
+      "Mastermind",
+      "Albert Wesker",
+      "Альберт Вескер",
+      "Вескер"
+    ]
+  },
+  "THE KNIGHT": {
+    "role": "killer",
+    "ru": "Рыцарь",
+    "aliases": [
+      "Knight",
+      "Tarhos Kovács",
+      "Тархош Ковач",
+      "The Draugr",
+      "Draugr",
+      "Драугр"
+    ]
+  },
+  "THE SKULL MERCHANT": {
+    "role": "killer",
+    "ru": "Торговка Черепами",
+    "aliases": [
+      "Skull Merchant",
+      "Adriana Imai",
+      "Адриана Имаи"
+    ]
+  },
+  "THE SINGULARITY": {
+    "role": "killer",
+    "ru": "Сингулярность",
+    "aliases": [
+      "Singularity",
+      "HUX-A7-13",
+      "ХАКС-А7-13",
+      "Thing from the Stars",
+      "The Thing from the Stars",
+      "Нечто со звёзд",
+      "Существо со звезд"
+    ]
+  },
+  "THE XENOMORPH": {
+    "role": "killer",
+    "ru": "Ксеноморф",
+    "aliases": [
+      "Xenomorph",
+      "The Xenomorph King",
+      "Xenomorph King",
+      "Король ксеноморфов",
+      "Ксеноморф-король",
+      "The Xenomorph Queen",
+      "Xenomorph Queen",
+      "Королева ксеноморфов",
+      "Ксеноморф-королева"
+    ]
+  },
+  "THE GOOD GUY": {
+    "role": "killer",
+    "ru": "Хороший Парень",
+    "aliases": [
+      "Good Guy",
+      "Chucky",
+      "Charles Lee Ray",
+      "Чаки",
+      "Чарльз Ли Рэй",
+      "Tiffany Valentine",
+      "Тиффани Валентайн"
+    ]
+  },
+  "THE UNKNOWN": {
+    "role": "killer",
+    "ru": "Неведомое",
+    "aliases": [
+      "Unknown",
+      "Неизвестное"
+    ]
+  },
+  "THE LICH": {
+    "role": "killer",
+    "ru": "Лич",
+    "aliases": [
+      "Lich",
+      "Vecna (Dungeons & Dragons)",
+      "Векна (Dungeons & Dragons)"
+    ]
+  },
+  "THE DARK LORD": {
+    "role": "killer",
+    "ru": "Тёмный Властелин",
+    "aliases": [
+      "Dark Lord",
+      "Dracula",
+      "Дракула",
+      "Тёмный Лорд",
+      "True Form",
+      "Истинная форма",
+      "Истинный облик"
+    ]
+  },
+  "THE HOUNDMASTER": {
+    "role": "killer",
+    "ru": "Егерь",
+    "aliases": [
+      "Houndmaster",
+      "Portia Maye",
+      "Порция Мэй"
+    ]
+  },
+  "THE GHOUL": {
+    "role": "killer",
+    "ru": "Гуль",
+    "aliases": [
+      "Ghoul",
+      "Ken Kaneki",
+      "Кен Канеки",
+      "Rize Kamishiro",
+      "Ризе Камиширо",
+      "Ризэ Камисиро"
+    ]
+  },
+  "THE ANIMATRONIC": {
+    "role": "killer",
+    "ru": "Аниматроник",
+    "aliases": [
+      "Animatronic",
+      "William Afton",
+      "Уильям Афтон",
+      "Springtrap",
+      "Спрингтрап",
+      "Yellow Rabbit",
+      "The Yellow Rabbit",
+      "Жёлтый кролик",
+      "Glitchtrap",
+      "Глитчтрап",
+      "Гличтрап"
+    ]
+  },
+  "THE KRASUE": {
+    "role": "killer",
+    "ru": "Красу",
+    "aliases": [
+      "Krasue"
+    ]
+  },
+  "THE FIRST": {
+    "role": "killer",
+    "ru": "Первый",
+    "aliases": [
+      "First",
+      "One",
+      "Один",
+      "Henry Creel",
+      "Генри Крил",
+      "Vecna (Stranger Things)",
+      "Векна (Очень странные дела)"
+    ]
+  },
+  "THE SLASHER": {
+    "role": "killer",
+    "ru": "Слэшер",
+    "aliases": [
+      "Slasher",
+      "Jason Voorhees",
+      "Джейсон Вурхиз"
+    ]
+  },
+  "THE JUDGMENT": {
+    "role": "killer",
+    "ru": "Правосудие",
+    "aliases": [
+      "Judgment",
+      "Judgement",
+      "The Judgement",
+      "Судья"
+    ]
+  },
+  "TERRIFIER": {
+    "role": "killer",
+    "ru": "Ужасающий",
+    "aliases": [
+      "The Terrifier",
+      "Art the Clown",
+      "Клоун Арт",
+      "Арт-клоун"
+    ],
+    "en": "THE TERRIFIER"
+  }
+}
