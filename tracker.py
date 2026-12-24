@@ -21,7 +21,7 @@ from typing import Optional
 import numpy as np
 from PIL import Image
 
-VERSION = "0.3.1"
+VERSION = "0.3.2"
 ROOT = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
 
 def choose_home(root=ROOT):
@@ -508,20 +508,56 @@ def settings_dialog(parent,cfg):
     parent.wait_window(win)
     return answer[0] if answer else None
 
-# Recognition uses user-provided local reference icons or confirmed scoreboard
-# examples. Keep all reference data outside Git. Never guess a partial identity.
+# Built-in compact similarity signatures complement local reference icons and
+# confirmed scoreboard examples. Only local examples retain full feature vectors.
 PERK_UNKNOWN = "Не распознан"
 PERK_EMPTY = "Нет перка"
 PERK_UNRECORDED = "Не записан"
 PERK_FEATURE_SIZE = 32
 PERK_THRESHOLD = .90
 PERK_MARGIN = .075
+PERK_BUILTIN_THRESHOLD = .88
+PERK_BUILTIN_MARGIN = .06
+PERK_SIGNATURE_BITS = 256
+PERK_SIGNATURE_PATH = ROOT / "assets" / "perk-signatures.tsv"
+_SIGNATURE_PROJECTION = None
 # Shared/renamed illustrations cannot be uniquely identified by a glyph.
 AMBIGUOUS_PERKS = {
     "Object of Obsession", "Bound by Obsession",
     "Batteries Included", "Gaining Steam",
     "Hex: Two Can Play", "Hex: Eye for an Eye",
     "Friends 'til the End", "One-Track Mind",
+    "Dying Light", "Cull the Weak", "Play with Your Food", "See How They Run",
+    "Decisive Strike", "Will to Live", "Hex: Plaything", "Hex: Fortune's Fool",
+}
+# Filename exceptions from the current default pack; identifiers, not images.
+PERK_FILENAME_ALIASES = {
+    "generatorovercharge": ("killer", "Overcharge"),
+    "darknessrevelated": ("killer", "Darkness Revealed"),
+    "deadmanswitch": ("killer", "Dead Man's Switch"),
+    "boondestroyer": ("killer", "Shattered Hope"),
+    "floodofrage": ("killer", "Scourge Hook: Floods of Rage"),
+    "cruelconfinement": ("killer", "Cruel Limits"),
+    "hexbloodfavor": ("killer", "Hex: Blood Favour"),
+    "bbqandchili": ("killer", "Barbecue & Chilli"),
+    "vittoriosgambit": ("survivor", "Quick Gambit"),
+    "franklinsloss": ("killer", "Franklin's Demise"),
+    "awakenedawarenesss": ("killer", "Awakened Awareness"),
+    "selfaware": ("killer", "Machine Learning"),
+    "friendstilltheend": ("killer", "Friends 'til the End"),
+    "thatanophobia": ("killer", "Thanatophobia"),
+    "hatred": ("killer", "Rancor"),
+    "toywiththem": ("killer", "Keep Them Waiting"),
+    "desperatefocus": ("survivor", "Down to the Last"),
+}
+# Renamed licensed variants: add both labels for a shared candidate, but require
+# manual confirmation for pairs whose artwork cannot prove ownership.
+PERK_SHARED_NAMES = {
+    ("survivor", "Object of Obsession"): "Bound by Obsession",
+    ("survivor", "Decisive Strike"): "Will to Live",
+    ("killer", "Dying Light"): "Cull the Weak",
+    ("killer", "Play with Your Food"): "See How They Run",
+    ("killer", "Hex: Plaything"): "Hex: Fortune's Fool",
 }
 
 def perk_key(value):
@@ -636,8 +672,11 @@ def reference_feature(image):
 
 def perk_icon_name(filename):
     stem=Path(filename).stem
-    stem=re.sub(r"^(?:T_UI_)?icons?Perks?[_ -]*", "",stem,flags=re.I)
+    stem=re.sub(r"^(?:T_(?:UI_)?)?icons?Perks?[_ -]*", "",stem,flags=re.I)
     k=perk_key(stem)
+    alias=PERK_FILENAME_ALIASES.get(k)
+    if alias and (k != "selfaware" or "umbra" in [x.casefold() for x in Path(filename.replace("\\", "/")).parts]):
+        return alias
     # Some unlicensed/renamed perks retain the former technical filename.
     # Do not guess renamed icons: only names matching the current catalog or
     # an explicitly supplied manifest are accepted.
@@ -649,12 +688,50 @@ def perk_icon_name(filename):
                 matches.append((role,name))
     return matches[0] if len(matches)==1 else None
 
+def perk_signature(feature):
+    """A 256-bit similarity hash; no pixel grid or source image is retained."""
+    global _SIGNATURE_PROJECTION
+    if feature is None:
+        return None
+    if _SIGNATURE_PROJECTION is None:
+        # Legacy RandomState gives a reproducible fixed Rademacher projection.
+        rng=np.random.RandomState(20261224)
+        _SIGNATURE_PROJECTION=(rng.randint(0,2,(PERK_SIGNATURE_BITS, PERK_FEATURE_SIZE**2),dtype=np.int8)*2-1).astype(np.float32)
+    return np.packbits(np.einsum("ij,j->i",_SIGNATURE_PROJECTION,feature,optimize=False)>=0)
+
+
+def read_perk_signatures(path):
+    result={}
+    if not path or not Path(path).is_file():
+        return result
+    lines=Path(path).read_text(encoding="utf-8").splitlines()
+    if not lines or lines[0]!="# simhash-rademacher-256-v1":
+        raise ValueError("Unknown perk signature format")
+    for line in lines[1:]:
+        if not line or line.startswith("#"):
+            continue
+        role,name,value=line.split("\t")
+        if canonical_perk(name,role)!=name:
+            continue
+        if len(value)!=PERK_SIGNATURE_BITS//4:
+            raise ValueError("Invalid signature length")
+        bits=np.unpackbits(np.frombuffer(bytes.fromhex(value),dtype=np.uint8))
+        result.setdefault((role,name),[]).append(bits)
+    return result
+
+
 class PerkReferences:
-    def __init__(self, path=None):
+    def __init__(self, path=None, builtin_path=None):
         self.path=Path(path or APP_HOME/"perk-references.json")
         self.items={}
         self._matrix={}
+        self._signature_matrix={}
+        self.builtin={}
         self.warning=""
+        try:
+            self.builtin=read_perk_signatures(builtin_path if builtin_path is not None else PERK_SIGNATURE_PATH if path is None else None)
+        except (OSError,ValueError,TypeError):
+            self.warning="Не удалось прочитать встроенную базу перков."
         if self.path.is_file():
             try:
                 for entry in json.loads(self.path.read_text(encoding="utf-8")):
@@ -668,7 +745,7 @@ class PerkReferences:
                 self.warning="Не удалось прочитать локальные эталоны перков."
 
     def count(self):
-        return len(self.items)
+        return len(self.items.keys() | self.builtin.keys())
 
     def add(self, role, name, feature):
         if not name or canonical_perk(name,role)!=name or feature is None:
@@ -696,13 +773,20 @@ class PerkReferences:
             pairs=[(n,v) for (r,n),vectors in self.items.items() if r==role for v in vectors]
             self._matrix[role]=([n for n,v in pairs],np.stack([v for n,v in pairs]) if pairs else None)
         names,matrix=self._matrix[role]
-        if matrix is None:
-            return []
-        # Compare against all distinct names, not variants of the same name.
-        score=matrix@feature
+        # Compare local vectors and compact built-in signatures by estimated cosine similarity.
         best={}
-        for name,value in zip(names,score):
-            best[name]=max(best.get(name,-1),float(value))
+        if matrix is not None:
+            for name,value in zip(names,matrix@feature):
+                best[name]=max(best.get(name,-1),float(value))
+        if role not in self._signature_matrix:
+            pairs=[(n,v) for (r,n),vectors in self.builtin.items() if r==role for v in vectors]
+            self._signature_matrix[role]=([n for n,v in pairs],np.stack([v for n,v in pairs]) if pairs else None)
+        hash_names,hash_matrix=self._signature_matrix[role]
+        if hash_matrix is not None:
+            query=np.unpackbits(perk_signature(feature))
+            distance=np.count_nonzero(hash_matrix!=query,axis=1)/PERK_SIGNATURE_BITS
+            for name,value in zip(hash_names,np.cos(np.pi*distance)):
+                best[name]=max(best.get(name,-1),float(value))
         return sorted(best.items(),key=lambda p:(-p[1],p[0]))
 
     def suggest(self, image, role):
@@ -711,8 +795,10 @@ class PerkReferences:
             return None, []
         # Two independent candidate names are needed for a meaningful margin.
         first=ranked[0]
-        accepted=(len(ranked)>=2 and first[1]>=(PERK_THRESHOLD if len(ranked)>=10 else .96)
-                  and first[1]-ranked[1][1]>=PERK_MARGIN and first[0] not in AMBIGUOUS_PERKS)
+        threshold=PERK_BUILTIN_THRESHOLD if self.builtin else PERK_THRESHOLD
+        margin=PERK_BUILTIN_MARGIN if self.builtin else PERK_MARGIN
+        accepted=(len(ranked)>=2 and first[1]>=(threshold if len(ranked)>=10 else .96)
+                  and first[1]-ranked[1][1]>=margin and first[0] not in AMBIGUOUS_PERKS)
         return (first[0] if accepted else None), ranked[:4]
 
     def import_pack(self, location):
@@ -1954,7 +2040,7 @@ def run_gui(cfg, store):
         finally:
             busy.clear()
     ttk.Button(buttons,text="Эталоны перков",command=reference_import).pack(side="left",padx=5)
-    ref_status=tk.StringVar(value=f"Перки: {PerkReferences().count()} эталонов; неизвестные перки можно исправить после F9.")
+    ref_status=tk.StringVar(value=f"Перки: {PerkReferences().count()} эталонов; импорт необязателен.")
     ttk.Label(root,textvariable=ref_status,wraplength=660).pack()
     def beep(success):
         try:

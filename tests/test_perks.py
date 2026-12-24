@@ -111,6 +111,37 @@ class PerkImageTests(unittest.TestCase):
             self.assertEqual(refs.count(),1)
             self.assertFalse((root/"Perks").exists())
 
+    def test_builtin_signatures_and_local_learning_are_separate(self):
+        with tempfile.TemporaryDirectory() as d:
+            local=Path(d)/"local.json"
+            builtin=Path(d)/"builtin.tsv"
+            features=[t.scoreboard_feature(self.glyph(i)) for i in (0,1)]
+            builtin.write_text("# simhash-rademacher-256-v1\n" + "".join(
+                f"survivor\t{name}\t{t.perk_signature(feature).tobytes().hex()}\n"
+                for name,feature in zip(("Bond","Lithe"),features)),encoding="utf-8")
+            original=builtin.read_bytes()
+            refs=t.PerkReferences(local,builtin)
+            self.assertEqual(refs.count(),2)
+            self.assertEqual(refs.suggest(self.glyph(0),"survivor")[0],"Bond")
+            self.assertIsNone(refs.suggest(self.glyph(0),"killer")[0])
+            self.assertTrue(refs.add("survivor","Bond",features[0]))
+            refs.save()
+            self.assertEqual(builtin.read_bytes(),original)
+            self.assertEqual(len(__import__("json").loads(local.read_text())),1)
+            self.assertEqual(t.PerkReferences(local,builtin).count(),2)
+
+    def test_shipped_database_covers_catalog_and_has_no_pixel_vectors(self):
+        refs=t.PerkReferences()
+        expected={(role,name) for role,names in t.PERK_NAMES.items() for name in names}
+        self.assertEqual(set(refs.builtin),expected)
+        self.assertTrue(all(v.shape==(t.PERK_SIGNATURE_BITS,)
+                            for vectors in refs.builtin.values() for v in vectors))
+        self.assertEqual(t.perk_icon_name("Perks/Ion/T_iconPerks_BoonExponential.png"),
+                         ("survivor","Boon: Exponential"))
+        self.assertEqual(t.perk_icon_name("Perks/Umbra/IconPerks_SelfAware.png"),
+                         ("killer","Machine Learning"))
+        self.assertIsNone(t.perk_icon_name("Perks/Qatar/IconPerks_SelfAware.png"))
+
     def test_layout_all_twenty_slots(self):
         im=Image.new("RGB",(2048,1148),"black")
         crops=[c for slot in range(1,6) for c in t.perk_crops(im,slot)]

@@ -23,11 +23,9 @@ After each match, open **MATCH SCOREBOARD**, press **F9**, review the results, a
 
 ## Perk recognition
 
-1. Download the regular [Default Icons](https://nightlight.gg/packs/default) ZIP for the current game patch.
-2. In the tracker, select the perk reference button (`Эталоны перков`) and choose the ZIP or extracted folder.
-3. Review the four perk slots per participant after capture. Correct uncertain matches in the review dialog. Unknown and empty slots are distinct.
+A built-in database of compact similarity hashes covers the 339 perk names in the current catalog. No icon download or manual installation is required. After capture, review the four perk slots per participant. Unknown or visually ambiguous perks require manual selection; empty and unknown slots are distinct.
 
-The reference images and corrections stay on your PC. No game images are distributed in this repository. Recognition is best-effort and can require correction after game updates or with unusual UI scaling. Perk pick rates use fully recognized builds; partial builds contribute to a separate count.
+The optional perk reference button (`Эталоны перков`) can import a local ZIP or extracted PNG folder, for example an updated [NightLight Default Icons](https://nightlight.gg/packs/default) pack. Local corrections stay on your PC and are preserved by updates. The repository contains only recognition hashes and names, not game images. Recognition is best-effort; unusual UI scaling and new or visually identical icons may require correction. Perk pick rates use fully recognized builds; partial builds contribute to a separate count.
 
 ## Google Sheets (optional)
 
