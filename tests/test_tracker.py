@@ -1,0 +1,185 @@
+import collections
+import json
+import os
+from pathlib import Path
+import sqlite3
+import sys
+import tempfile
+import types
+import unittest
+from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
+
+import tracker
+from scripts.migrate import migrate
+
+def rows(seed, own="survivor"):
+    chars=["STEVE HARRINGTON","LARA CROFT","NEA KARLSSON","TREVOR BELMONT","THE SPIRIT"]
+    nicks=["TestSelf","Lara Croft","TestPeer","NotApproved","TestKiller"] if own=="survivor" else ["TestPeer","Lara Croft","Other","NotApproved","TestSelf"]
+    return [tracker.Row(i+1,chars[i],nicks[i],"killer" if i==4 else "survivor",seed*100+i,
+               "self" if nicks[i]=="TestSelf" else "anonymous" if i==1 else "skip" if i==3 else "player",
+               .95,False,outcome=["escaped","dead","dead","escaped","unknown"][i]) for i in range(5)]
+
+class ConfigTests(unittest.TestCase):
+    def test_defaults_and_legacy(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);p=root/"config.json"
+            self.assertEqual(tracker.config(p,require_nick=False)["my_nickname"],"")
+            with self.assertRaises(ValueError):tracker.config(p)
+            tracker.save_config({"my_nickname":"TestSelf","spreadsheet_id":"","service_account_file":""},p)
+            self.assertEqual(tracker.config(p)["my_nickname"],"TestSelf")
+            with patch.dict(os.environ,{"DBD_TRACKER_HOME":""}):
+                self.assertEqual(tracker.choose_home(root),root)
+            self.assertEqual(tracker.config(p)["auto_review_min_confidence"],.8)
+    def test_validate_settings(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            base=tracker.validate_settings({"my_nickname":" TestSelf "})
+            self.assertEqual(base["my_nickname"],"TestSelf")
+            self.assertEqual(base["spreadsheet_id"],"")
+            with self.assertRaises(ValueError):tracker.validate_settings({"my_nickname":" "})
+            with self.assertRaises(ValueError):tracker.parse_spreadsheet_id("https://not-google.invalid/spreadsheets/d/test")
+            self.assertEqual(tracker.parse_spreadsheet_id("https://docs.google.com/spreadsheets/d/Example_123/edit"),"Example_123")
+            p=root/"test-key.json"
+            p.write_text(json.dumps({"type":"service_account","client_email":"placeholder@example.invalid","private_key":"NOT_A_REAL_KEY"}))
+            self.assertEqual(tracker.validate_settings({"my_nickname":"TestSelf","spreadsheet_id":"TestSheet","service_account_file":p.name},root)["service_account_file"],p.name)
+            with self.assertRaises(ValueError):tracker.validate_settings({"my_nickname":"TestSelf","spreadsheet_id":"TestSheet","service_account_file":"nonexistent.json"},root)
+
+class HistoryTests(unittest.TestCase):
+    def test_anonymous_and_repeat(self):
+        with tempfile.TemporaryDirectory() as d:
+            s=tracker.Store(Path(d)/"db.sqlite")
+            self.assertTrue(s.add(rows(1),"TestSelf"))
+            self.assertFalse(s.add(rows(1),"TestSelf"))
+            self.assertTrue(s.add(rows(2,"killer"),"TestSelf"))
+            tabs=s.tables()
+            self.assertEqual(collections.Counter(r[8] for r in tabs["Встречи"][1:]),{1:4,2:4})
+            self.assertTrue(all(r[9]=="2/4" for r in tabs["Матчи"][1:]))
+            players={r[0]:r for r in tabs["Игроки"][1:]}
+            self.assertNotIn("Lara Croft",players)
+            self.assertNotIn("NotApproved",players)
+            self.assertEqual(players["TestPeer"][1:3],[2,"Друг, Враг"])
+            self.assertEqual(tabs["Моя статистика"][8][1],1)
+            self.assertEqual(tabs["Моя статистика"][8][8],.5)
+            with sqlite3.connect(s.path) as db:
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM encounters WHERE status<>'player' AND nickname<>''").fetchone()[0],0)
+            s.export(Path(d)/"csv")
+            self.assertTrue((Path(d)/"csv"/"Матчи.csv").exists())
+    def test_legacy_migration_and_missing_seats(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/"legacy.sqlite"
+            with sqlite3.connect(p) as db:
+                db.executescript("""
+                CREATE TABLE matches(id INTEGER PRIMARY KEY,fingerprint TEXT UNIQUE NOT NULL,played_at TEXT NOT NULL,my_role TEXT NOT NULL,my_character TEXT NOT NULL,my_score INTEGER NOT NULL,anonymous_count INTEGER NOT NULL,bot_count INTEGER NOT NULL,skipped_count INTEGER NOT NULL);
+                CREATE TABLE encounters(match_id INTEGER NOT NULL,slot INTEGER NOT NULL,nickname TEXT NOT NULL,nickname_key TEXT NOT NULL,character TEXT NOT NULL,role TEXT NOT NULL,relation TEXT NOT NULL,score INTEGER NOT NULL,PRIMARY KEY(match_id,slot));
+                INSERT INTO matches VALUES(1,'finger','2026-01-01T13:10:00+05:00','survivor','STEVE HARRINGTON',10000,2,0,0);
+                INSERT INTO encounters VALUES(1,2,'TestPeer','testpeer','NEA KARLSSON','survivor','ally',1000);
+                INSERT INTO encounters VALUES(1,5,'TestKiller','testkiller','THE SPIRIT','killer','opponent',2000);
+                """)
+            s=tracker.Store(p);tabs=s.tables()
+            self.assertEqual(len(tabs["Встречи"])-1,4)
+            self.assertEqual(sum(r[1]=="Ник не сохранён" for r in tabs["Встречи"][1:]),2)
+            self.assertEqual(len(tabs["Игроки"])-1,2)
+            self.assertEqual(tabs["Матчи"][1][9],"2/4")
+            self.assertEqual(tabs["Матчи"][1][1],"01.01.2026 13:10")
+            self.assertEqual(len(tracker.Store(p).tables()["Встречи"]),5)
+    def test_periods_and_missing_results(self):
+        now=datetime(2026,2,1,tzinfo=timezone.utc)
+        ms=[tracker.MatchData(i,(now-timedelta(days=days)).isoformat(),role,"Test",1000,"unknown",None,None,None,0)
+            for i,(days,role) in enumerate([(0,"survivor"),(7,"survivor"),(30,"killer"),(31,"killer")],1)]
+        d=tracker.build_dashboard(ms,now)
+        self.assertEqual(d[0][:6],["Всего матчей",4,"За 7 дней",2,"За 30 дней",3])
+        self.assertEqual(d[8][1],"")
+        self.assertEqual(d[8][8],"")
+
+def all_named_killer_rows():
+    result = rows(9, "killer")
+    for row, nickname in zip(result, ["TestPeer1", "2 0 2 7", "TestPeer3", "TestPeer4", "TestSelf"]):
+        row.nickname = nickname
+        row.status = "self" if nickname == "TestSelf" else "player"
+        if row.role == "survivor":
+            row.outcome = "dead"
+    return result
+
+
+class RegressionTests(unittest.TestCase):
+    def test_four_nicks_including_spaced_digits(self):
+        with tempfile.TemporaryDirectory() as d:
+            s = tracker.Store(Path(d) / "db.sqlite")
+            s.add(rows(1, "killer"), "TestSelf")
+            s.add(all_named_killer_rows(), "TestSelf")
+            tabs = s.tables()
+            self.assertEqual(tabs["Матчи"][1][5:10], ["4K", 4, 0, "4/4", "4/4"])
+            self.assertEqual(tabs["Матчи"][2][9], "2/4")
+            encounters = [r[1] for r in tabs["Встречи"][1:] if r[8] == 2]
+            self.assertEqual(set(encounters), {"TestPeer1", "2 0 2 7", "TestPeer3", "TestPeer4"})
+            self.assertEqual(len(encounters), 4)
+            self.assertIn("2 0 2 7", {r[0] for r in tabs["Игроки"][1:]})
+
+    def test_migrate_existing_installation(self):
+        with tempfile.TemporaryDirectory() as d:
+            source=Path(d)/"old"
+            target=Path(d)/"new"
+            source.mkdir()
+            history=tracker.Store(source/"data"/"dbd.sqlite")
+            history.add(all_named_killer_rows(), "TestSelf")
+            key=source/"mock-key.json"
+            key.write_text('{"type":"service_account","private_key":"NOT_A_REAL_KEY"}')
+            config=source/"config.json"
+            tracker.save_config({"my_nickname":"TestSelf","spreadsheet_id":"Example_123","service_account_file":key.name},config)
+            before=config.read_bytes()
+            self.assertEqual(migrate(source,target),(1,True))
+            self.assertEqual(config.read_bytes(),before)
+            self.assertEqual(tracker.Store(target/"data"/"dbd.sqlite").tables()["Матчи"][1][9],"4/4")
+            new_config=tracker.config(target/"config.json")
+            self.assertEqual(Path(new_config["service_account_file"]).read_bytes(),key.read_bytes())
+            self.assertEqual(new_config["spreadsheet_id"],"Example_123")
+            with self.assertRaisesRegex(ValueError,"уже есть"):
+                migrate(source,target)
+
+
+class SheetsTests(unittest.TestCase):
+    def test_empty_history_never_syncs(self):
+        with tempfile.TemporaryDirectory() as d:
+            s=tracker.Store(Path(d)/"db.sqlite")
+            self.assertIn("пуста",tracker.sync_google(s,{"spreadsheet_id":"TestSheet"}))
+    def test_remote_guard_and_atomic_formatting(self):
+        with tempfile.TemporaryDirectory() as d:
+            s=tracker.Store(Path(d)/"db.sqlite");s.add(all_named_killer_rows(),"TestSelf")
+            calls=[]
+            meta={"sheets":[{"properties":{"sheetId":1,"title":"DBD_Матчи","index":3,"gridProperties":{"rowCount":1000,"columnCount":10}}}]}
+            dates=s.tables()["Матчи"][1]
+            # A native Sheets date serial must be accepted, but unrelated data must not.
+            remote={"values":[["Матч","Дата"],[1,tracker.sheet_date(dates[1])]]}
+            class Response:
+                def __init__(self,value):self.value=value
+                def raise_for_status(self):pass
+                def json(self):return self.value
+            class Cred:
+                @classmethod
+                def from_service_account_file(cls,*a,**kw):return object()
+            class Session:
+                def __init__(self,*a):pass
+                def request(self,method,url,**kwargs):
+                    calls.append((method,url,kwargs))
+                    return Response(remote if "/values/" in url else meta if method=="GET" else {})
+            mods={name:types.ModuleType(name) for name in ["google","google.oauth2","google.oauth2.service_account","google.auth","google.auth.transport","google.auth.transport.requests"]}
+            mods["google.oauth2.service_account"].Credentials=Cred
+            mods["google.auth.transport.requests"].AuthorizedSession=Session
+            cfg={"spreadsheet_id":"TestSheet","service_account_file":"fixture.json"}
+            with patch.dict(sys.modules,mods):
+                self.assertIn("обновлена",tracker.sync_google(s,cfg))
+                self.assertEqual([x[0] for x in calls],["GET","GET","POST"])
+                updates = [q["updateCells"] for q in calls[-1][2]["json"]["requests"]
+                           if "updateCells" in q and q["updateCells"]["range"]["sheetId"] == 1]
+                self.assertEqual(len(updates), 1)
+                self.assertEqual(updates[0]["range"]["endColumnIndex"], 15)
+                self.assertEqual(updates[0]["rows"][0]["values"][9]["userEnteredValue"]["stringValue"], "Ники других игроков")
+                self.assertEqual(updates[0]["rows"][1]["values"][9]["userEnteredValue"]["stringValue"], "4/4")
+                remote["values"].append([99,tracker.sheet_date(dates[1])])
+                calls.clear()
+                with self.assertRaisesRegex(ValueError,"отсутствующие"):tracker.sync_google(s,cfg)
+                self.assertEqual([x[0] for x in calls],["GET","GET"])
+
+if __name__=="__main__":
+    unittest.main()

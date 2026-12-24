@@ -1,0 +1,121 @@
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+from datetime import datetime, timezone
+import zipfile
+from PIL import Image, ImageDraw
+import numpy as np
+import tracker as t
+
+
+def make_rows(seed=1, own_index=4):
+    chars=["STEVE HARRINGTON","LARA CROFT","NEA KARLSSON","TREVOR BELMONT","THE SPIRIT"]
+    nicks=["TestPeer1","Lara Croft","TestPeer3","TestPeer4","TestKiller"]
+    nicks[own_index]="TestSelf"
+    return [t.Row(i+1,c,n,"killer" if i==4 else "survivor",seed*100+i,
+                  "self" if i==own_index else "anonymous" if i==1 else "player",
+                  .99,False,outcome="dead" if i<4 else "unknown")
+            for i,(c,n) in enumerate(zip(chars,nicks))]
+
+P=("Adrenaline","Bond","Lithe","Hyperfocus")
+K=("No Way Out","Corrupt Intervention","Spirit Fury","Rancor")
+
+class PerkHistoryTests(unittest.TestCase):
+    def test_anonymous_and_partial_builds(self):
+        with tempfile.TemporaryDirectory() as d:
+            s=t.Store(Path(d)/"test.sqlite")
+            rows=make_rows()
+            rows[0].perks=P
+            rows[1].perks=P
+            rows[2].perks=("Adrenaline",None,"",None)
+            rows[3].perks=("Windows of Opportunity","Sprint Burst","Resilience","")
+            rows[4].perks=K
+            self.assertTrue(s.add(rows,"TestSelf"))
+            tabs=s.tables()
+            a=[r for r in tabs["Встречи"][1:] if r[1]=="Аноним"]
+            self.assertEqual(len(a),1)
+            self.assertEqual(a[0][10:15],[*P,"4/4"])
+            self.assertEqual(tabs["Матчи"][1][10:15],[*K,"4/4"])
+            row=next(r for r in tabs["Перки"][1:] if r[2]=="Adrenaline")
+            self.assertEqual(row[3:8],[3,2,3,4,2/3])
+            own=next(r for r in tabs["Мои перки"][1:] if r[2]=="Rancor")
+            self.assertEqual(own[3:8],[1,1,1,1,1.0])
+            self.assertEqual(own[11],1.0)  # 4K
+            build=next(r for r in tabs["Билды"][1:] if r[0]=="Выживший" and r[6]==2)
+            self.assertEqual(build[8],2/3)
+            self.assertNotIn("Lara Croft",{r[0] for r in tabs["Игроки"][1:]})
+            with sqlite3.connect(s.path) as db:
+                self.assertEqual(db.execute("SELECT nickname FROM encounters WHERE status='anonymous'").fetchone()[0],"")
+
+    def test_repeat_improves_unknown_without_duplicates(self):
+        with tempfile.TemporaryDirectory() as d:
+            s=t.Store(Path(d)/"test.sqlite");rows=make_rows()
+            rows[0].perks=("Adrenaline",None,None,None)
+            rows[4].perks=(None,None,None,None)
+            s.add(rows,"TestSelf")
+            rows[0].perks=("Bond","Lithe","Hyperfocus","Resilience")
+            rows[4].perks=K
+            self.assertFalse(s.add(rows,"TestSelf"))
+            tabs=s.tables()
+            self.assertEqual(len(tabs["Матчи"]),2)
+            self.assertEqual(tabs["Встречи"][1][10:15],["Adrenaline","Lithe","Hyperfocus","Resilience","4/4"])
+            self.assertEqual(tabs["Матчи"][1][10:15],[*K,"4/4"])
+
+    def test_unknown_not_treated_as_empty_or_wrong_role(self):
+        self.assertEqual(t.normalize_perks(("Bond","Bond","Rancor",""),"survivor"),(None,None,None,""))
+        self.assertEqual(t.perk_display(()),[t.PERK_UNRECORDED]*4+[""])
+        self.assertEqual(t.perk_display((None,"",None,None)),[t.PERK_UNKNOWN,t.PERK_EMPTY,t.PERK_UNKNOWN,t.PERK_UNKNOWN,"1/4"])
+        now=datetime(2026,12,24,tzinfo=timezone.utc)
+        observations=[("survivor","opponent",("Bond",None,None,None),now.isoformat(),1)]
+        row=t.perk_stats(observations,False,now)[1]
+        self.assertEqual(row[3:8],[1,0,0,1,""])
+        self.assertEqual(row[10:12],[1,1.0])
+
+class PerkImageTests(unittest.TestCase):
+    def glyph(self, kind, dim=255):
+        # Original synthetic geometric test glyphs, not actual game artwork.
+        im=Image.new("RGB",(52,52),(65,40,75))
+        d=ImageDraw.Draw(im)
+        if kind==0:
+            d.rectangle((21,15,28,36),fill=(dim,dim,dim))
+            d.rectangle((14,21,35,28),fill=(dim,dim,dim))
+        else:
+            d.ellipse((15,15,36,36),outline=(dim,dim,dim),width=4)
+        return im
+
+    def test_matching_and_rejection(self):
+        with tempfile.TemporaryDirectory() as d:
+            refs=t.PerkReferences(Path(d)/"refs.json")
+            refs.add("survivor","Bond",t.scoreboard_feature(self.glyph(0)))
+            refs.add("survivor","Lithe",t.scoreboard_feature(self.glyph(1)))
+            self.assertEqual(refs.suggest(self.glyph(0,140),"survivor")[0],"Bond")
+            self.assertIsNone(refs.suggest(self.glyph(0),"killer")[0])
+            self.assertIsNone(refs.suggest(Image.new("RGB",(52,52),"black"),"survivor")[0])
+            refs.save()
+            self.assertEqual(t.PerkReferences(refs.path).count(),2)
+
+    def test_import_zip_without_extraction(self):
+        import io
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);zip_path=root/"icons.zip"
+            im=Image.new("RGBA",(128,128),(0,0,0,0))
+            ImageDraw.Draw(im).rectangle((35,25,75,95),fill=(255,255,255,255))
+            raw=io.BytesIO();im.save(raw,format="PNG")
+            with zipfile.ZipFile(zip_path,"w") as z:
+                z.writestr("Perks/Example/T_UI_iconPerks_Bond.png",raw.getvalue())
+                z.writestr("Perks/Example/T_UI_iconPerks_UnknownIdentifier.png",raw.getvalue())
+                z.writestr("Items/T_UI_item.png",raw.getvalue())
+            refs=t.PerkReferences(root/"refs.json")
+            self.assertEqual(refs.import_pack(zip_path),(1,1))
+            self.assertEqual(refs.count(),1)
+            self.assertFalse((root/"Perks").exists())
+
+    def test_layout_all_twenty_slots(self):
+        im=Image.new("RGB",(2048,1148),"black")
+        crops=[c for slot in range(1,6) for c in t.perk_crops(im,slot)]
+        self.assertEqual(len(crops),20)
+        self.assertTrue(all(im.size==(52,52) for im in crops))
+
+if __name__=="__main__":
+    unittest.main()

@@ -1,0 +1,8 @@
+# Python 3.12 (64-bit)
+rapidocr_onnxruntime==1.4.4
+numpy>=1.26.4,<3
+opencv-python>=4.10,<5
+onnxruntime>=1.19,<2
+Pillow>=10,<14
+google-auth>=2.35,<3
+requests>=2.32,<3

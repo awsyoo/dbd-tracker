@@ -1,0 +1,44 @@
+# Personal settings, local match history, and credentials.
+*.json
+!config.example.json
+*.json.tmp
+*.sqlite*
+*.db*
+*.csv
+data/
+credentials/
+secrets/
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.log
+
+# Game captures / private data: never commit screenshots or recordings.
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.bmp
+*.mp4
+*.mkv
+screenshots/
+
+# Python and build output.
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+build/
+dist/
+release/
+*.spec
+*.zip
+Thumbs.db
+.DS_Store
+
+perk-references.tmp

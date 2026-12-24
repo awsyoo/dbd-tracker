@@ -1,0 +1,2210 @@
+from __future__ import annotations
+
+import argparse
+import collections
+import csv
+import ctypes
+import hashlib
+import json
+import os
+import queue
+import re
+import sqlite3
+import sys
+import threading
+import unicodedata
+from dataclasses import dataclass, asdict, replace
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Optional
+
+import numpy as np
+from PIL import Image
+
+VERSION = "0.3.0"
+ROOT = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
+
+def choose_home(root=ROOT):
+    # Preserve older portable installations. Fresh installs keep data outside
+    # the repository and the executable folder, so updates cannot erase it.
+    override = os.environ.get("DBD_TRACKER_HOME")
+    if override:
+        return Path(override).expanduser().resolve()
+    if (root / "config.json").is_file() or (root / "data" / "dbd.sqlite").is_file():
+        return root
+    if sys.platform == "win32":
+        return Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "DBDTracker"
+    return Path.home() / ".local" / "share" / "DBDTracker"
+
+APP_HOME = choose_home()
+DATA = APP_HOME / "data"
+CONFIG = APP_HOME / "config.json"
+DEFAULT_CONFIG = {"my_nickname": "", "spreadsheet_id": "", "service_account_file": "",
+                  "auto_review_min_confidence": 0.80}
+
+# Perk names are identifiers only; source: DBD Toolbox, patch 10.3.2b (2026-12-19).
+# No game images, descriptions, or match data are bundled.
+PERK_NAMES = {
+    'survivor': """A Place For Us
+Ace in the Hole
+Adrenaline
+Aftercare
+Alert
+Any Means Necessary
+Apocalyptic Ingenuity
+Appraisal
+Autodidact
+Babysitter
+Background Player
+Bada Bada Boom
+Balanced Landing
+Bardic Inspiration
+Best Gift Ever
+Better than New
+Better Together
+Bite the Bullet
+Blast Mine
+Blood Pact
+Blood Rush
+Boil Over
+Bond
+Boon: Circle of Healing
+Boon: Dark Theory
+Boon: Exponential
+Boon: Illumination
+Boon: Shadow Step
+Boon: Steadfast
+Borrowed Time
+Botany Knowledge
+Bound by Obsession
+Breakdown
+Breakout
+Buckle Up
+Built to Last
+Calm Spirit
+Camaraderie
+Champion of Light
+Change of Plan
+Chemical Trap
+Clairvoyance
+Clean Break
+Come and Get Me!
+Conviction
+Corrective Action
+Counterforce
+Cross-Examination
+Cut Loose
+Dance With Me
+Dark Sense
+Dead Hard
+Deadline
+Deception
+Decisive Strike
+Déjà Vu
+Deliverance
+Desperate Measures
+Detective's Hunch
+Distortion
+Diversion
+Do No Harm
+Down to the Last
+Dramaturgy
+Duty of Care
+Empathic Connection
+Empathy
+Extrasensory Perception
+Exultation
+Eyes of Belmont
+Fast Track
+Finesse
+Five Moves Ahead
+Fixated
+Flashbang
+Flip-Flop
+Flow State
+Fogwise
+For the People
+Friendly Competition
+Fruits of Your Labor
+Ghost Notes
+Hardened
+Head On
+Hope
+Hyperfocus
+Inner Focus
+Inner Strength
+Invocation: Treacherous Crows
+Invocation: Weaving Spiders
+Iron Will
+Kindred
+Last Stand
+Leader
+Left Behind
+Lend a Hand
+Light-Footed
+Lightweight
+Lithe
+Low Profile
+Lucky Break
+Lucky Star
+Made for This
+Mettle of Man
+Mirrored Illusion
+Moment of Glory
+No Mither
+No One Left Behind
+Object of Obsession
+Off the Record
+One-Two-Three-Four!
+Open-Handed
+Overcome
+Overzealous
+Parental Guidance
+Pharmacy
+Plot Twist
+Plunderer's Instinct
+Poised
+Potential Energy
+Power Struggle
+Premonition
+Prove Thyself
+Quick & Quiet
+Quick Gambit
+Rapid Response
+Reactive Healing
+Reassurance
+Red Herring
+Repressed Alliance
+Residual Manifest
+Resilience
+Resurgence
+Road Life
+Rookie Spirit
+Saboteur
+Salvation's Cry
+Scavenger
+Scene Partner
+Second Wind
+Self-Care
+Self-Preservation
+Shared Trauma
+Shoulder the Burden
+Slippery Meat
+Small Game
+Smash Hit
+Sole Survivor
+Solidarity
+Soul Guard
+Specialist
+Spine Chill
+Sprint Burst
+Stake Out
+Still Sight
+Streetwise
+Strength in Shadows
+Teamwork: Collective Stealth
+Teamwork: Full Circuit
+Teamwork: Power of Two
+Teamwork: Soft-Spoken
+Teamwork: Throw Down
+Teamwork: Toughen Up
+Technician
+Tenacity
+This Is Not Happening
+Troubleshooter
+Unbreakable
+Up the Ante
+Urban Evasion
+Valkyrie's Rage
+Vigil
+Visionary
+Wake Up!
+We See You
+We'll Make It
+We're Gonna Live Forever
+Wicked
+Wide Open Throttle
+Will to Live
+Windows of Opportunity
+Wiretap""".splitlines(),
+    'killer': """A Nurse's Calling
+Agitation
+Alien Instinct
+All-Shaking Thunder
+Awakened Awareness
+Bamboozle
+Barbecue & Chilli
+Batteries Included
+Beast of Prey
+Bitter Murmur
+Blood Echo
+Blood Warden
+Bloodhound
+Brutal Strength
+Call of Brine
+Celestial Witness
+Corrupt Intervention
+Coulrophobia
+Coup de Grâce
+Cruel Limits
+Cull the Weak
+Dark Arrogance
+Dark Devotion
+Darkness Revealed
+Dead Man's Switch
+Deadlock
+Deathbound
+Deerstalker
+Discordance
+Dissolution
+Distressing
+Dominance
+Dragon's Grip
+Dying Light
+Enduring
+Eruption
+Fire Up
+Forced Hesitation
+Forced Penance
+Forever Entwined
+Franklin's Demise
+Friends 'til the End
+Funny Business
+Furtive Chase
+Gaining Steam
+Game Afoot
+Gearhead
+Genetic Limits
+Grim Embrace
+Haywire
+Help Wanted
+Hex: Blood Favour
+Hex: Crowd Control
+Hex: Devour Hope
+Hex: Eye for an Eye
+Hex: Face the Darkness
+Hex: Fortune's Fool
+Hex: Haunted Ground
+Hex: Hive Mind
+Hex: Huntress Lullaby
+Hex: No One Escapes Death
+Hex: Nothing but Misery
+Hex: Overture of Doom
+Hex: Pentimento
+Hex: Plaything
+Hex: Retribution
+Hex: Ruin
+Hex: Scared to Death
+Hex: The Third Seal
+Hex: Thrill of the Hunt
+Hex: Two Can Play
+Hex: Under Your Thumb
+Hex: Undying
+Hex: Wretched Fate
+Hoarder
+Hubris
+Human Greed
+Hysteria
+I'm All Ears
+Infectious Fright
+Insidious
+Iron Grasp
+Iron Maiden
+Keep Them Waiting
+Kill Spree
+Knock Out
+Languid Touch
+Laughingstock
+Lay Waste
+Lethal Pursuer
+Leverage
+Lightborn
+Machine Learning
+Mad Grit
+Make Your Choice
+Merciless Storm
+Mindbreaker
+Monitor & Abuse
+Nemesis
+No Holds Barred
+No Quarter
+No Way Out
+None Are Free
+Nowhere to Hide
+One-Track Mind
+Oppression
+Overcharge
+Overwhelming Presence
+Phantom Fear
+Play with Your Food
+Pop Goes the Weasel
+Predator
+Rampage
+Rancor
+Rapid Brutality
+Ravenous
+Remember Me
+Save the Best for Last
+Scourge Hook: Floods of Rage
+Scourge Hook: Gift of Pain
+Scourge Hook: Hangman's Trick
+Scourge Hook: Jagged Compass
+Scourge Hook: Monstrous Shrine
+Scourge Hook: Pain Resonance
+Scourge Hook: Weeping Wounds
+Secret Project
+See How They Run
+Septic Touch
+Shadowborn
+Shattered Hope
+Silent Shadow
+Sloppy Butcher
+Spies from the Shadows
+Spirit Fury
+Starstruck
+Stridor
+Superior Anatomy
+Surge
+Surveillance
+Terminus
+Territorial Imperative
+Thanatophobia
+Thrilling Tremors
+THWACK!
+Tinkerer
+Trail of Torment
+Turn Back the Clock
+Ultimate Weapon
+Unbound
+Undone
+Unforeseen
+Unnerving Presence
+Unrelenting
+Wandering Eye
+Weave Attunement
+Whispers
+Zanshin Tactics""".splitlines(),
+}
+
+BOT = re.compile(r"\bBOT\b", re.I)
+ROLES = {"survivor": "Выживший", "killer": "Убийца", "unknown": "Не определена"}
+RELATIONS = {"ally": "Друг", "opponent": "Враг", "unknown": "Не определено"}
+OUTCOMES = {"unknown": "Не определён", "escaped": "Побег", "dead": "Погиб", "left": "Выход"}
+STATUS = {"player": "Игрок", "self": "Я", "anonymous": "Аноним", "bot": "Бот", "skip": "Пропустить"}
+# Character aliases useful when OCR merges the character and nickname.
+# More names are accepted without a dictionary when there are separate OCR boxes.
+KNOWN = """DWIGHT FAIRFIELD|MEG THOMAS|CLAUDETTE MOREL|JAKE PARK|NEA KARLSSON|LAURIE STRODE|ACE VISCONTI|WILLIAM BILL OVERBECK|FENG MIN|DAVID KING|QUENTIN SMITH|DAVID TAPP|KATE DENSON|ADAM FRANCIS|JEFF JOHANSEN|JANE ROMERO|ASHLEY J WILLIAMS|NANCY WHEELER|STEVE HARRINGTON|YUI KIMURA|ZARINA KASSIR|CHERYL MASON|FELIX RICHTER|ELODIE RAKOTO|YUN-JIN LEE|JILL VALENTINE|LEON S KENNEDY|MIKAELA REID|JONAH VASQUEZ|YOICHI ASAKAWA|HADDIE KAUR|ADA WONG|REBECCA CHAMBERS|VITTORIO TOSCANO|THALITA LYRA|RENATO LYRA|GABRIEL SOMA|NICOLAS CAGE|ELLEN RIPLEY|ALAN WAKE|SABLE WARD|AESTRI YAZAR|BAERMAR URAZ|LARA CROFT|TREVOR BELMONT|TAURIE CAIN|ORELA ROSE|RICK GRIMES|MICHONNE|VEE BOONYASAK|KWON TAE-YOUNG|THE TRAPPER|THE WRAITH|THE HILLBILLY|THE NURSE|THE SHAPE|THE HAG|THE DOCTOR|THE HUNTRESS|THE CANNIBAL|THE NIGHTMARE|THE PIG|THE CLOWN|THE SPIRIT|THE LEGION|THE PLAGUE|THE GHOST FACE|THE DEMOGORGON|THE ONI|THE DEATHSLINGER|THE EXECUTIONER|THE BLIGHT|THE TWINS|THE TRICKSTER|THE NEMESIS|THE CENOBITE|THE ARTIST|THE ONRYO|THE DREDGE|THE MASTERMIND|THE KNIGHT|THE SKULL MERCHANT|THE SINGULARITY|THE XENOMORPH|THE GOOD GUY|THE UNKNOWN|THE LICH|THE DARK LORD|THE HOUNDMASTER|THE GHOUL|THE ANIMATRONIC|THE KRASUE|THE FIRST|HENRY CREEL|THE SLASHER|THE JUDGMENT|TERRIFIER"""
+KNOWN_NAMES = sorted((KNOWN+"|ALUCARD|GLENN RHEE").split("|"), key=len, reverse=True)
+
+def text_key(s: str) -> str:
+    return unicodedata.normalize("NFC", s.strip()).casefold()
+
+def char_key(s: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFKD", s).upper() if c.isalnum() and not unicodedata.combining(c))
+
+def parse_spreadsheet_id(value):
+    value = value.strip()
+    if not value:
+        return ""
+    if re.fullmatch(r"[A-Za-z0-9_-]+", value):
+        return value
+    from urllib.parse import urlsplit
+    u = urlsplit(value)
+    m = re.match(r"^/spreadsheets/(?:u/\d+/)?d/([A-Za-z0-9_-]+)(?:/|$)", u.path)
+    if u.scheme == "https" and u.hostname == "docs.google.com" and m:
+        return m.group(1)
+    raise ValueError("Укажи ID или ссылку на Google Таблицу (docs.google.com).")
+
+def credential_path(value, home=None):
+    p = Path(value).expanduser()
+    return p if p.is_absolute() else (home or APP_HOME) / p
+
+def config(path=None, require_nick=True):
+    path = Path(path or CONFIG)
+    cfg = dict(DEFAULT_CONFIG)
+    if path.exists():
+        content = json.loads(path.read_text(encoding="utf-8-sig"))
+        if not isinstance(content, dict):
+            raise ValueError("Файл настроек должен содержать JSON-объект.")
+        cfg.update(content)
+    for key in ("my_nickname","spreadsheet_id","service_account_file"):
+        if not isinstance(cfg[key],str):
+            raise ValueError(f"Некорректное значение настройки {key}.")
+        cfg[key] = cfg[key].strip()
+    if require_nick and not cfg["my_nickname"]:
+        raise ValueError("Сначала запусти трекер и укажи свой ник.")
+    return cfg
+
+def save_config(cfg, path=None):
+    path = Path(path or CONFIG)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(json.dumps(cfg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.replace(temporary, path)
+
+def validate_settings(cfg, home=None):
+    out = dict(cfg)
+    nick = out.get("my_nickname", "").strip()
+    if not nick:
+        raise ValueError("Укажи свой ник из итоговой таблицы игры.")
+    out["my_nickname"] = nick
+    sid = parse_spreadsheet_id(out.get("spreadsheet_id", ""))
+    out["spreadsheet_id"] = sid
+    key = out.get("service_account_file", "").strip()
+    if sid:
+        if not key or not credential_path(key,home).is_file():
+            raise ValueError("Выбери файл JSON сервисного аккаунта для Google Sheets.")
+        # Validate type without displaying or copying the private key.
+        try:
+            value=json.loads(credential_path(key,home).read_text(encoding="utf-8-sig"))
+            valid=isinstance(value,dict) and value.get("type")=="service_account" and bool(value.get("client_email")) and bool(value.get("private_key"))
+        except (OSError,ValueError,TypeError):
+            valid=False
+        if not valid:
+            raise ValueError("Выбранный JSON не является ключом сервисного аккаунта.")
+    out["service_account_file"] = key
+    return out
+
+def settings_dialog(parent,cfg):
+    import tkinter as tk
+    from tkinter import ttk,filedialog,messagebox
+    win=tk.Toplevel(parent)
+    win.title("DBD Tracker · Настройки / Settings")
+    win.resizable(False,False)
+    if parent.winfo_viewable():win.transient(parent)
+    frame=ttk.Frame(win,padding=16);frame.grid(sticky="nsew")
+    nickname=tk.StringVar(value=cfg.get("my_nickname",""))
+    sheet=tk.StringVar(value=cfg.get("spreadsheet_id",""))
+    key=tk.StringVar(value=cfg.get("service_account_file",""))
+    ttk.Label(frame,text="Твой ник в игре / Your in-game nickname",font=("Segoe UI",10,"bold")).grid(row=0,column=0,columnspan=2,sticky="w")
+    entry=ttk.Entry(frame,textvariable=nickname,width=54);entry.grid(row=1,column=0,columnspan=2,sticky="ew",pady=(4,12))
+    ttk.Separator(frame).grid(row=2,column=0,columnspan=2,sticky="ew",pady=8)
+    ttk.Label(frame,text="Google Sheets (необязательно / optional)",font=("Segoe UI",10,"bold")).grid(row=3,column=0,columnspan=2,sticky="w")
+    ttk.Label(frame,text="Ссылка на отдельную таблицу / Spreadsheet URL").grid(row=4,column=0,columnspan=2,sticky="w",pady=(10,3))
+    ttk.Entry(frame,textvariable=sheet,width=54).grid(row=5,column=0,columnspan=2,sticky="ew")
+    ttk.Label(frame,text="JSON сервисного аккаунта / Service account JSON").grid(row=6,column=0,columnspan=2,sticky="w",pady=(10,3))
+    ttk.Entry(frame,textvariable=key,width=42).grid(row=7,column=0,sticky="ew")
+    def browse():
+        path=filedialog.askopenfilename(parent=win,filetypes=[("JSON","*.json"),("All files","*.*")])
+        if path:key.set(path)
+    ttk.Button(frame,text="Выбрать / Browse",command=browse).grid(row=7,column=1,padx=(6,0))
+    ttk.Label(frame,text="Оставь Google Sheets пустым для локального режима.\nLeave Google Sheets empty for local-only use.",justify="left").grid(row=8,column=0,columnspan=2,sticky="w",pady=10)
+    answer=[]
+    def commit(event=None):
+        try:
+            result=validate_settings({**cfg,"my_nickname":nickname.get(),"spreadsheet_id":sheet.get(),"service_account_file":key.get()})
+            save_config(result)
+        except (ValueError,OSError) as exc:
+            messagebox.showerror("DBD Tracker",str(exc),parent=win)
+            return
+        answer.append(result)
+        win.destroy()
+    foot=ttk.Frame(frame);foot.grid(row=9,column=0,columnspan=2,pady=(2,0))
+    ttk.Button(foot,text="Сохранить / Save",command=commit).pack(side="left",padx=5)
+    ttk.Button(foot,text="Отмена / Cancel",command=win.destroy).pack(side="left",padx=5)
+    win.bind("<Return>",commit);win.bind("<Escape>",lambda _:win.destroy())
+    win.lift();win.wait_visibility();win.grab_set();entry.focus_set()
+    parent.wait_window(win)
+    return answer[0] if answer else None
+
+# Recognition uses user-provided local reference icons or confirmed scoreboard
+# examples. Keep all reference data outside Git. Never guess a partial identity.
+PERK_UNKNOWN = "Не распознан"
+PERK_EMPTY = "Нет перка"
+PERK_UNRECORDED = "Не записан"
+PERK_FEATURE_SIZE = 32
+PERK_THRESHOLD = .90
+PERK_MARGIN = .075
+# Shared/renamed illustrations cannot be uniquely identified by a glyph.
+AMBIGUOUS_PERKS = {
+    "Object of Obsession", "Bound by Obsession",
+    "Batteries Included", "Gaining Steam",
+    "Hex: Two Can Play", "Hex: Eye for an Eye",
+    "Friends 'til the End", "One-Track Mind",
+}
+
+def perk_key(value):
+    return "".join(c for c in unicodedata.normalize("NFKD", str(value)).casefold()
+                   if c.isalnum() and not unicodedata.combining(c))
+
+def canonical_perk(value, role):
+    if value is None:
+        return None
+    value = str(value).strip()
+    if not value or value == PERK_EMPTY:
+        return ""
+    if value in (PERK_UNKNOWN, PERK_UNRECORDED):
+        return None
+    # Do not accept a name from the wrong role or an OCR-invented name.
+    target = perk_key(value)
+    return next((p for p in PERK_NAMES.get(role, []) if perk_key(p) == target), None)
+
+def normalize_perks(values, role):
+    values = list(values or [])[:4]
+    result = [canonical_perk(v, role) for v in values]
+    result += [None] * (4-len(result))
+    # A duplicate icon is almost always an erroneous recognition.
+    counts = collections.Counter(v for v in result if v)
+    return tuple(None if v and counts[v] > 1 else v for v in result)
+
+def decode_perks(value, role):
+    try:
+        raw = json.loads(value)
+        if not isinstance(raw, list) or not raw:
+            return ()
+        return normalize_perks(raw, role)
+    except (ValueError, TypeError):
+        return ()
+
+def merge_perks(old, new, role):
+    old = decode_perks(old, role)
+    new = normalize_perks(new, role)
+    if not old:
+        return new
+    # Recaptures may fill unknown slots; never replace names already confirmed.
+    used = {p for p in old if p}
+    out = list(old)
+    for i, value in enumerate(new):
+        if out[i] is None and value is not None and (not value or value not in used):
+            out[i] = value
+            if value:
+                used.add(value)
+    return tuple(out)
+
+def perk_display(values):
+    if not values:
+        return [PERK_UNRECORDED]*4 + [""]
+    return [PERK_UNKNOWN if v is None else PERK_EMPTY if v == "" else v for v in values] + [f"{sum(v is not None for v in values)}/4"]
+
+def perk_crops(image, slot):
+    """Same normalized 16:9 scoreboard coordinates as the nickname OCR."""
+    image = image.convert("RGB")
+    if image.size != (2048, 1148):
+        image = image.resize((2048,1148), Image.Resampling.LANCZOS)
+    y = 354 + 116 * (slot-1)
+    return [image.crop((x-26,y-26,x+26,y+26)) for x in (242,299,357,414)]
+
+def _glyph_feature(signal):
+    """Contrast-normalized shape, preserving aspect ratio and coarse texture."""
+    signal = np.clip(signal,0,1).astype(np.float32)
+    peak = float(np.max(signal))
+    if peak < .1:
+        return None
+    mask = signal >= max(.25, peak*.38)
+    ys,xs = np.where(mask)
+    if len(xs) < 12 or np.ptp(xs) < 5 or np.ptp(ys) < 5:
+        return None
+    crop=signal[max(0,ys.min()-1):ys.max()+2,max(0,xs.min()-1):xs.max()+2]
+    # Preserve aspect ratio; a normalized icon is not sensitive to HUD size.
+    side=PERK_FEATURE_SIZE
+    factor=28/max(crop.shape)
+    w,h=max(1,round(crop.shape[1]*factor)),max(1,round(crop.shape[0]*factor))
+    resized=Image.fromarray(np.uint8(crop*255)).resize((w,h),Image.Resampling.BILINEAR)
+    canvas=np.zeros((side,side),dtype=np.float32)
+    y,x=(side-h)//2,(side-w)//2
+    canvas[y:y+h,x:x+w]=np.asarray(resized,dtype=np.float32)/255
+    norm=float(np.linalg.norm(canvas))
+    if norm < .1:
+        return None
+    return (canvas/norm).reshape(-1)
+
+def scoreboard_feature(image):
+    a=np.asarray(image.convert("RGB").resize((52,52),Image.Resampling.BILINEAR),dtype=np.float32)
+    # The pale icon has higher minimum RGB intensity than the coloured diamond.
+    # Exclude the diamond border and the rarity ticks in its top-right corner.
+    yy,xx=np.indices((52,52))
+    mask=(np.abs(xx-25.5)+np.abs(yy-25.5)<=24)
+    mask &= ~((xx>=36)&(yy<=17))
+    v=a.min(axis=2)
+    baseline,high=np.percentile(v[mask],[32,96])
+    if high-baseline < 7:
+        return None
+    signal=np.maximum(0,(v-baseline)/(high-baseline))
+    signal[~mask]=0
+    return _glyph_feature(signal)
+
+def reference_feature(image):
+    """Transparent foreground icons supplied by the user, not game files."""
+    a=np.asarray(image.convert("RGBA"),dtype=np.float32)/255
+    alpha=a[:,:,3]
+    if np.min(alpha) < .5:
+        # Keep the foreground, suppress dark shadows and transparent padding.
+        signal=alpha*(.2+.8*a[:,:,:3].min(axis=2))
+        return _glyph_feature(signal)
+    return scoreboard_feature(image)
+
+def perk_icon_name(filename):
+    stem=Path(filename).stem
+    stem=re.sub(r"^(?:T_UI_)?icons?Perks?[_ -]*", "",stem,flags=re.I)
+    k=perk_key(stem)
+    # Some unlicensed/renamed perks retain the former technical filename.
+    # Do not guess renamed icons: only names matching the current catalog or
+    # an explicitly supplied manifest are accepted.
+    matches=[]
+    for role,names in PERK_NAMES.items():
+        for name in names:
+            key=perk_key(name)
+            if key==k or perk_key(name.replace("&","and"))==k or key in ("hex"+k,"boon"+k,"scourgehook"+k,"teamwork"+k,"invocation"+k):
+                matches.append((role,name))
+    return matches[0] if len(matches)==1 else None
+
+class PerkReferences:
+    def __init__(self, path=None):
+        self.path=Path(path or APP_HOME/"perk-references.json")
+        self.items={}
+        self._matrix={}
+        self.warning=""
+        if self.path.is_file():
+            try:
+                for entry in json.loads(self.path.read_text(encoding="utf-8")):
+                    role,name,vector=entry
+                    if canonical_perk(name,role)!=name:
+                        continue
+                    v=np.asarray(vector,dtype=np.float32)
+                    if v.shape==(PERK_FEATURE_SIZE**2,) and np.isfinite(v).all() and np.linalg.norm(v)>.1:
+                        self.items.setdefault((role,name),[]).append(v/np.linalg.norm(v))
+            except (OSError,ValueError,TypeError):
+                self.warning="Не удалось прочитать локальные эталоны перков."
+
+    def count(self):
+        return len(self.items)
+
+    def add(self, role, name, feature):
+        if not name or canonical_perk(name,role)!=name or feature is None:
+            return False
+        vectors=self.items.setdefault((role,name),[])
+        if any(float(v @ feature)>.995 for v in vectors):
+            return False
+        # A few lighting variants per perk are sufficient for fast local matching.
+        if len(vectors)>=8:
+            vectors.pop(0)
+        vectors.append(feature)
+        self._matrix.clear()
+        return True
+
+    def save(self):
+        self.path.parent.mkdir(parents=True,exist_ok=True)
+        temp=self.path.with_suffix(".tmp")
+        temp.write_text(json.dumps([[r,n,np.round(v,5).tolist()] for (r,n),vs in self.items.items() for v in vs],ensure_ascii=False,separators=(",",":")),encoding="utf-8")
+        os.replace(temp,self.path)
+
+    def rank(self, feature, role):
+        if feature is None:
+            return []
+        if role not in self._matrix:
+            pairs=[(n,v) for (r,n),vectors in self.items.items() if r==role for v in vectors]
+            self._matrix[role]=([n for n,v in pairs],np.stack([v for n,v in pairs]) if pairs else None)
+        names,matrix=self._matrix[role]
+        if matrix is None:
+            return []
+        # Compare against all distinct names, not variants of the same name.
+        score=matrix@feature
+        best={}
+        for name,value in zip(names,score):
+            best[name]=max(best.get(name,-1),float(value))
+        return sorted(best.items(),key=lambda p:(-p[1],p[0]))
+
+    def suggest(self, image, role):
+        ranked=self.rank(scoreboard_feature(image),role)
+        if not ranked:
+            return None, []
+        # Two independent candidate names are needed for a meaningful margin.
+        first=ranked[0]
+        accepted=(len(ranked)>=2 and first[1]>=(PERK_THRESHOLD if len(ranked)>=10 else .96)
+                  and first[1]-ranked[1][1]>=PERK_MARGIN and first[0] not in AMBIGUOUS_PERKS)
+        return (first[0] if accepted else None), ranked[:4]
+
+    def import_pack(self, location):
+        """Read PNGs from a local folder or ZIP. Never extract into the game."""
+        import io, zipfile
+        location=Path(location)
+        added=unmapped=0
+        def ingest(filename, data):
+            nonlocal added,unmapped
+            role_name=perk_icon_name(filename)
+            if role_name is None:
+                unmapped+=1
+                return
+            try:
+                with Image.open(io.BytesIO(data)) as im:
+                    if im.width>2048 or im.height>2048:
+                        return
+                    added+=int(self.add(*role_name, reference_feature(im)))
+            except (OSError,ValueError):
+                return
+        def is_perk(path):
+            return path.lower().endswith(".png") and ("perks" in [x.lower() for x in Path(path).parts] or re.search(r"iconperks?",Path(path).stem,re.I))
+        if location.is_dir():
+            for p in sorted(location.rglob("*.png")):
+                if is_perk(str(p)) and p.stat().st_size<=4_000_000:
+                    ingest(str(p),p.read_bytes())
+        elif zipfile.is_zipfile(location):
+            with zipfile.ZipFile(location) as z:
+                for info in z.infolist():
+                    if not info.is_dir() and info.file_size<=4_000_000 and is_perk(info.filename):
+                        ingest(info.filename,z.read(info))
+        else:
+            raise ValueError("Выбери ZIP или папку с эталонными PNG.")
+        if added:
+            self.save()
+        return added,unmapped
+
+def perk_stats(observations, self_only, now=None):
+    """Exact pick rates only among completely read builds. Partial positives
+    remain in the confirmed count, but must not bias the pick-rate denominator."""
+    now=(now or datetime.now().astimezone()).timestamp()
+    groups=collections.defaultdict(list)
+    for role,relation,perks,date,result in observations:
+        if role not in PERK_NAMES or (relation=="self")!=self_only:
+            continue
+        # Historical builds not recorded at all are not a sample.
+        if not perks:
+            continue
+        groups[(role,relation)].append((perks,date,result))
+    header=["Роль","Отношение","Перк","Выборов (все)","Выборов (полные)","Полных билдов","Билдов записано","Частота выбора","За 7 дней","За 30 дней","Исходов известно","Побеги / убийства"]
+    output=[header]
+    for (role,relation),builds in sorted(groups.items(),key=lambda x:(x[0][0]!="survivor",x[0][1])):
+        complete=[b for b in builds if all(v is not None for v in b[0])]
+        def recent(b,days):
+            timestamp=safe_date_order(b[1])
+            return 0<=now-timestamp<=days*86400
+        periods=[[b for b in complete if recent(b,d)] for d in (7,30)]
+        names=set(p for perks,_,_ in builds for p in perks if p)
+        result_rows=[]
+        for name in names:
+            selected=[b for b in builds if name in b[0]]
+            n=sum(name in b[0] for b in complete)
+            outcomes=[b[2] for b in selected if b[2] is not None]
+            result_rows.append([ROLES[role],"Я" if relation=="self" else RELATIONS.get(relation,"Не определено"),name,len(selected),n,len(complete),len(builds),
+                  n/len(complete) if complete else "",*[sum(name in b[0] for b in subset)/len(subset) if subset else "" for subset in periods],
+                  len(outcomes),sum(outcomes)/len(outcomes) if outcomes else ""])
+        result_rows.sort(key=lambda r:(-r[3],r[2].casefold()))
+        output.extend(result_rows)
+    return output
+
+def build_stats(observations):
+    groups=collections.defaultdict(list)
+    for role,relation,perks,date,result in observations:
+        if role in PERK_NAMES and perks and all(p is not None for p in perks):
+            groups[(role,relation)].append((perks,result))
+    output=[["Роль","Отношение","Перк 1","Перк 2","Перк 3","Перк 4","Матчей / игроков","Полных билдов","Доля выбора","Исходов известно","Побеги / убийства"]]
+    for (role,relation),builds in sorted(groups.items(),key=lambda x:(x[0][0]!="survivor",x[0][1]!="self",x[0][1])):
+        choices=collections.defaultdict(list)
+        for perks,outcome in builds:
+            key=tuple(sorted(perks,key=lambda p:(not bool(p),p.casefold())))
+            choices[key].append(outcome)
+        for perks,outcomes in sorted(choices.items(),key=lambda p:(-len(p[1]),p[0])):
+            known=[o for o in outcomes if o is not None]
+            output.append([ROLES[role],"Я" if relation=="self" else RELATIONS.get(relation,"Не определено"),
+                           *[p or PERK_EMPTY for p in perks],len(outcomes),len(builds),len(outcomes)/len(builds),len(known),
+                           sum(known)/len(known) if known else ""])
+    return output
+
+@dataclass
+class Row:
+    slot: int
+    character: str
+    nickname: str
+    role: str
+    score: Optional[int]
+    status: str
+    confidence: float
+    uncertain: bool
+    notes: str = ""
+    outcome: str = "unknown"
+    perks: tuple = (None,None,None,None)
+
+def classify(character, nickname, bot, my_nick):
+    # A BOT badge means the original player may have disconnected. It must
+    # never override a visible nickname, including our own.
+    if nickname and text_key(nickname) == text_key(my_nick):
+        return "self"
+    if nickname and char_key(character) == char_key(nickname):
+        return "anonymous"
+    return "player" if nickname.strip() else "skip"
+
+def canonical_character(name):
+    return next((n for n in KNOWN_NAMES if char_key(n)==char_key(name)), name.strip())
+
+def strip_bot_badge(text):
+    return re.sub(r"(?:^|\s+)BOT\s*$", "", text, flags=re.I).strip()
+
+def ocr_distance(a,b):
+    # Nickname spelling is preserved as read; this comparison is for
+    # deciding whether OCR variants disagree enough to interrupt the user.
+    a,b=text_key(a),text_key(b)
+    prev=list(range(len(b)+1))
+    for i,x in enumerate(a,1):
+        curr=[i]
+        for j,y in enumerate(b,1):
+            curr.append(min(curr[-1]+1,prev[j]+1,prev[j-1]+(x!=y)))
+        prev=curr
+    return prev[-1]
+
+def similar_nick(a,b):
+    if text_key(a)==text_key(b): return True
+    size=max(len(a),len(b))
+    # Even a single wrong character in a very short name is meaningful.
+    return size>=4 and ocr_distance(a,b)<= (2 if size>=12 else 1)
+
+def choose_row(candidates, my_nick, threshold=0.80):
+    valid=[(canonical_character(c[0]),c[1].strip(),c[2],c[3],c[4])
+           for c in candidates if c[0] and c[1].strip()]
+    if not valid:
+        # If only the character is visible, preserve it for quick review.
+        name=next((canonical_character(c[0]) for c in candidates if c[0]),"")
+        return name,"",0.0,"skip",["ник не прочитан"]
+    # Our exact known nickname is much more reliable than a competing OCR typo.
+    own=[c for c in valid if text_key(c[1])==text_key(my_nick) and c[2]>=0.65]
+    ranked=own or valid
+    def votes(c):
+        return sum(text_key(d[1])==text_key(c[1]) for d in valid)
+    name,nick,conf,bot,separate=max(ranked,key=lambda c:(votes(c),c[2],c[4]))
+    agreeing=[c for c in valid if text_key(c[1])==text_key(nick)]
+    conf=max(c[2] for c in agreeing)
+    count=len(agreeing)
+    # Match character by majority independently of nickname and standardize
+    # names such as THEXENOMORPH to THE XENOMORPH.
+    same_char=max(valid,key=lambda c:(sum(char_key(d[0])==char_key(c[0]) for d in valid),c[4],c[2]))
+    name=canonical_character(same_char[0])
+    status=classify(name,nick,bot,my_nick)
+    reasons=[]
+    if not name:
+        reasons.append("персонаж не прочитан")
+    elif all(char_key(c[0])!=char_key(name) for c in agreeing):
+        reasons.append("не удалось определить персонажа")
+    if status=="self":
+        return name,nick,conf,status,reasons
+    if status=="anonymous":
+        # Do not save character-name placeholders as real nicknames.
+        if count==1 and any(not similar_nick(nick,c[1]) for c in valid):
+            reasons.append("неясно, скрыт ли ник")
+        return name,nick,conf,status,reasons
+    if count>=2:
+        if conf<max(0.60,threshold-0.14):
+            reasons.append("очень низкая уверенность OCR")
+    else:
+        if conf<threshold:
+            reasons.append("неуверенно прочитан ник")
+        elif len(valid)>1 and any(c[2]>=max(0.62,conf-0.18) and not similar_nick(nick,c[1]) for c in valid):
+            # When all attempts differ substantially, ask rather than guess.
+            reasons.append("сильно различаются варианты ника")
+    if any(char_key(c[0])==char_key(c[1]) for c in valid) and status=="player":
+        # A variant that reads the character name as the nickname may be a
+        # hidden nickname; don't allow a typo to defeat the anonymity rule.
+        reasons.append("неясно, скрыт ли ник")
+    return name,nick,conf,status,reasons
+
+def review_status(character,nickname,selected,my_nick):
+    actual=classify(character,nickname,False,my_nick)
+    if actual=="self": return "self"
+    if selected=="self": return "self"
+    if selected in ("skip","anonymous"): return selected
+    return actual
+
+def prefix_split(text):
+    # Handles joined name/nick boxes, including a name OCR rendered without spaces.
+    for name in KNOWN_NAMES:
+        wanted = char_key(name)
+        actual = ""
+        for i, ch in enumerate(text):
+            if ch.isalnum():
+                actual += char_key(ch)
+            if actual == wanted:
+                end = i + 1
+                if len(text) == end or not text[end].isalnum():
+                    return name, text[end:].strip(" ,;")
+                break
+            if not wanted.startswith(actual):
+                break
+    # Unknown/legendary outfits: preserve the visible uppercase name.
+    m = re.match(r"^([A-ZÀ-ÖØ-Þ0-9][A-ZÀ-ÖØ-Þ0-9 .'’\-]*(?: [A-ZÀ-ÖØ-Þ0-9][A-ZÀ-ÖØ-Þ0-9 .'’\-]*)?)\s+(.+)$", text)
+    if m and m.group(2) and not m.group(2).isupper():
+        return m.group(1).strip(), m.group(2).strip()
+    return text.strip(), ""
+
+# Coarse numeric descriptors learned from the supplied scoreboard screenshots.
+# No external assets or game files are used. Unfamiliar glyphs remain unknown.
+ICON_REFERENCES = {'escaped': [[0.584, 0.502, 0.333, 0.502, 0.416, 0.502, 0.0, 0.0, 0.333, 0.125, 0.0, 0.753, 0.584, 1.0, 0.749, 0.376, 0.0, 0.875, 0.333, 0.749, 0.584, 0.0, 0.251, 0.753, 0.333, 0.0, 0.169, 0.0, 0.333, 0.753, 0.416, 0.502, 0.333, 0.502, 0.584, 0.376, 0.438], [0.416, 0.251, 0.251, 0.416, 0.251, 0.416, 0.082, 0.0, 0.416, 0.082, 0.0, 0.502, 0.416, 0.627, 0.918, 0.416, 0.0, 0.667, 0.0, 0.875, 0.584, 0.169, 0.0, 0.835, 0.251, 0.125, 0.251, 0.0, 0.0, 0.918, 0.333, 0.251, 0.333, 0.502, 0.502, 0.667, 0.467], [0.502, 0.502, 0.416, 0.251, 0.333, 1.0, 0.0, 0.0, 0.502, 0.125, 0.0, 1.0, 0.251, 0.753, 0.667, 0.502, 0.0, 1.0, 0.169, 0.875, 0.667, 0.125, 0.0, 1.0, 0.416, 0.0, 0.333, 0.0, 0.0, 1.0, 0.416, 0.251, 0.416, 0.502, 0.502, 0.502, 0.438], [0.416, 0.251, 0.251, 0.416, 0.376, 0.835, 0.082, 0.0, 0.416, 0.251, 0.0, 0.502, 0.502, 0.376, 0.918, 0.502, 0.0, 0.667, 0.0, 0.753, 0.584, 0.251, 0.0, 0.667, 0.251, 0.251, 0.251, 0.082, 0.0, 0.584, 0.251, 0.251, 0.333, 0.502, 0.251, 0.502, 0.467]], 'dead': [[0.0, 0.051, 0.478, 0.478, 0.102, 0.0, 0.0, 0.353, 0.278, 0.639, 0.6, 0.761, 0.161, 0.349, 0.439, 0.478, 0.302, 0.961, 0.639, 0.0, 0.0, 0.0, 0.0, 0.278, 0.8, 0.102, 0.0, 0.0, 0.0, 0.0, 0.761, 0.0, 0.0, 0.0, 0.0, 0.0, 0.653], [0.416, 1.0, 1.0, 0.875, 0.667, 0.125, 0.667, 0.333, 0.89, 0.667, 0.667, 1.0, 0.749, 0.627, 0.667, 0.875, 0.502, 0.627, 0.333, 0.502, 0.251, 0.627, 0.416, 0.251, 0.0, 0.835, 0.11, 0.0, 0.443, 0.0, 0.0, 0.251, 0.502, 0.376, 0.667, 0.0, 0.477], [0.125, 1.0, 1.0, 1.0, 0.749, 0.376, 0.667, 0.443, 1.0, 0.835, 0.667, 1.0, 1.0, 0.584, 0.753, 0.627, 0.502, 0.875, 0.0, 0.835, 0.251, 0.627, 0.667, 0.376, 0.0, 0.443, 0.0, 0.0, 0.443, 0.0, 0.0, 0.169, 0.502, 0.376, 0.667, 0.0, 0.445]]}
+
+def outcome_descriptor(image):
+    a=np.asarray(image.convert("RGB"),dtype=np.float32)
+    gray=a.mean(2)
+    mask=(gray>=145)&((a.max(2)-a.min(2))<75)
+    ys,xs=np.where(mask)
+    if len(xs)<35: return None
+    x0,x1=int(np.percentile(xs,2)),int(np.percentile(xs,98))+1
+    y0,y1=int(np.percentile(ys,2)),int(np.percentile(ys,98))+1
+    if x1-x0<8 or y1-y0<12: return None
+    img=Image.fromarray((mask[y0:y1,x0:x1]*255).astype("uint8"))
+    small=np.asarray(img.resize((6,6),Image.Resampling.BOX),dtype=float)/255
+    return np.r_[small.flatten(),(x1-x0)/(y1-y0)*.7]
+
+def detect_outcome(icon):
+    f=outcome_descriptor(icon)
+    if f is None:return "unknown"
+    scores=sorted((min(float(np.linalg.norm(f-np.asarray(v))) for v in refs),name)
+                   for name,refs in ICON_REFERENCES.items())
+    if scores[0][0] <= 1.10 and scores[1][0]-scores[0][0]>=0.35:
+        return scores[0][1]
+    return "unknown"
+
+class Reader:
+    def __init__(self, cfg):
+        # Lazy OCR imports keep startup and database-only tests lightweight.
+        global cv2
+        import cv2
+        from rapidocr_onnxruntime import RapidOCR
+        self.cfg = cfg
+        self.references = PerkReferences()
+        self.ocr = RapidOCR(intra_op_num_threads=2, inter_op_num_threads=2)
+
+    @staticmethod
+    def sharpen(crop):
+        gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+        base = cv2.GaussianBlur(gray, (0, 0), 3)
+        return np.clip((gray.astype(float)-base.astype(float))*5 + 100, 0, 255).astype("uint8")
+
+    def boxes(self, crop):
+        if crop.ndim == 2:
+            crop = cv2.cvtColor(crop, cv2.COLOR_GRAY2BGR)
+        enlarged = cv2.resize(crop, None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
+        enlarged = cv2.copyMakeBorder(enlarged, 12,12,12,12, cv2.BORDER_CONSTANT, value=(100,100,100))
+        result, _ = self.ocr(enlarged, use_cls=False, text_score=0.45)
+        boxes = []
+        for box, txt, conf in result or []:
+            x0 = (min(p[0] for p in box)-12)/3
+            x1 = (max(p[0] for p in box)-12)/3
+            boxes.append((x0,x1,txt.strip(),float(conf)))
+        return sorted(boxes)
+
+    def direct(self, crop):
+        if crop.ndim == 2:
+            crop = cv2.cvtColor(crop, cv2.COLOR_GRAY2BGR)
+        result,_ = self.ocr(cv2.resize(crop, None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC),use_det=False,use_cls=False)
+        return (result[0][0].strip(), float(result[0][1])) if result else ("",0.0)
+
+    @staticmethod
+    def parse_boxes(boxes):
+        # The name starts near x=6 or x=46 with a cross-play icon.
+        chars = [(i,b) for i,b in enumerate(boxes) if -8 <= b[0] <= 65 and sum(c.isalpha() for c in b[2])>=3]
+        if not chars:
+            return "", "", 0., False, False
+        i, first = chars[0]
+        name, initial = prefix_split(first[2])
+        if not initial:
+            name = canonical_character(first[2].strip(" ,;."))
+        bot = bool(re.search(r"(?:^|\s)BOT\s*$", initial, flags=re.I))
+        initial = strip_bot_badge(initial)
+        parts = [initial] if initial else []
+        confidence = first[3] if initial else 1.
+        previous = first[1]
+        # Only read consecutive boxes; ignore decorative banner fragments far to the right.
+        for x0,x1,txt,conf in boxes[i+1:]:
+            if x0-previous > 32:
+                break
+            if re.search(r"(?:^|\s)BOT\s*$",txt,flags=re.I):
+                bot=True
+                txt=strip_bot_badge(txt)
+                if txt:
+                    parts.append(txt)
+                    confidence=min(confidence,conf)
+                break
+            parts.append(txt); confidence = min(confidence, conf); previous=x1
+        nick = strip_bot_badge(" ".join(parts))
+        return canonical_character(name), nick, confidence if nick else 0., bot, not bool(initial)
+
+    def read(self, image):
+        # Reference layout measured on the two supplied 2048px screenshots.
+        w,h = image.size
+        if not 1.74 <= w/h <= 1.82:
+            raise ValueError(f"Нужен экран 16:9, получено {w}×{h}. Проверь настройки игры.")
+        normalized_image=image.convert("RGB").resize((2048,1148),Image.Resampling.LANCZOS)
+        a = cv2.cvtColor(np.asarray(normalized_image),cv2.COLOR_RGB2BGR)
+        title_boxes = self.boxes(a[86:165,78:395])
+        title = " ".join(b[2] for b in title_boxes).upper().replace(" ","")
+        if "SCOREBOARD" not in title:
+            raise ValueError("Не найден MATCH SCOREBOARD. Открой итоговую таблицу после завершения матча.")
+        rows=[]
+        for idx in range(5):
+            y=298+116*idx
+            crop=a[y-14:y+14,268:750]
+            boost=self.sharpen(crop)
+            candidates = [self.parse_boxes(self.boxes(v)) for v in (crop,boost,255-boost)]
+            # Use the relaxed threshold even if an old config still has
+            # min_nickname_confidence=0.97. The new option is opt-in tuning.
+            threshold=float(self.cfg.get("auto_review_min_confidence",0.80))
+            name,nick,conf,status,reasons=choose_row(candidates,self.cfg["my_nickname"],threshold)
+            score_crop=a[y+41:y+71,755:876]
+            score_text, score_conf=self.direct(score_crop)
+            def read_score(value):
+                digits=re.sub(r"\s", "",value)
+                return int(digits) if digits.isdigit() and len(digits)<=7 else None
+            score=read_score(score_text)
+            if score is None or score_conf<0.60:
+                score_boost=self.sharpen(score_crop)
+                alternatives=[(score,score_conf)]
+                for variant in (score_boost,255-score_boost):
+                    t,p=self.direct(variant)
+                    alternatives.append((read_score(t),p))
+                readable=[v for v in alternatives if v[0] is not None]
+                if readable: score,score_conf=max(readable,key=lambda v:v[1])
+            # Zero is a legitimate score. Do not require a human just because
+            # a valid numeric score has low OCR confidence.
+            if score is None:
+                reasons.append("очки не прочитаны")
+            role="killer" if idx==4 else "survivor"
+            outcome=detect_outcome(normalized_image.crop((220,y-20,260,y+23))) if role=="survivor" else "unknown"
+            if role=="survivor" and outcome=="unknown": reasons.append("проверь исход")
+            perks=tuple(self.references.suggest(c,role)[0] for c in perk_crops(normalized_image,idx+1))
+            rows.append(Row(idx+1,name,nick,role,score,status,conf,bool(reasons),"; ".join(reasons),outcome,normalize_perks(perks,role)))
+        if sum(r.status=="self" for r in rows)!=1:
+            # The match needs one manual correction, but don't flag every row.
+            target=next((r for r in rows if r.status=="self"), rows[0])
+            target.uncertain=True
+            target.notes=(target.notes+"; " if target.notes else "")+"не удалось однозначно найти свой ник"
+        return rows
+
+def optional_score(value):
+    # Legacy DB columns are non-null. Use -1 internally for unknown scores,
+    # never a fabricated zero; exports turn it back into an empty cell.
+    try:
+        number=int(str(value).replace(" ", "").replace("\u00a0", ""))
+        return number if 0<=number<=9999999 else -1
+    except (TypeError, ValueError):
+        return -1
+
+def normalize_submission(rows,my_nick):
+    # The review UI is deliberately permissive. Incomplete OCR fields must
+    # not prevent saving the other visible nicknames.
+    normalized=[]
+    for r in rows:
+        character=canonical_character(r.character)
+        nick=r.nickname.strip()
+        status=review_status(character,nick,r.status,my_nick)
+        if status=="player" and not nick:
+            status="skip"
+        normalized.append(replace(r,character=character,nickname=nick,score=optional_score(r.score),status=status,outcome=r.outcome if r.role=="survivor" and r.outcome in OUTCOMES else "unknown",perks=normalize_perks(r.perks,r.role)))
+    exact=[r for r in normalized if r.nickname and text_key(r.nickname)==text_key(my_nick)]
+    marked=[r for r in normalized if r.status=="self"]
+    # Prefer the selected own row if exact nickname is not known.
+    # If more than one row is marked as self, preserve the first valid one;
+    # skip any extra self-labelled rows rather than storing them as a player.
+    own=exact[0] if exact else (marked[0] if marked else None)
+    if own is not None:
+        normalized=[replace(r,status="self" if r.slot==own.slot else "skip" if r.status=="self" else r.status) for r in normalized]
+    else:
+        own=Row(0,"",my_nick,"unknown",-1,"self",0.0,False)
+    return normalized,own
+
+def validate(rows,my_nick):
+    # Retain the helper for clients, but field validation is now non-blocking.
+    return normalize_submission(rows,my_nick)[1]
+
+def signature(rows):
+    # Preserve the existing match fingerprint for complete scoreboards, to
+    # avoid duplicating already recorded matches after updating the app.
+    keys=sorted((r.role,char_key(r.character),optional_score(r.score)) for r in rows)
+    if any(score<0 or not char for role,char,score in keys):
+        # For incomplete scoreboards include the visible names as evidence:
+        # avoid treating all missing-score matches as one match.
+        payload=[keys,sorted((r.role,text_key(r.nickname)) for r in rows)]
+    else:
+        payload=keys
+    return hashlib.sha256(json.dumps(payload,ensure_ascii=False).encode()).hexdigest()
+
+def local_datetime(value):
+    if not value: return ""
+    try: return datetime.fromisoformat(value).strftime("%d.%m.%Y %H:%M")
+    except (ValueError,TypeError): return str(value)
+
+def sheet_date(value):
+    # Native Sheets serial date, preserving the local wall-clock time.
+    if not value: return ""
+    try:
+        dt=datetime.strptime(value,"%d.%m.%Y %H:%M")
+        return (dt-datetime(1899,12,30)).total_seconds()/86400
+    except (ValueError,TypeError):
+        return value
+
+def safe_date_order(value):
+    try: return datetime.fromisoformat(value).timestamp()
+    except (ValueError,TypeError): return 0
+
+def ratio(a,b): return a/b if b else ""
+def average(values): return sum(values)/len(values) if values else ""
+
+@dataclass
+class MatchData:
+    id: int
+    date: str
+    role: str
+    character: str
+    score: int
+    my_outcome: str
+    dead: Optional[int]
+    escaped: Optional[int]
+    left: Optional[int]
+    known: int
+    my_perks_json: str = "[]"
+    @property
+    def complete(self):
+        return self.known==4 and (self.dead or 0)+(self.escaped or 0)==4
+
+# Stable dashboard layout indices used by Sheets and CSV formatting.
+DASH_SECTION_ROW=14
+DASH_HEADER_ROW=15
+DASH_DATA_START=16
+DASH_TOP_PERCENTAGES=((5,1),(5,8),(8,1),(8,8),(9,8))
+
+def build_dashboard(matches, now=None):
+    now=(now or datetime.now().astimezone()).timestamp()
+    def recent(m,days):
+        return now-days*86400<=safe_date_order(m.date)<=now
+    surv=[m for m in matches if m.role=="survivor"]
+    kill=[m for m in matches if m.role=="killer"]
+    surv_valid=[m for m in surv if m.my_outcome in ("escaped","dead")]
+    kill_valid=[m for m in kill if m.complete]
+    se=sum(m.my_outcome=="escaped" for m in surv_valid)
+    dead=sum(m.my_outcome=="dead" for m in surv_valid)
+    kills=sum(m.dead or 0 for m in kill_valid)
+    distribution=[sum(m.dead==k for m in kill_valid) for k in range(5)]
+    total=len(matches)
+    def line(left,right=()):
+        return (list(left)+[""]*6)[:6]+[""]+(list(right)+[""]*6)[:6]
+    unknown=total-len(surv)-len(kill)
+    rows=[
+        line(["Всего матчей",total,"За 7 дней",sum(recent(m,7) for m in matches),"За 30 дней",sum(recent(m,30) for m in matches)],["Без определённой роли",unknown] if unknown else []),
+        line(["ВЫЖИВШИЙ"],["УБИЙЦА"]),
+        line(["Матчей всего",len(surv)],["Матчей всего",len(kill)]),
+        line(["Матчей за 7 дней",sum(recent(m,7) for m in surv)],["Матчей за 7 дней",sum(recent(m,7) for m in kill)]),
+        line(["Матчей за 30 дней",sum(recent(m,30) for m in surv)],["Матчей за 30 дней",sum(recent(m,30) for m in kill)]),
+        line(["Доля матчей",ratio(len(surv),total)],["Доля матчей",ratio(len(kill),total)]),
+        line(["Личные побеги",se],["Убийств (в учтённых матчах)",kills]),
+        line(["Личные смерти",dead],["Среднее убийств за матч",average([m.dead for m in kill_valid])]),
+        line(["Побеги, %",ratio(se,len(surv_valid))],["Убийства, %",ratio(kills,len(kill_valid)*4)]),
+        line(["Личные выходы",sum(m.my_outcome=="left" for m in surv)],["3–4 убийства, %",ratio(distribution[3]+distribution[4],len(kill_valid))]),
+        line(["Матчей с известным итогом",f"{len(surv_valid)} / {len(surv)}"],["Матчей с полным итогом",f"{len(kill_valid)} / {len(kill)}"]),
+        line(["Средние очки",round(average([m.score for m in surv if m.score>=0])) if any(m.score>=0 for m in surv) else ""],["Средние очки",round(average([m.score for m in kill if m.score>=0])) if any(m.score>=0 for m in kill) else ""]),
+        line([],["0K",distribution[0],"1K",distribution[1],"2K",distribution[2]]),
+        line([],["3K",distribution[3],"4K",distribution[4]]),
+        line(["ПО ПЕРСОНАЖАМ"],["ПО УБИЙЦАМ"]),
+        line(["Персонаж","Матчи","Доля","Побеги","Побеги, %","С итогом"],["Убийца","Матчи","Доля","Ср. убийств","Убийства, %","С итогом"])
+    ]
+    def by_char(group, killer):
+        result=collections.defaultdict(list)
+        for m in group: result[m.character or "Не определён"].append(m)
+        out=[]
+        for char,ms in sorted(result.items(),key=lambda p:(-len(p[1]),p[0].casefold())):
+            valid=[m for m in ms if m.complete] if killer else [m for m in ms if m.my_outcome in ("escaped","dead")]
+            outcomes=sum((m.dead or 0) if killer else (m.my_outcome=="escaped") for m in valid)
+            out.append([char,len(ms),ratio(len(ms),len(group)),average([m.dead for m in valid]) if killer else outcomes,ratio(outcomes,len(valid)*(4 if killer else 1)),len(valid)])
+        return out
+    ls,rs=by_char(surv,False),by_char(kill,True)
+    for i in range(max(len(ls),len(rs))):
+        rows.append(line(ls[i] if i<len(ls) else [],rs[i] if i<len(rs) else []))
+    if not ls and not rs: rows.append(line(["Нет матчей"],["Нет матчей"]))
+    rows.append(line(["Проценты: только известные исходы."],["0–4K: только матчи с четырьмя известными исходами."]))
+    return rows
+
+def dashboard_percentage(r,c):
+    return (r,c) in DASH_TOP_PERCENTAGES or (r>=DASH_DATA_START and c in (2,4,9,11))
+
+@dataclass(frozen=True)
+class Encounter:
+    date: str
+    nick: str
+    character: str
+    role: str
+    relation: str
+    my_role: str
+    my_character: str
+    score: int
+    match_id: int
+    outcome: str
+    status: str
+    slot: int
+    perks_json: str = "[]"
+
+    @property
+    def named(self):
+        return self.status=="player" and bool(self.nick.strip())
+
+    @property
+    def display_nick(self):
+        if self.named:return self.nick
+        return {"anonymous":"Аноним","skip":"Ник не записан",
+                "bot":"Ник не записан","legacy_missing":"Ник не сохранён"}.get(self.status,"Ник не записан")
+
+def fill_legacy_participants(match, entries):
+    """Render missing historical seats without inventing identities or scores.
+
+    The old tracker stored only named encounters; the match row still records
+    our role and sometimes all four survivor outcomes. Anonymous/unreadable
+    historical seats cannot be distinguished from deliberately skipped seats.
+    """
+    if match.role not in ("survivor","killer"):
+        return entries  # Don't guess which of five rows belongs to us.
+    expected={"survivor":3 if match.role=="survivor" else 4,
+              "killer":1 if match.role=="survivor" else 0}
+    actual=collections.Counter(e.role for e in entries)
+    if any(role not in expected or count>expected[role] for role,count in actual.items()):
+        return entries  # Preserve any inconsistent legacy data as-is.
+    missing={role:expected[role]-actual[role] for role in expected}
+    if not any(missing.values()):return entries
+
+    # The survivor outcome for a missing seat is recoverable only when the
+    # recorded totals and all other known survivor results uniquely imply it.
+    implied="unknown"
+    valid=("dead","escaped","left")
+    known_results=[e.outcome for e in entries if e.role=="survivor"]
+    if match.role=="survivor":known_results.append(match.my_outcome)
+    totals={"dead":match.dead,"escaped":match.escaped,"left":match.left}
+    if (missing["survivor"] and match.known==4
+            and all(v is not None and v>=0 for v in totals.values())
+            and sum(totals.values())==4
+            and all(o in valid for o in known_results)):
+        seen=collections.Counter(known_results)
+        left={k:totals[k]-seen[k] for k in valid}
+        if all(v>=0 for v in left.values()) and sum(left.values())==missing["survivor"]:
+            same=[k for k,v in left.items() if v==missing["survivor"]]
+            if len(same)==1:implied=same[0]
+
+    result=[]
+    for role in ("survivor","killer"):
+        result.extend(e for e in entries if e.role==role)
+        result.extend(Encounter(match.date,"","",role,
+                     "ally" if role==match.role else "opponent",match.role,match.character,
+                     -1,match.id,implied if role=="survivor" else "unknown","legacy_missing",0)
+                     for _ in range(missing[role]))
+    return result
+
+def encounter_values(match_id, row, own):
+    # Never retain a hidden, skipped or otherwise unapproved nickname.
+    nick=row.nickname.strip() if row.status=="player" else ""
+    status=row.status if row.status in ("player","anonymous","skip","bot") else "skip"
+    return (match_id,row.slot,nick,text_key(nick),row.character,row.role,
+            ("ally" if row.role==own.role else "opponent") if own.role!="unknown" else "unknown",
+            row.score,row.outcome,status,json.dumps(row.perks,ensure_ascii=False))
+
+ENCOUNTER_INSERT="""INSERT OR IGNORE INTO encounters
+(match_id,slot,nickname,nickname_key,character,role,relation,score,outcome,status,perks)
+VALUES(?,?,?,?,?,?,?,?,?,?,?)"""
+
+
+class Store:
+    def __init__(self, path):
+        self.path=Path(path)
+        self.path.parent.mkdir(parents=True,exist_ok=True)
+        with sqlite3.connect(self.path) as db:
+            db.executescript("""
+            PRAGMA journal_mode=WAL;
+            CREATE TABLE IF NOT EXISTS matches(
+              id INTEGER PRIMARY KEY, fingerprint TEXT UNIQUE NOT NULL, played_at TEXT NOT NULL,
+              my_role TEXT NOT NULL, my_character TEXT NOT NULL, my_score INTEGER NOT NULL,
+              anonymous_count INTEGER NOT NULL, bot_count INTEGER NOT NULL, skipped_count INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS encounters(
+              match_id INTEGER NOT NULL REFERENCES matches(id), slot INTEGER NOT NULL,
+              nickname TEXT NOT NULL, nickname_key TEXT NOT NULL, character TEXT NOT NULL,
+              role TEXT NOT NULL, relation TEXT NOT NULL, score INTEGER NOT NULL,
+              PRIMARY KEY(match_id,slot)
+            );
+            """)
+            # Non-destructive, repeatable migration. Previous results are unknown,
+            # never inferred from scores, character choices or death assumptions.
+            for table,columns in {
+              "matches":{"my_outcome":"TEXT NOT NULL DEFAULT 'unknown'","dead_count":"INTEGER","escape_count":"INTEGER","left_count":"INTEGER","outcome_count":"INTEGER NOT NULL DEFAULT 0","my_perks":"TEXT NOT NULL DEFAULT '[]'"},
+              "encounters":{"outcome":"TEXT NOT NULL DEFAULT 'unknown'","status":"TEXT NOT NULL DEFAULT 'player'","perks":"TEXT NOT NULL DEFAULT '[]'"}
+            }.items():
+                present={r[1] for r in db.execute(f"PRAGMA table_info({table})")}
+                for name,definition in columns.items():
+                    if name not in present: db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
+
+    def add(self, rows, my_nick):
+        rows,own=normalize_submission(rows,my_nick)
+        survivors=[r for r in rows if r.role=="survivor"]
+        dead=sum(r.outcome=="dead" for r in survivors)
+        escapes=sum(r.outcome=="escaped" for r in survivors)
+        left=sum(r.outcome=="left" for r in survivors)
+        known=dead+escapes+left
+        result_data=(own.outcome if own.role=="survivor" else "unknown",dead if known else None,escapes if known else None,left if known else None,known)
+        fingerprint=signature(rows)
+        with sqlite3.connect(self.path) as db:
+            db.execute("PRAGMA foreign_keys=ON")
+            result=db.execute("""INSERT OR IGNORE INTO matches(fingerprint,played_at,my_role,my_character,my_score,anonymous_count,bot_count,skipped_count,my_outcome,dead_count,escape_count,left_count,outcome_count,my_perks) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",(fingerprint,datetime.now().astimezone().isoformat(timespec="seconds"),own.role,own.character,own.score,sum(r.status=="anonymous" for r in rows),sum(r.status=="bot" for r in rows),sum(r.status=="skip" for r in rows),*result_data,json.dumps(own.perks,ensure_ascii=False)))
+            if not result.rowcount:
+                mid,old_known,old_role,old_my_perks=db.execute("SELECT id,outcome_count,my_role,my_perks FROM matches WHERE fingerprint=?",(fingerprint,)).fetchone()
+                if known and known>=old_known:
+                    db.execute("UPDATE matches SET my_outcome=CASE WHEN ?='unknown' THEN my_outcome ELSE ? END,dead_count=?,escape_count=?,left_count=?,outcome_count=? WHERE id=?",(result_data[0],result_data[0],*result_data[1:],mid))
+                    for r in survivors:
+                        if r.outcome!="unknown" and r.status=="player":
+                            db.execute("UPDATE encounters SET outcome=? WHERE match_id=? AND nickname_key=? AND character=? AND status='player'",(r.outcome,mid,text_key(r.nickname),r.character))
+                # Recapturing a legacy scoreboard can fill its missing seats.
+                # Require the same own role and compatible saved seat identities.
+                # Preserve previous corrected visible nicknames.
+                if old_role==own.role and own.role in ("survivor","killer"):
+                    incoming={r.slot:r for r in rows if r.status!="self"}
+                    existing=db.execute("SELECT slot,character,role,score,status FROM encounters WHERE match_id=?",(mid,)).fetchall()
+                    def compatible(saved):
+                        slot,char,role,score,status=saved
+                        r=incoming.get(slot)
+                        return (r is not None and r.role==role
+                                and (not char or not r.character or char_key(char)==char_key(r.character))
+                                and (score<0 or r.score<0 or score==r.score))
+                    if len(incoming)==4 and all(compatible(e) for e in existing):
+                        db.execute("UPDATE matches SET my_perks=? WHERE id=?",(json.dumps(merge_perks(old_my_perks,own.perks,own.role),ensure_ascii=False),mid))
+                        for r in incoming.values():
+                            db.execute(ENCOUNTER_INSERT,encounter_values(mid,r,own))
+                            saved=db.execute("SELECT perks FROM encounters WHERE match_id=? AND slot=?",(mid,r.slot)).fetchone()[0]
+                            db.execute("UPDATE encounters SET perks=? WHERE match_id=? AND slot=?", (json.dumps(merge_perks(saved,r.perks,r.role),ensure_ascii=False),mid,r.slot))
+                            if r.status=="player":
+                                db.execute("""UPDATE encounters SET nickname=?,nickname_key=?,status='player',
+                                    character=CASE WHEN character='' THEN ? ELSE character END,
+                                    score=CASE WHEN score<0 THEN ? ELSE score END
+                                    WHERE match_id=? AND slot=? AND status<>'player'""",
+                                    (r.nickname,text_key(r.nickname),r.character,r.score,mid,r.slot))
+                            if r.outcome!="unknown" and known>=old_known:
+                                db.execute("UPDATE encounters SET outcome=? WHERE match_id=? AND slot=?",(r.outcome,mid,r.slot))
+                return False
+            mid=result.lastrowid
+            # A named encounter and an occupied seat are different concepts.
+            # All other participants belong in match history, even if their
+            # nick is hidden, skipped or unreadable. Only named players aggregate.
+            db.executemany(ENCOUNTER_INSERT,[encounter_values(mid,r,own) for r in rows if r.status!="self"])
+            return True
+
+    def tables(self):
+        with sqlite3.connect(self.path) as db:
+            history=[Encounter(*r) for r in db.execute("""SELECT m.played_at,e.nickname,e.character,e.role,e.relation,m.my_role,m.my_character,e.score,m.id,e.outcome,e.status,e.slot,e.perks
+             FROM encounters e JOIN matches m ON m.id=e.match_id ORDER BY m.id DESC,e.slot""")]
+            matches=[MatchData(*r) for r in db.execute("""SELECT id,played_at,my_role,my_character,my_score,my_outcome,dead_count,escape_count,left_count,outcome_count,my_perks FROM matches ORDER BY id DESC""")]
+        groups={}
+        by_match=collections.defaultdict(list)
+        for e in history:
+            by_match[e.match_id].append(e)
+            if not e.named:continue
+            key=text_key(e.nick)
+            g=groups.setdefault(key,[e.nick,set(),set(),e.date,e.date])
+            g[1].add(e.match_id)
+            if e.relation in ("ally","opponent"):g[2].add(e.relation)
+            if safe_date_order(e.date)<safe_date_order(g[3]):g[3]=e.date
+            if safe_date_order(e.date)>safe_date_order(g[4]):g[4]=e.date
+        players=[[g[0],len(g[1]),", ".join(RELATIONS[x] for x in ("ally","opponent") if x in g[2]) or "Не определено",local_datetime(g[3]),local_datetime(g[4])] for g in groups.values()]
+        players.sort(key=lambda p:(-p[1],p[0].casefold()))
+        match_rows=[];encounter_rows=[];perk_observations=[]
+        for m in matches:
+            entries=fill_legacy_participants(m,by_match[m.id])
+            named=sum(e.named for e in entries)
+            outcome=OUTCOMES.get(m.my_outcome,"Не определён") if m.role=="survivor" else (f"{m.dead}K" if m.role=="killer" and m.complete else "Частичный итог" if m.known else "Не определён")
+            nickname_coverage=f"{named}/4" if m.role in ("survivor","killer") and len(entries)==4 else ""
+            own_perks=decode_perks(m.my_perks_json,m.role)
+            killer_result=(m.dead/4 if m.complete else None)
+            own_result=(1 if m.my_outcome=="escaped" else 0 if m.my_outcome=="dead" else None) if m.role=="survivor" else killer_result
+            perk_observations.append((m.role,"self",own_perks,m.date,own_result))
+            match_rows.append([m.id,local_datetime(m.date),ROLES.get(m.role,"Не определена"),m.character,m.score if m.score>=0 else "",outcome,m.dead if m.known else "",m.escaped if m.known else "",f"{m.known}/4" if m.known else "",nickname_coverage,*perk_display(own_perks)])
+            for e in entries:
+                perks=decode_perks(e.perks_json,e.role)
+                result=(1 if e.outcome=="escaped" else 0 if e.outcome=="dead" else None) if e.role=="survivor" else killer_result
+                perk_observations.append((e.role,e.relation,perks,e.date,result))
+                encounter_rows.append([local_datetime(e.date),e.display_nick,e.character,ROLES.get(e.role,"Не определена"),RELATIONS.get(e.relation,"Не определено"),ROLES.get(e.my_role,"Не определена"),e.my_character,e.score if e.score>=0 else "",e.match_id,OUTCOMES.get(e.outcome,"Не определён") if e.role=="survivor" else "",*perk_display(perks)])
+        return {
+            "Моя статистика":build_dashboard(matches),
+            "Игроки":[["Ник","Матчей","Отношение","Первая встреча","Последняя встреча"]]+players,
+            "Встречи":[["Дата","Ник","Персонаж","Роль игрока","Отношение","Моя роль","Мой персонаж","Очки","Матч","Исход игрока","Перк 1","Перк 2","Перк 3","Перк 4","Перки прочитаны"]]+encounter_rows,
+            "Матчи":[["Матч","Дата","Моя роль","Мой персонаж","Мои очки","Мой итог","Погибло","Сбежало","Исходы выживших","Ники других игроков","Мой перк 1","Мой перк 2","Мой перк 3","Мой перк 4","Перки прочитаны"]]+match_rows,
+            "Мои перки":perk_stats(perk_observations,True),
+            "Перки":perk_stats(perk_observations,False),
+            "Билды":build_stats(perk_observations)
+        }
+
+    def export(self, directory):
+        directory=Path(directory)
+        directory.mkdir(parents=True,exist_ok=True)
+        for name,rows in self.tables().items():
+            p=directory/(name+".csv")
+            tmp=p.with_suffix(".tmp")
+            with tmp.open("w",encoding="utf-8-sig",newline="") as f:
+                def csv_value(v,r,c):
+                    if isinstance(v,(int,float)) and ((name=="Моя статистика" and dashboard_percentage(r,c)) or (name in ("Мои перки","Перки") and r>0 and c in (7,8,9,11)) or (name=="Билды" and r>0 and c in (8,10))):
+                        v=f"{v:.1%}"
+                    elif isinstance(v,float): v=round(v,2)
+                    # Never execute an arbitrary nickname as a spreadsheet formula.
+                    return "'"+v if isinstance(v,str) and v.lstrip().startswith(("=","+","-","@")) else v
+                csv.writer(f,delimiter=";").writerows([[csv_value(v,r,c) for c,v in enumerate(row)] for r,row in enumerate(rows)])
+            os.replace(tmp,p)
+
+def sheet_tab_name(name):
+    return name if name in ("Моя статистика","Мои перки") else "DBD_"+name
+
+def sheet_cell_value(value):
+    # Native values, never USER_ENTERED or formulas from arbitrary nicknames.
+    if value == "" or value is None:return {}
+    if isinstance(value,bool):return {"userEnteredValue":{"boolValue":value}}
+    if isinstance(value,(int,float)):return {"userEnteredValue":{"numberValue":value}}
+    return {"userEnteredValue":{"stringValue":str(value)}}
+
+# One semantic palette across the dashboard, player history and match history.
+def rgb(r,g,b):
+    return {"red":r,"green":g,"blue":b}
+
+WHITE=rgb(1,1,1)
+INK=rgb(.13,.17,.22)
+NAVY=rgb(.13,.23,.33)
+SURVIVOR=rgb(.12,.32,.55)
+KILLER=rgb(.35,.20,.50)
+FRIEND=rgb(.12,.36,.23)
+ENEMY=rgb(.61,.16,.19)
+AMBER=rgb(.45,.30,.07)
+MUTED=rgb(.32,.37,.43)
+SURVIVOR_LIGHT=rgb(.88,.94,.99)
+KILLER_LIGHT=rgb(.94,.90,.98)
+FRIEND_LIGHT=rgb(.87,.96,.89)
+ENEMY_LIGHT=rgb(.99,.88,.87)
+AMBER_LIGHT=rgb(.99,.94,.82)
+MUTED_LIGHT=rgb(.92,.94,.96)
+STRIPE=rgb(.95,.97,.99)
+SEPARATOR=rgb(.74,.79,.86)
+
+TAB_COLORS={"Моя статистика":NAVY,"Игроки":FRIEND,"Встречи":SURVIVOR,"Матчи":KILLER,"Мои перки":KILLER,"Перки":SURVIVOR,"Билды":NAVY}
+
+def encounter_blocks(rows):
+    """Consecutive ranges based on match ID, even when some IDs were skipped."""
+    if len(rows)<=1:return []
+    blocks=[]
+    start=1
+    for i in range(2,len(rows)):
+        if rows[i][8]!=rows[start][8]:
+            blocks.append((start,i))
+            start=i
+    blocks.append((start,len(rows)))
+    return blocks
+
+def semantic_rules(name, sheet_id, nrows):
+    """Text-based rules stay correct when records are sorted or filtered."""
+    roles=[("Выживший",SURVIVOR,SURVIVOR_LIGHT),("Убийца",KILLER,KILLER_LIGHT),("Не определена",MUTED,MUTED_LIGHT)]
+    relations=[("Друг",FRIEND,FRIEND_LIGHT),("Враг",ENEMY,ENEMY_LIGHT),
+               ("Друг, Враг",AMBER,AMBER_LIGHT),("Не определено",MUTED,MUTED_LIGHT)]
+    outcomes=[("Побег",FRIEND,FRIEND_LIGHT),("Погиб",ENEMY,ENEMY_LIGHT),
+              ("Выход",AMBER,AMBER_LIGHT),("Не определён",MUTED,MUTED_LIGHT),
+              ("Частичный итог",MUTED,MUTED_LIGHT)]
+    killer_outcomes=[(f"{k}K",*( (ENEMY,ENEMY_LIGHT) if k<2 else (AMBER,AMBER_LIGHT) if k==2 else (FRIEND,FRIEND_LIGHT))) for k in range(5)]
+    columns={
+        "Игроки":[([2],relations)],
+        "Встречи":[([3,5],roles),([4],relations),([9],outcomes[:4]),([1],[(v,MUTED,MUTED_LIGHT) for v in ("Аноним","Ник не записан","Ник не сохранён")])],
+        "Матчи":[([2],roles),([5],outcomes+killer_outcomes),([9],[(f"{k}/4",*( (MUTED,MUTED_LIGHT) if k==0 else (AMBER,AMBER_LIGHT) if k<4 else (FRIEND,FRIEND_LIGHT))) for k in range(5)])],
+        "Мои перки":[([0],roles)],"Перки":[([0],roles),([1],relations)],"Билды":[([0],roles),([1],relations)]
+    }.get(name,[])
+    if name in ("Встречи","Матчи"):
+        columns=columns+[([10,11,12,13],[(v,MUTED,MUTED_LIGHT) for v in (PERK_UNKNOWN,PERK_UNRECORDED,PERK_EMPTY)]),
+                     ([14],[(f"{k}/4",*((MUTED,MUTED_LIGHT) if k==0 else (AMBER,AMBER_LIGHT) if k<4 else (FRIEND,FRIEND_LIGHT))) for k in range(5)])]
+    rules=[]
+    for cols,styles in columns:
+        for text,fg,bg in styles:
+            rules.append({
+                "ranges":[{"sheetId":sheet_id,"startRowIndex":1,"endRowIndex":nrows,
+                           "startColumnIndex":c,"endColumnIndex":c+1} for c in cols],
+                "booleanRule":{"condition":{"type":"TEXT_EQ","values":[{"userEnteredValue":text}]},
+                               "format":{"backgroundColor":bg,"textFormat":{"foregroundColor":fg,"bold":True}}}
+            })
+    return rules
+
+def rule_signature(rule):
+    # Compare only our exact text/color/column combinations, ignoring the
+    # changing grid size and Google's optional ColorStyle representation.
+    boolean=rule.get("booleanRule",{})
+    cond=boolean.get("condition",{})
+    if cond.get("type")!="TEXT_EQ":return None
+    values=cond.get("values",[])
+    if len(values)!=1:return None
+    fmt=boolean.get("format",{})
+    tf=fmt.get("textFormat",{})
+    if not tf.get("bold"):return None
+    def color(obj,key):
+        c=obj.get(key+"Style",{}).get("rgbColor",obj.get(key,{}))
+        if not c:return None
+        return tuple(round(c.get(k,0),2) for k in ("red","green","blue"))
+    bg,fg=color(fmt,"backgroundColor"),color(tf,"foregroundColor")
+    if bg is None or fg is None:return None
+    rng=tuple(sorted((r.get("startRowIndex",0),r.get("startColumnIndex",0),r.get("endColumnIndex",-1) if r.get("endColumnIndex") is not None else -1) for r in rule.get("ranges",[])))
+    return (values[0].get("userEnteredValue"),rng,bg,fg)
+
+def format_requests(name, sheet_id, rows, nrows, target_cols, existing_rules=()):
+    count=len(rows);cols=max(map(len,rows))
+    req=[]
+    def grid(r0,r1,c0,c1):
+        return {"sheetId":sheet_id,"startRowIndex":r0,"endRowIndex":r1,"startColumnIndex":c0,"endColumnIndex":c1}
+    def fmt(r0,r1,c0,c1,style,fields="userEnteredFormat"):
+        if r1>r0 and c1>c0:
+            req.append({"repeatCell":{"range":grid(r0,r1,c0,c1),"cell":{"userEnteredFormat":style},"fields":fields}})
+    def width(c,w):
+        req.append({"updateDimensionProperties":{"range":{"sheetId":sheet_id,"dimension":"COLUMNS","startIndex":c,"endIndex":c+1},"properties":{"pixelSize":w},"fields":"pixelSize"}})
+    def heights(r0,r1,h):
+        if r1>r0:
+            req.append({"updateDimensionProperties":{"range":{"sheetId":sheet_id,"dimension":"ROWS","startIndex":r0,"endIndex":r1},"properties":{"pixelSize":h},"fields":"pixelSize"}})
+    def height(r,h):heights(r,r+1,h)
+    def border_top(r,c0,c1,color=SEPARATOR):
+        req.append({"updateBorders":{"range":grid(r,r+1,c0,c1),"top":{"style":"SOLID","colorStyle":{"rgbColor":color}}}})
+    def fill(r0,r1,c0,c1,color):
+        fmt(r0,r1,c0,c1,{"backgroundColor":color},"userEnteredFormat.backgroundColor")
+    def align(r0,r1,c0,c1,alignment):
+        fmt(r0,r1,c0,c1,{"horizontalAlignment":alignment},"userEnteredFormat.horizontalAlignment")
+    def bold(r0,r1,c0,c1):
+        fmt(r0,r1,c0,c1,{"textFormat":{"bold":True}},"userEnteredFormat.textFormat.bold")
+    def number(r0,r1,c0,c1,typ,pattern):
+        fmt(r0,r1,c0,c1,{"numberFormat":{"type":typ,"pattern":pattern}},"userEnteredFormat.numberFormat")
+    base={"backgroundColor":WHITE,"textFormat":{"fontFamily":"Arial","fontSize":10,"foregroundColor":INK},
+          "verticalAlignment":"MIDDLE","wrapStrategy":"CLIP"}
+    def band(bg,fg=WHITE,size=11):
+        return {"backgroundColor":bg,"textFormat":{"fontFamily":"Arial","fontSize":size,"bold":True,"foregroundColor":fg},
+                "verticalAlignment":"MIDDLE","wrapStrategy":"WRAP"}
+    # Clear old borders/fills and obsolete formatted rows, then rebuild. Only
+    # tracker-owned columns on tracker-owned tabs are touched.
+    fmt(0,nrows,0,target_cols,base)
+    heights(0,nrows,24)
+    if name=="Моя статистика":
+        for c,w in enumerate([250,92,105,95,115,93,24,250,92,105,100,115,93]):width(c,w)
+        # Top totals and per-role sections.
+        fmt(0,1,0,13,band(NAVY,size=12));height(0,36)
+        for c in (1,3,5,8):align(0,1,c,c+1,"CENTER")
+        fmt(1,2,0,6,band(SURVIVOR,size=12));fmt(1,2,7,13,band(KILLER,size=12));height(1,32)
+        for r in range(2,DASH_SECTION_ROW):
+            if r%2==0:
+                fill(r,r+1,0,6,STRIPE);fill(r,r+1,7,13,STRIPE)
+        # Period counters are adjacent; emphasize all-time, rolling 7 & 30 days.
+        for start,light,fg in ((0,SURVIVOR_LIGHT,SURVIVOR),(7,KILLER_LIGHT,KILLER)):
+            fmt(2,5,start,start+2,band(light,fg,11))
+            align(2,DASH_SECTION_ROW,start+1,start+6,"CENTER")
+            fmt(8,9,start,start+2,band(light,fg,12))
+            align(8,9,start+1,start+2,"CENTER")
+            border_top(5,start,start+6);border_top(10,start,start+6)
+        for r in (2,3,4,8):height(r,28)
+        for r,c in DASH_TOP_PERCENTAGES:
+            number(r,r+1,c,c+1,"PERCENT","0.0%")
+        number(7,8,8,9,"NUMBER","0.00")
+        for c in (1,8):number(11,12,c,c+1,"NUMBER","#,##0")
+        # Kill-count distribution: muted result colors, not an overall win label.
+        for r,c,fg,bg in [(12,7,ENEMY,ENEMY_LIGHT),(12,9,ENEMY,ENEMY_LIGHT),
+                          (12,11,AMBER,AMBER_LIGHT),(13,7,FRIEND,FRIEND_LIGHT),
+                          (13,9,FRIEND,FRIEND_LIGHT)]:
+            fmt(r,r+1,c,c+2,band(bg,fg,10));align(r,r+1,c+1,c+2,"CENTER")
+        fmt(DASH_SECTION_ROW,DASH_SECTION_ROW+1,0,6,band(SURVIVOR))
+        fmt(DASH_SECTION_ROW,DASH_SECTION_ROW+1,7,13,band(KILLER))
+        height(DASH_SECTION_ROW,30)
+        fmt(DASH_HEADER_ROW,DASH_DATA_START,0,6,band(SURVIVOR_LIGHT,SURVIVOR,10))
+        fmt(DASH_HEADER_ROW,DASH_DATA_START,7,13,band(KILLER_LIGHT,KILLER,10))
+        height(DASH_HEADER_ROW,34)
+        end=count-1
+        for r in range(DASH_DATA_START,end,2):
+            fill(r,r+1,0,6,STRIPE);fill(r,r+1,7,13,STRIPE)
+        for c in (1,2,3,4,5,8,9,10,11,12):
+            align(DASH_DATA_START,end,c,c+1,"CENTER")
+        for c in (2,4,9,11):number(DASH_DATA_START,end,c,c+1,"PERCENT","0.0%")
+        number(DASH_DATA_START,end,10,11,"NUMBER","0.00")
+        for c,light in ((4,SURVIVOR_LIGHT),(11,KILLER_LIGHT)):
+            # Character lists are contiguous and independently sized.
+            active_end=DASH_DATA_START+sum(isinstance(rows[r][c-3],int) for r in range(DASH_DATA_START,end))
+            bold(DASH_DATA_START,active_end,c,c+1)
+            fill(DASH_DATA_START,active_end,c,c+1,light)
+        fmt(end,count,0,13,{"textFormat":{"fontFamily":"Arial","fontSize":9,"italic":True,"foregroundColor":MUTED},
+                             "wrapStrategy":"WRAP","verticalAlignment":"MIDDLE"});height(end,52)
+    else:
+        widths={
+            "Игроки":[230,100,155,168,168],
+            "Встречи":[168,215,205,120,142,125,205,100,84,140,180,180,180,180,125],
+            "Матчи":[84,168,125,220,110,150,105,105,155,155,180,180,180,180,125],
+            "Мои перки":[120,105,240,110,115,105,110,120,95,95,120,130],
+            "Перки":[120,105,240,110,115,105,110,120,95,95,120,130],
+            "Билды":[120,105,200,200,200,200,120,110,115,120,130]
+        }[name]
+        for c,w in enumerate(widths):width(c,w)
+        fmt(0,1,0,cols,band(NAVY));height(0,34)
+        if name=="Встречи":
+            for group,(start,end) in enumerate(encounter_blocks(rows)):
+                if group%2:fill(start,end,0,cols,STRIPE)
+                if group:border_top(start,0,cols)
+            bold(1,count,8,9)
+        else:
+            for r in range(2,count,2):fill(r,r+1,0,cols,STRIPE)
+        for c in {"Игроки":[3,4],"Встречи":[0],"Матчи":[1]}.get(name,[]):
+            number(1,count,c,c+1,"DATE_TIME","dd.mm.yyyy hh:mm")
+        for c in {"Игроки":[1,2],"Встречи":[3,4,5,7,8,9,14],"Матчи":[0,2,4,5,6,7,8,9,14],"Мои перки":[0,1,*range(3,12)],"Перки":[0,1,*range(3,12)],"Билды":[0,1,*range(6,11)]}[name]:
+            align(1,count,c,c+1,"CENTER")
+        for c in {"Игроки":[1],"Встречи":[7,8],"Матчи":[0,4,6,7],"Мои перки":[3,4,5,6,10],"Перки":[3,4,5,6,10],"Билды":[6,7,9]}[name]:
+            number(1,count,c,c+1,"NUMBER","#,##0")
+        if name in ("Мои перки","Перки"):
+            for c in (7,8,9,11):number(1,count,c,c+1,"PERCENT","0.0%")
+            bold(1,count,2,3);bold(1,count,7,8)
+            fill(1,count,7,8,SURVIVOR_LIGHT)
+            height(0,42)
+        if name=="Билды":
+            for c in (8,10):number(1,count,c,c+1,"PERCENT","0.0%")
+            bold(1,count,8,9);fill(1,count,8,9,SURVIVOR_LIGHT)
+            height(0,42)
+        if name=="Игроки":bold(1,count,1,2)
+        if name=="Матчи":bold(1,count,0,1)
+        req.append({"setBasicFilter":{"filter":{"range":grid(0,max(1,count),0,cols)}}})
+        # Refresh only our own conditional rules, retaining unrelated custom
+        # rules. Otherwise every sync would add duplicate rules indefinitely.
+        rules=semantic_rules(name,sheet_id,nrows)
+        keys={rule_signature(rule) for rule in rules}
+        for i in reversed(range(len(existing_rules))):
+            if rule_signature(existing_rules[i]) in keys:
+                req.append({"deleteConditionalFormatRule":{"sheetId":sheet_id,"index":i}})
+        for rule in reversed(rules):
+            req.append({"addConditionalFormatRule":{"index":0,"rule":rule}})
+    return req
+
+def sync_google(store,cfg):
+    sid=parse_spreadsheet_id(cfg.get("spreadsheet_id",""))
+    if not sid:
+        return "Google Sheets не подключён; CSV сохранены локально."
+    tables=store.tables()
+    if len(tables["Матчи"])<=1:
+        return "Локальная база пуста. Google Таблица не изменена."
+    from google.oauth2.service_account import Credentials
+    from google.auth.transport.requests import AuthorizedSession
+    key=cfg.get("service_account_file","")
+    if not key:
+        raise ValueError("Выбери ключ сервисного аккаунта в настройках.")
+    creds=Credentials.from_service_account_file(str(credential_path(key)),scopes=["https://www.googleapis.com/auth/spreadsheets"])
+    session=AuthorizedSession(creds)
+    base="https://sheets.googleapis.com/v4/spreadsheets/"+sid
+    def call(method,url,**kw):
+        response=session.request(method,url,timeout=30,**kw)
+        response.raise_for_status()
+        return response.json()
+    meta=call("GET",base,params={"fields":"sheets(properties(sheetId,title,index,gridProperties),conditionalFormats)"})
+    existing={s["properties"]["title"]:s["properties"] for s in meta.get("sheets",[])}
+    previous_rules={s["properties"]["sheetId"]:s.get("conditionalFormats",[]) for s in meta.get("sheets",[])}
+    requests=[]
+    # Do not erase an existing tracker history after reinstalling or pointing
+    # a second installation at the same spreadsheet.
+    remote_tab=sheet_tab_name("Матчи")
+    if remote_tab in existing:
+        from urllib.parse import quote
+        a1="'"+remote_tab.replace("'","''")+"'!A:B"
+        remote=call("GET",base+"/values/"+quote(a1,safe=""),params={"valueRenderOption":"UNFORMATTED_VALUE","dateTimeRenderOption":"SERIAL_NUMBER"}).get("values",[])
+        if remote and remote[0][:2]!=["Матч","Дата"]:
+            raise ValueError("В целевой вкладке уже есть другие данные. Используй отдельную таблицу.")
+        saved={str(row[0]):str(row[1]) for row in tables["Матчи"][1:]}
+        def same_match(row):
+            if len(row)<2:return False
+            try:
+                n=float(str(row[0]).replace(" ","").replace("\u00a0","").replace("\u202f",""))
+                if not n.is_integer():return False
+                expected=saved.get(str(int(n)))
+            except (ValueError,TypeError,OverflowError):
+                return False
+            if not expected:return False
+            if isinstance(row[1],(int,float)):
+                return abs(row[1]-sheet_date(expected))<1e-7
+            return str(row[1])==expected or local_datetime(str(row[1]))==expected
+        for row in remote[1:]:
+            if any(cell not in ("",None) for cell in row) and not same_match(row):
+                raise ValueError("В Google Таблице есть матчи, отсутствующие в локальной базе. Восстанови свою базу или используй новую таблицу.")
+    next_id=max((p["sheetId"] for p in existing.values()),default=-1)+1
+    # The user specifically asked to reuse the default first tab as a dashboard.
+    # Leave all other, non-managed tabs untouched.
+    dashboard="Моя статистика"
+    if dashboard not in existing:
+        default=next((p for p in existing.values() if p.get("index",0)==0 and p["title"].replace(" ","").casefold() in ("лист1","sheet1")),None)
+        if default is not None:
+            from urllib.parse import quote
+            title="'"+default["title"].replace("'","''")+"'"
+            values=call("GET",base+"/values/"+quote(title,safe=""),params={"valueRenderOption":"FORMULA"}).get("values",[])
+            if not any(any(cell not in ("",None) for cell in row) for row in values):
+                requests.append({"updateSheetProperties":{"properties":{"sheetId":default["sheetId"],"title":dashboard,"index":0},"fields":"title,index"}})
+                existing[dashboard]={**default,"title":dashboard}
+    dates={"Игроки":{3,4},"Встречи":{0},"Матчи":{1}}
+    for name,rows in tables.items():
+        title=sheet_tab_name(name)
+        cols=max(map(len,rows));count=len(rows)
+        old_cols={"Игроки":6,"Встречи":15,"Матчи":15}.get(name,cols)
+        target_cols=max(cols,old_cols)
+        frozen=0 if name==dashboard else 1
+        if title not in existing:
+            sheet_id=next_id;next_id+=1
+            nrows=max(1000,count);ncols=max(13,target_cols)
+            prop={"sheetId":sheet_id,"title":title,"gridProperties":{"rowCount":nrows,"columnCount":ncols,"frozenRowCount":frozen,"hideGridlines":True},"tabColorStyle":{"rgbColor":TAB_COLORS[name]}}
+            if name==dashboard:prop["index"]=0
+            requests.append({"addSheet":{"properties":prop}})
+        else:
+            prop=existing[title];sheet_id=prop["sheetId"]
+            grid=prop.get("gridProperties",{})
+            nrows=max(2,count,grid.get("rowCount",1000));ncols=max(target_cols,grid.get("columnCount",13))
+            new_prop={"sheetId":sheet_id,"gridProperties":{"rowCount":nrows,"columnCount":ncols,"frozenRowCount":frozen,"hideGridlines":True},"tabColorStyle":{"rgbColor":TAB_COLORS[name]}}
+            fields="gridProperties(rowCount,columnCount,frozenRowCount,hideGridlines),tabColorStyle"
+            if name==dashboard:
+                new_prop["index"]=0;fields+=",index"
+            requests.append({"updateSheetProperties":{"properties":new_prop,"fields":fields}})
+        # Always include the nickname-coverage column, even over a legacy 9-column sync.
+        # A single atomic API batch clears obsolete columns and rows and writes
+        # the new layout. Native dates and numeric percentages remain sortable.
+        values=[]
+        for ri,row in enumerate(rows):
+            values.append({"values":[sheet_cell_value(sheet_date(v) if ri>0 and ci in dates.get(name,set()) else v) for ci,v in enumerate(row)]})
+        requests.append({"updateCells":{"range":{"sheetId":sheet_id,"startRowIndex":0,"endRowIndex":nrows,"startColumnIndex":0,"endColumnIndex":target_cols},"rows":values,"fields":"userEnteredValue"}})
+        requests.extend(format_requests(name,sheet_id,rows,nrows,target_cols,previous_rules.get(sheet_id,[])))
+    call("POST",base+":batchUpdate",json={"requests":requests})
+    return "Google Таблица обновлена."
+
+@dataclass(frozen=True)
+class GameWindow:
+    hwnd: int
+    title: str
+    window_class: str
+    executable: str
+    bbox: tuple[int, int, int, int]
+
+def select_game_window(windows, foreground):
+    candidates = []
+    for window in windows:
+        name = re.sub(r"[^a-z0-9]", "", window.title.casefold())
+        executable = window.executable.replace("\\", "/").rsplit("/", 1)[-1].casefold()
+        game_executable = (executable.startswith("deadbydaylight") and executable.endswith(".exe"))
+        game_title = name.startswith("deadbydaylight")
+        unreal_window = "unrealwindow" in window.window_class.casefold()
+        x1,y1,x2,y2 = window.bbox
+        width,height = x2-x1,y2-y1
+        if width < 1000 or height < 600:
+            continue
+        # Prefer a verified DBD executable. If Windows denies its path, use the
+        # game's Unreal window class and compact title as a fallback.
+        if not game_executable and not (game_title and unreal_window):
+            continue
+        # Real game clients are either Unreal windows or have the game's title.
+        # This avoids splash screens and the separate launcher when possible.
+        rank = (int(game_executable and unreal_window),
+                int(game_executable and game_title),
+                int(game_executable),
+                int(window.hwnd == foreground),
+                int(game_title),
+                width*height)
+        candidates.append((rank, window))
+    if not candidates:
+        return None
+    return max(candidates, key=lambda item: item[0])[1]
+
+def capture_game():
+    if sys.platform != "win32":
+        raise RuntimeError("Захват окна работает только на Windows.")
+    from ctypes import wintypes
+    from PIL import ImageGrab
+    u = ctypes.windll.user32
+    k = ctypes.windll.kernel32
+    # Explicit pointer-sized signatures are important on 64-bit Windows.
+    u.GetForegroundWindow.restype = wintypes.HWND
+    u.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    u.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    u.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+    u.ClientToScreen.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.POINT)]
+    u.IsWindowVisible.argtypes = [wintypes.HWND]
+    u.IsIconic.argtypes = [wintypes.HWND]
+    u.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    u.GetWindowThreadProcessId.restype = wintypes.DWORD
+    k.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    k.OpenProcess.restype = wintypes.HANDLE
+    k.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+    k.QueryFullProcessImageNameW.restype = wintypes.BOOL
+    k.CloseHandle.argtypes = [wintypes.HANDLE]
+    k.CloseHandle.restype = wintypes.BOOL
+    foreground = u.GetForegroundWindow()
+    windows = []
+    executable_cache = {}
+
+    def get_process_name(hwnd):
+        pid = wintypes.DWORD()
+        u.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if not pid.value:
+            return ""
+        if pid.value not in executable_cache:
+            path = ""
+            # PROCESS_QUERY_LIMITED_INFORMATION: only query executable path.
+            # No memory access, injection, game-file access or process modification.
+            handle = k.OpenProcess(0x1000, False, pid.value)
+            if handle:
+                try:
+                    buffer = ctypes.create_unicode_buffer(32768)
+                    length = wintypes.DWORD(len(buffer))
+                    if k.QueryFullProcessImageNameW(handle, 0, buffer, ctypes.byref(length)):
+                        path = buffer.value
+                finally:
+                    k.CloseHandle(handle)
+            executable_cache[pid.value] = path
+        return executable_cache[pid.value]
+
+    callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    @callback_type
+    def visit(hwnd, lparam):
+        try:
+            if not u.IsWindowVisible(hwnd) or u.IsIconic(hwnd):
+                return True
+            title = ctypes.create_unicode_buffer(512)
+            cls = ctypes.create_unicode_buffer(256)
+            u.GetWindowTextW(hwnd, title, len(title))
+            u.GetClassNameW(hwnd, cls, len(cls))
+            rect = wintypes.RECT()
+            pt = wintypes.POINT(0, 0)
+            if not u.GetClientRect(hwnd, ctypes.byref(rect)) or not u.ClientToScreen(hwnd, ctypes.byref(pt)):
+                return True
+            if rect.right < 1000 or rect.bottom < 600:
+                return True
+            # All candidate windows are inspected only as OS metadata; no
+            # screenshot is taken until a specific DBD window has been selected.
+            bbox = (pt.x, pt.y, pt.x+rect.right, pt.y+rect.bottom)
+            windows.append(GameWindow(hwnd, title.value, cls.value, get_process_name(hwnd), bbox))
+        except Exception:
+            # One invalid/stale handle must not prevent checking other windows.
+            pass
+        return True
+
+    u.EnumWindows.argtypes = [callback_type, wintypes.LPARAM]
+    u.EnumWindows.restype = wintypes.BOOL
+    u.EnumWindows(visit, 0)
+    selected = select_game_window(windows, foreground)
+    if selected is None:
+        active = next((w.title for w in windows if w.hwnd == foreground), "(не определено)")
+        raise RuntimeError("Не найдено видимое окно DBD. Не сворачивай игру. Активное окно: " + active[:100])
+    # Read only the selected game's visible client rectangle, including negative
+    # coordinates when its display is left/above the Windows primary monitor.
+    # If another window covers the game, OCR validation will refuse a bad capture.
+    return ImageGrab.grab(bbox=selected.bbox, all_screens=True)
+
+
+def run_gui(cfg, store):
+    import tkinter as tk
+    from tkinter import ttk,messagebox,filedialog
+    from PIL import ImageTk
+    from ctypes import wintypes
+    if sys.platform!="win32":
+        raise SystemExit("GUI предназначен для Windows; для проверки снимка используй --image.")
+    try:
+        ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+    except Exception:
+        pass
+    root=tk.Tk()
+    root.title(f"DBD Tracker {VERSION}")
+    root.geometry("720x280")
+    root.resizable(False,False)
+    if not cfg.get("my_nickname"):
+        root.withdraw()
+        first=settings_dialog(root,cfg)
+        if first is None:
+            root.destroy()
+            return
+        cfg.clear();cfg.update(first)
+        root.deiconify()
+    events=queue.Queue()
+    busy=threading.Event()
+    stop=threading.Event()
+    reader=None
+    status=tk.StringVar(value="Готов. После матча нажми F9 на экране MATCH SCOREBOARD.")
+    ttk.Label(root,text="DBD Tracker",font=("Segoe UI",18,"bold")).pack(pady=(15,5))
+    ttk.Label(root,textvariable=status,wraplength=570,justify="center").pack(pady=10)
+    ttk.Label(root,text="F9 • поиск окна DBD • локальная обработка").pack()
+    buttons=ttk.Frame(root);buttons.pack(pady=10)
+    ttk.Button(buttons,text="Открыть CSV",command=lambda:os.startfile(str(DATA))).pack(side="left",padx=5)
+    def edit_settings():
+        nonlocal reader
+        if busy.is_set():
+            messagebox.showinfo("DBD Tracker","Дождись завершения текущей операции.",parent=root)
+            return
+        busy.set()
+        try:
+            changed=settings_dialog(root,cfg)
+            if changed:
+                cfg.clear();cfg.update(changed)
+                reader=None
+                status.set("Настройки сохранены. Можно продолжать играть.")
+        finally:
+            busy.clear()
+    ttk.Button(buttons,text="Настройки",command=edit_settings).pack(side="left",padx=5)
+    def reference_import():
+        nonlocal reader
+        if busy.is_set():return
+        answer=messagebox.askyesnocancel("Эталоны перков","Выбери источник эталонов.\nДа: ZIP-файл; Нет: папка с PNG.\nИмпорт не изменяет файлы игры.",parent=root)
+        if answer is None:return
+        location=filedialog.askopenfilename(parent=root,filetypes=[("ZIP","*.zip")]) if answer else filedialog.askdirectory(parent=root)
+        if not location:return
+        busy.set()
+        status.set("Импорт эталонов перков...")
+        root.update_idletasks()
+        try:
+            refs=PerkReferences()
+            added,unmapped=refs.import_pack(location)
+            reader=None
+            status.set(f"Эталонов перков: {refs.count()}; добавлено вариантов: {added}. Не сопоставлено файлов: {unmapped}.")
+            ref_status.set(f"Перки: {refs.count()} эталонов.")
+        except Exception as exc:
+            status.set(f"Ошибка импорта эталонов: {exc}")
+        finally:
+            busy.clear()
+    ttk.Button(buttons,text="Эталоны перков",command=reference_import).pack(side="left",padx=5)
+    ref_status=tk.StringVar(value=f"Перки: {PerkReferences().count()} эталонов; неизвестные перки можно исправить после F9.")
+    ttk.Label(root,textvariable=ref_status,wraplength=660).pack()
+    def beep(success):
+        try:
+            import winsound
+            winsound.MessageBeep(winsound.MB_OK if success else winsound.MB_ICONEXCLAMATION)
+        except Exception:
+            pass
+    def finish(msg, ok=True):
+        status.set(msg);busy.clear()
+        beep(ok)
+    def sync_worker(prefix=""):
+        try:
+            store.export(DATA)
+            msg=sync_google(store,cfg)
+            events.put(("complete",prefix+msg,True))
+        except Exception as exc:
+            events.put(("complete",prefix+"Синхронизация не удалась. Данные в SQLite сохранены; повтори позже. "+str(exc)[:300],False))
+    def manual_sync():
+        if not busy.is_set():
+            busy.set();status.set("Синхронизация...")
+            threading.Thread(target=sync_worker,daemon=True).start()
+    ttk.Button(buttons,text="Синхронизировать",command=manual_sync).pack(side="left",padx=5)
+    def save_worker(rows, learning=()):
+        try:
+            rows,own=normalize_submission(rows,cfg["my_nickname"])
+            added=store.add(rows,cfg["my_nickname"])
+            named=sum(r.status=="player" for r in rows)
+            participants=sum(r.status!="self" for r in rows)
+            refs=reader.references if reader else PerkReferences()
+            learned=False
+            for role,name,feature in learning:
+                learned=refs.add(role,name,feature) or learned
+            learning_warning=""
+            if learned:
+                try:refs.save()
+                except OSError:learning_warning=" Эталоны не удалось сохранить локально. "
+            prefix=f"Матч сохранён: участников {participants}, ников {named}. " if added else "Этот матч уже сохранён; итог обновлён при наличии новых данных. "
+            if own.role=="unknown":prefix+="Своя роль не определена. "
+            prefix+=f"Перков определено: {sum(v is not None for r in rows for v in r.perks)}/20. "+learning_warning
+            sync_worker(prefix)
+        except Exception as exc:
+            events.put(("complete",f"Ошибка сохранения: {exc}",False))
+    def start_save(rows,learning=()):
+        status.set("Сохранение...")
+        threading.Thread(target=save_worker,args=(rows,learning),daemon=True).start()
+    def review(image, rows):
+        root.deiconify()
+        win=tk.Toplevel(root);win.title("DBD Tracker · Проверка матча")
+        compact=win.winfo_screenwidth()<1500
+        win.geometry(f"{min(1480,win.winfo_screenwidth()-40)}x{min(720,win.winfo_screenheight()-90)}")
+        win.minsize(min(1120,win.winfo_screenwidth()-60),min(580,win.winfo_screenheight()-90));win.attributes("-topmost",True)
+        ttk.Label(win,text="Проверь ники, исходы и перки. Исправь нужные поля и нажми «Сохранить».",font=("Segoe UI",12)).pack(pady=(12,4))
+        ttk.Label(win,text="Анонимы сохраняются без ника, но с перками. Неизвестные перки не блокируют сохранение.").pack(pady=(0,6))
+        grid=ttk.Frame(win,padding=10);grid.pack(fill="both",expand=True)
+        for j,t in enumerate(("Фрагмент","Персонаж","Ник","Очки","Исход","Статус","Примечание")):
+            ttk.Label(grid,text=t,font=("Segoe UI",9,"bold")).grid(row=0,column=j,sticky="w",padx=4)
+        vals=[]; photos=[]; nick_entries=[]; perk_vars=[]
+        refs=reader.references if reader else PerkReferences()
+        im=image.convert("RGB").resize((2048,1148),Image.Resampling.LANCZOS)
+        for i,r in enumerate(rows):
+            y=298+116*i
+            p=ImageTk.PhotoImage(im.crop((215,y-19,700,y+19)).resize((285 if compact else 388,30)))
+            photos.append(p);ttk.Label(grid,image=p).grid(row=2*i+1,column=0,pady=(5,2),padx=4)
+            c=tk.StringVar(value=r.character);n=tk.StringVar(value=r.nickname);s=tk.StringVar(value="" if r.score is None else str(r.score));st=tk.StringVar(value=STATUS[r.status])
+            outcome=tk.StringVar(value=OUTCOMES.get(r.outcome,OUTCOMES["unknown"]) if r.role=="survivor" else "")
+            vals.append((c,n,s,st,outcome,r))
+            for j,(var,width) in enumerate(((c,17 if compact else 21),(n,18 if compact else 23),(s,8)),start=1):
+                entry=ttk.Entry(grid,textvariable=var,width=width)
+                entry.grid(row=2*i+1,column=j,padx=4)
+                if j==2: nick_entries.append(entry)
+            if r.role=="survivor":
+                ttk.Combobox(grid,textvariable=outcome,values=list(OUTCOMES.values()),state="readonly",width=14).grid(row=2*i+1,column=4,padx=4)
+            else:
+                ttk.Label(grid,text="—").grid(row=2*i+1,column=4)
+            combo=ttk.Combobox(grid,textvariable=st,values=[v for k,v in STATUS.items() if k!="bot"],state="readonly",width=12)
+            combo.grid(row=2*i+1,column=5,padx=4)
+            # Recalculate auto status when an OCR nickname is corrected;
+            # deliberate user status selections are kept.
+            manual={"selected":False}
+            def on_select(event,manual=manual,st=st):
+                manual["selected"]=True
+                if st.get()==STATUS["self"]:
+                    for _,_,_,other_st,_,_ in vals:
+                        if other_st is not st and other_st.get()==STATUS["self"]:
+                            other_st.set(STATUS["player"])
+            combo.bind("<<ComboboxSelected>>",on_select)
+            def on_edit(*_,c=c,n=n,st=st,r=r,manual=manual):
+                if not manual["selected"] and r.status!="self":
+                    st.set(STATUS[classify(c.get(),n.get(),False,cfg["my_nickname"])])
+            c.trace_add("write",on_edit);n.trace_add("write",on_edit)
+            tk.Label(grid,text=r.notes or "OK",fg="#a34700" if r.uncertain else "#21713a",wraplength=120 if compact else 180,justify="left").grid(row=2*i+1,column=6,sticky="w")
+            perk_line=ttk.Frame(grid)
+            perk_line.grid(row=2*i+2,column=0,columnspan=7,sticky="ew",padx=4,pady=(1,7))
+            crop_list=perk_crops(im,r.slot)
+            variables=[]
+            for j,crop in enumerate(crop_list):
+                cell=ttk.Frame(perk_line);cell.pack(side="left",padx=(0,9),fill="x",expand=True)
+                icon=ImageTk.PhotoImage(crop.resize((42,42),Image.Resampling.LANCZOS));photos.append(icon)
+                ttk.Label(cell,image=icon).pack(side="left",padx=(0,3))
+                accepted,ranked=refs.suggest(crop,r.role)
+                value=r.perks[j]
+                var=tk.StringVar(value=PERK_UNKNOWN if value is None else PERK_EMPTY if value=="" else value)
+                preferred=[name for name,score in ranked]
+                choices=list(dict.fromkeys([PERK_UNKNOWN,PERK_EMPTY]+preferred+PERK_NAMES.get(r.role,[])))
+                field=ttk.Combobox(cell,textvariable=var,values=choices,width=21 if compact else 29)
+                field.pack(side="left",fill="x",expand=True)
+                # Search the role-specific catalogue as the user types.
+                def filter_perks(event,field=field,var=var,choices=choices):
+                    if event.keysym in ("Up","Down","Return","Escape","Tab"):
+                        return
+                    query=perk_key(var.get())
+                    matches=[name for name in choices if query in perk_key(name)]
+                    field.configure(values=matches or choices)
+                field.bind("<KeyRelease>",filter_perks)
+                flag=tk.Label(cell,text="?" if value is None else "✓",font=("Segoe UI",10,"bold"),
+                              fg="#a34700" if value is None else "#21713a")
+                flag.pack(side="left",padx=3)
+                def flag_edit(*_,var=var,flag=flag,role=r.role):
+                    known=canonical_perk(var.get(),role) is not None
+                    flag.configure(text="✓" if known else "?",fg="#21713a" if known else "#a34700")
+                var.trace_add("write",flag_edit)
+                variables.append((var,crop,value))
+            perk_vars.append(variables)
+        win.photos=photos
+        def cancel():
+            win.destroy();finish("Матч отменён. Можно повторить F9.",False)
+        def commit(event=None):
+            out=[];learning=[]
+            for (c,n,s,st,outcome,r),variables in zip(vals,perk_vars):
+                st_key=next((k for k,v in STATUS.items() if v==st.get()),"player")
+                character=canonical_character(c.get().strip())
+                nickname=n.get().strip()
+                st_key=review_status(character,nickname,st_key,cfg["my_nickname"])
+                out_key=next((k for k,v in OUTCOMES.items() if v==outcome.get()),"unknown")
+                perks=normalize_perks([canonical_perk(var.get(),r.role) if var.get().strip() else None for var,_,_ in variables],r.role)
+                for name,(var,crop,initial) in zip(perks,variables):
+                    # Only learn explicit corrections, not automatic guesses.
+                    if name and name!=initial:
+                        learning.append((r.role,name,scoreboard_feature(crop)))
+                out.append(Row(r.slot,character,nickname,r.role,optional_score(s.get()),st_key,r.confidence,False,"",out_key,perks))
+            # No validation dialog here: empty scores, character names and
+            # ambiguous own row do not prevent saving valid encounters.
+            win.destroy();root.iconify();start_save(out,learning)
+            return "break"
+        foot=ttk.Frame(win);foot.pack(pady=(4,12))
+        ttk.Button(foot,text="Сохранить (Ctrl+Enter)",command=commit).pack(side="left",padx=8)
+        ttk.Button(foot,text="Отмена",command=cancel).pack(side="left",padx=8)
+        win.bind("<Control-Return>",commit)
+        win.bind("<Escape>",lambda event:cancel())
+        win.protocol("WM_DELETE_WINDOW",cancel)
+        win.lift();win.focus_force()
+        if nick_entries:
+            first_suspicious=next((i for i,r in enumerate(rows) if r.uncertain and r.status=="player"),0)
+            nick_entries[first_suspicious].focus_set()
+    def recognize(image):
+        nonlocal reader
+        try:
+            if reader is None: reader=Reader(cfg)
+            rows=reader.read(image)
+            events.put(("recognized",image,rows))
+        except Exception as exc:
+            events.put(("complete",f"Ошибка распознавания: {exc}",False))
+    def hotkey_loop():
+        u=ctypes.windll.user32
+        if not u.RegisterHotKey(None,1,0x4000,0x78): # MOD_NOREPEAT, VK_F9
+            events.put(("complete","Не удалось зарегистрировать F9. Возможно, клавиша уже занята.",False))
+            return
+        msg=wintypes.MSG()
+        try:
+            while not stop.is_set():
+                result=u.GetMessageW(ctypes.byref(msg),None,0,0)
+                if result<=0: break
+                if msg.message==0x0312 and msg.wParam==1 and not busy.is_set():
+                    busy.set()
+                    try:
+                        image=capture_game()
+                        events.put(("image",image))
+                    except Exception as exc:
+                        events.put(("complete",str(exc),False))
+        finally:
+            u.UnregisterHotKey(None,1)
+    def pump():
+        try:
+            while True:
+                e=events.get_nowait()
+                if e[0]=="image":
+                    status.set("Распознавание... Можно выйти из итоговой таблицы.")
+                    threading.Thread(target=recognize,args=(e[1],),daemon=True).start()
+                elif e[0]=="recognized":
+                    rows=e[2]
+                    review(e[1],rows)
+                elif e[0]=="complete":
+                    finish(e[1],e[2])
+                    if not e[2]:
+                        root.deiconify()
+        except queue.Empty:
+            pass
+        root.after(100,pump)
+    store.export(DATA)
+    threading.Thread(target=hotkey_loop,daemon=True).start()
+    root.after(100,pump)
+    if cfg.get("spreadsheet_id"):
+        root.after(400,manual_sync)
+    root.mainloop()
+    stop.set()
+
+def main():
+    p=argparse.ArgumentParser(description="Local DBD encounter tracker")
+    p.add_argument("--image",type=Path,help="Recognize a saved screenshot without writing history")
+    p.add_argument("--sync",action="store_true",help="Export and synchronize the local database")
+    p.add_argument("--version",action="version",version=VERSION)
+    p.add_argument("--import-perks",type=Path,help="Import local perk reference PNGs/ZIP without changing the game")
+    p.add_argument("--self-test",action="store_true",help="Initialize the OCR engine without using game data")
+    args=p.parse_args()
+    if args.import_perks:
+        refs=PerkReferences();added,unmapped=refs.import_pack(args.import_perks)
+        print(f"Эталонов: {refs.count()}; добавлено вариантов: {added}; не сопоставлено файлов: {unmapped}")
+        return
+    if args.self_test:
+        try:
+            Reader(dict(DEFAULT_CONFIG))
+        except Exception as exc:
+            if sys.stderr is not None:print(f"OCR initialization failed: {exc}",file=sys.stderr)
+            raise SystemExit(1)
+        print("OCR initialization OK")
+        return
+    cfg=config(require_nick=bool(args.image or args.sync))
+    if args.image:
+        rows=Reader(cfg).read(Image.open(args.image))
+        print(json.dumps([asdict(r) for r in rows],ensure_ascii=False,indent=2))
+        return
+    if args.sync:
+        store=Store(DATA/"dbd.sqlite")
+        store.export(DATA); print(sync_google(store,cfg));return
+    if sys.platform!="win32":
+        raise SystemExit("GUI is supported on Windows.")
+    # One GUI instance per data directory. Prevent competing hotkeys/writes.
+    from ctypes import wintypes
+    kernel=ctypes.windll.kernel32
+    kernel.CreateMutexW.argtypes=[ctypes.c_void_p,wintypes.BOOL,wintypes.LPCWSTR]
+    kernel.CreateMutexW.restype=wintypes.HANDLE
+    kernel.CloseHandle.argtypes=[wintypes.HANDLE]
+    kernel.GetLastError.restype=wintypes.DWORD
+    mutex=kernel.CreateMutexW(None,False,"Local\\DBDTracker-"+hashlib.sha256(str(APP_HOME).casefold().encode()).hexdigest()[:24])
+    error=kernel.GetLastError()
+    if not mutex:raise OSError("Could not create instance lock.")
+    try:
+        if error==183:
+            raise RuntimeError("DBD Tracker уже запущен / already running.")
+        run_gui(cfg,Store(DATA/"dbd.sqlite"))
+    finally:
+        kernel.CloseHandle(mutex)
+
+if __name__=="__main__":
+    try:
+        main()
+    except Exception as exc:
+        if sys.platform=="win32" and len(sys.argv)==1:
+            import tkinter as tk
+            from tkinter import messagebox
+            root=tk.Tk();root.withdraw()
+            messagebox.showerror("DBD Tracker",str(exc))
+            root.destroy()
+            sys.exit(1)
+        raise
