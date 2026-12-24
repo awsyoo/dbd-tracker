@@ -21,7 +21,7 @@ from typing import Optional
 import numpy as np
 from PIL import Image
 
-VERSION = "0.3.2"
+VERSION = "0.3.3"
 ROOT = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
 
 def choose_home(root=ROOT):
@@ -520,13 +520,15 @@ PERK_BUILTIN_THRESHOLD = .88
 PERK_BUILTIN_MARGIN = .06
 PERK_SIGNATURE_BITS = 256
 PERK_SIGNATURE_PATH = ROOT / "assets" / "perk-signatures.tsv"
-_SIGNATURE_PROJECTION = None
+PERK_MODEL_BITS = 512
+PERK_MODELS_PATHS = tuple(ROOT / "assets" / f"perk-models-{role}.tsv.gz" for role in ("survivor","killer"))
+_PERK_POPCOUNT = np.unpackbits(np.arange(256,dtype=np.uint8)[:,None],axis=1).sum(1)
+_SIGNATURE_PROJECTIONS = {}
 # Shared/renamed illustrations cannot be uniquely identified by a glyph.
 AMBIGUOUS_PERKS = {
     "Object of Obsession", "Bound by Obsession",
-    "Batteries Included", "Gaining Steam",
-    "Hex: Two Can Play", "Hex: Eye for an Eye",
-    "Friends 'til the End", "One-Track Mind",
+    # The Chucky variants have distinct artwork in the default 10.3.1 pack;
+    # their names can be distinguished by visual matching.
     "Dying Light", "Cull the Weak", "Play with Your Food", "See How They Run",
     "Decisive Strike", "Will to Live", "Hex: Plaything", "Hex: Fortune's Fool",
 }
@@ -563,6 +565,140 @@ PERK_SHARED_NAMES = {
 def perk_key(value):
     return "".join(c for c in unicodedata.normalize("NFKD", str(value)).casefold()
                    if c.isalnum() and not unicodedata.combining(c))
+
+def perk_search_choices(choices, query):
+    """Case-insensitive substring search; prefix matches first, stable order."""
+    key=perk_key(query)
+    if not key:
+        return list(choices)
+    matches=[name for name in choices if key in perk_key(name)]
+    return sorted(matches,key=lambda name:not perk_key(name).startswith(key))
+
+
+def make_perk_picker(parent, var, choices, width, tk, ttk):
+    """Editable picker with a live list that does not take keyboard focus."""
+    frame=ttk.Frame(parent)
+    entry=ttk.Entry(frame,textvariable=var,width=width)
+    entry.pack(side="left",fill="x",expand=True)
+    state={"popup":None,"list":None,"matches":[],"selecting":False}
+    choices=list(choices)
+    def close():
+        popup=state["popup"]
+        state.update(popup=None,list=None,matches=[])
+        try:
+            if popup is not None and popup.winfo_exists():
+                popup.destroy()
+        except tk.TclError:
+            pass
+    def choose(index):
+        if 0<=index<len(state["matches"]):
+            name=state["matches"][index]
+            state["selecting"]=True
+            try:
+                var.set(name)
+                entry.icursor("end")
+                close()
+                entry.focus_set()
+                entry.selection_range(0,"end")
+            finally:
+                state["selecting"]=False
+    def show(all_choices=False):
+        if not entry.winfo_exists():
+            return
+        matches=choices if all_choices else perk_search_choices(choices,var.get())
+        popup=state["popup"]
+        if popup is None or not popup.winfo_exists():
+            popup=tk.Toplevel(frame)
+            popup.withdraw()
+            popup.overrideredirect(True)
+            popup.attributes("-topmost",True)
+            panel=ttk.Frame(popup,relief="solid",borderwidth=1);panel.pack(fill="both",expand=True)
+            lb=tk.Listbox(panel,exportselection=False,activestyle="none",font=("Segoe UI",9))
+            scroll=ttk.Scrollbar(panel,orient="vertical",command=lb.yview)
+            lb.configure(yscrollcommand=scroll.set)
+            lb.pack(side="left",fill="both",expand=True);scroll.pack(side="right",fill="y")
+            lb.bind("<ButtonRelease-1>",lambda e:choose(lb.nearest(e.y)))
+            lb.bind("<Return>",lambda e:choose(lb.curselection()[0]) if lb.curselection() else None)
+            lb.bind("<Escape>",lambda e:(close(),entry.focus_set(),"break")[-1])
+            state.update(popup=popup,list=lb)
+        lb=state["list"]
+        state["matches"]=matches
+        lb.delete(0,"end")
+        for name in matches or ["Нет совпадений"]:
+            lb.insert("end",name)
+        if matches:
+            selected=matches.index(var.get()) if all_choices and var.get() in matches else 0
+            lb.selection_set(selected);lb.activate(selected);lb.see(selected)
+        lb.configure(height=min(9,max(1,len(matches))))
+        popup.update_idletasks()
+        w=max(frame.winfo_width(),260);h=popup.winfo_reqheight()
+        owner=frame.winfo_toplevel()
+        x=min(frame.winfo_rootx(),owner.winfo_rootx()+owner.winfo_width()-w)
+        y=frame.winfo_rooty()+frame.winfo_height()
+        if y+h>owner.winfo_rooty()+owner.winfo_height():
+            y=frame.winfo_rooty()-h
+        popup.geometry(f"{w}x{h}+{x}+{y}")
+        popup.deiconify();popup.lift()
+        entry.focus_set()
+    def toggle():
+        if state["popup"] is not None:
+            close()
+        else:
+            entry.focus_set()
+            show(True)
+    ttk.Button(frame,text="▾",width=2,command=toggle,takefocus=False).pack(side="right")
+    def editing(*_):
+        if not state["selecting"] and entry.winfo_exists() and entry.focus_get() is entry:
+            show()
+    def move(delta):
+        if state["popup"] is None:
+            show(True)
+            return "break"
+        lb=state["list"]
+        if state["matches"]:
+            index=lb.curselection()[0] if lb.curselection() else 0
+            index=max(0,min(len(state["matches"])-1,index+delta))
+            lb.selection_clear(0,"end");lb.selection_set(index);lb.activate(index);lb.see(index)
+        return "break"
+    def accept(event):
+        if event.state & 4:   # Ctrl+Enter still saves the match.
+            return None
+        lb=state["list"]
+        if lb is not None:
+            if lb.curselection() and state["matches"]:
+                choose(lb.curselection()[0])
+            return "break"
+        return None
+    def escape(event):
+        if state["popup"] is not None:
+            close()
+            return "break"
+    def focus_out(event):
+        def check():
+            if not entry.winfo_exists():
+                return
+            focus=entry.focus_get()
+            if focus is not entry and focus is not state["list"]:
+                close()
+        entry.after(140,check)
+    def focus_in(event):
+        if state["popup"] is None:
+            entry.after_idle(lambda:entry.selection_range(0,"end") if entry.winfo_exists() and state["popup"] is None else None)
+    def select_all(event):
+        entry.selection_range(0,"end");entry.icursor("end")
+        return "break"
+    entry.bind("<FocusIn>",focus_in)
+    entry.bind("<FocusOut>",focus_out)
+    entry.bind("<Control-a>",select_all)
+    entry.bind("<Control-A>",select_all)
+    entry.bind("<Down>",lambda e:move(1))
+    entry.bind("<Up>",lambda e:move(-1))
+    entry.bind("<Return>",accept)
+    entry.bind("<Escape>",escape)
+    var.trace_add("write",editing)
+    frame.bind("<Destroy>",lambda event:close() if event.widget is frame else None)
+    return frame
+
 
 def canonical_perk(value, role):
     if value is None:
@@ -660,6 +796,24 @@ def scoreboard_feature(image):
     signal[~mask]=0
     return _glyph_feature(signal)
 
+def scoreboard_fixed_feature(image):
+    """Complement the cropped silhouette with its position in the diamond."""
+    a=np.asarray(image.convert("RGB").resize((52,52),Image.Resampling.BILINEAR),dtype=np.float32)
+    yy,xx=np.indices((52,52))
+    mask=np.abs(xx-25.5)+np.abs(yy-25.5)<=25
+    mask &= ~((xx>=36)&(yy<=17))
+    v=a.min(axis=2)
+    baseline,high=np.percentile(v[mask],[32,96])
+    if high-baseline<5:
+        return None
+    signal=np.clip((v-baseline)/(high-baseline),0,1)
+    signal[~mask]=0
+    canvas=np.asarray(Image.fromarray(np.uint8(signal*255)).resize(
+        (PERK_FEATURE_SIZE,PERK_FEATURE_SIZE),Image.Resampling.BILINEAR),dtype=np.float32)/255
+    norm=float(np.linalg.norm(canvas))
+    return canvas.reshape(-1)/norm if norm>.1 else None
+
+
 def reference_feature(image):
     """Transparent foreground icons supplied by the user, not game files."""
     a=np.asarray(image.convert("RGBA"),dtype=np.float32)/255
@@ -688,16 +842,21 @@ def perk_icon_name(filename):
                 matches.append((role,name))
     return matches[0] if len(matches)==1 else None
 
-def perk_signature(feature):
-    """A 256-bit similarity hash; no pixel grid or source image is retained."""
-    global _SIGNATURE_PROJECTION
+def _similarity_hash(feature,bits):
     if feature is None:
         return None
-    if _SIGNATURE_PROJECTION is None:
-        # Legacy RandomState gives a reproducible fixed Rademacher projection.
+    if bits not in _SIGNATURE_PROJECTIONS:
         rng=np.random.RandomState(20261224)
-        _SIGNATURE_PROJECTION=(rng.randint(0,2,(PERK_SIGNATURE_BITS, PERK_FEATURE_SIZE**2),dtype=np.int8)*2-1).astype(np.float32)
-    return np.packbits(np.einsum("ij,j->i",_SIGNATURE_PROJECTION,feature,optimize=False)>=0)
+        _SIGNATURE_PROJECTIONS[bits]=(rng.randint(0,2,(bits,PERK_FEATURE_SIZE**2),dtype=np.int8)*2-1).astype(np.float32)
+    return np.packbits(np.einsum("ij,j->i",_SIGNATURE_PROJECTIONS[bits],feature,optimize=False)>=0)
+
+def perk_signature(feature):
+    """Legacy compact similarity hash; no source image or pixel grid retained."""
+    return _similarity_hash(feature,PERK_SIGNATURE_BITS)
+
+def perk_model_signature(feature):
+    """Higher precision recognition signature for the multi-template models."""
+    return _similarity_hash(feature,PERK_MODEL_BITS)
 
 
 def read_perk_signatures(path):
@@ -720,18 +879,62 @@ def read_perk_signatures(path):
     return result
 
 
+def read_perk_models(path):
+    import gzip
+    if not path or not Path(path).is_file():
+        return {}
+    models={}
+    with gzip.open(path,"rt",encoding="utf-8") as stream:
+        if stream.readline().rstrip()!="# dbd-perk-models-512-v3":
+            raise ValueError("Unknown perk model format")
+        for line in stream:
+            mode,role,name,value=line.rstrip("\n").split("\t")
+            if mode not in ("shape","frame") or canonical_perk(name,role)!=name:
+                raise ValueError("Unknown perk model label")
+            if len(value)!=PERK_MODEL_BITS//4:
+                raise ValueError("Invalid perk model signature length")
+            models.setdefault((mode,role,name),set()).add(bytes.fromhex(value))
+    return models
+
+
+def choose_perk_candidate(shape,frame):
+    """Require a confidence gap; reject confident disagreement and shared icons."""
+    def confident(ranked,threshold,margin):
+        return len(ranked)>=2 and ranked[0][1]>=threshold and ranked[0][1]-ranked[1][1]>=margin
+    a=shape[0][0] if confident(shape,.88,.04) else None
+    b=frame[0][0] if confident(frame,.90,.045) else None
+    if a and b and a!=b:
+        return None
+    name=a or b
+    # Agreement between complementary views may identify a dim icon whose
+    # closest alternatives are individually less separated.
+    if not name and len(shape)>=2 and len(frame)>=2 and shape[0][0]==frame[0][0]:
+        if confident(shape,.90,.018) and confident(frame,.83,.008):
+            name=shape[0][0]
+    return None if name in AMBIGUOUS_PERKS else name
+
+
 class PerkReferences:
-    def __init__(self, path=None, builtin_path=None):
+    def __init__(self, path=None, builtin_path=None, model_path=None):
         self.path=Path(path or APP_HOME/"perk-references.json")
         self.items={}
         self._matrix={}
         self._signature_matrix={}
         self.builtin={}
+        self.models={}
+        self._model_matrix={}
         self.warning=""
         try:
             self.builtin=read_perk_signatures(builtin_path if builtin_path is not None else PERK_SIGNATURE_PATH if path is None else None)
         except (OSError,ValueError,TypeError):
             self.warning="Не удалось прочитать встроенную базу перков."
+        try:
+            paths=(model_path,) if model_path is not None else PERK_MODELS_PATHS if path is None and builtin_path is None else ()
+            for source in paths:
+                self.models.update(read_perk_models(source))
+        except (OSError,ValueError,TypeError,EOFError):
+            self.warning="Не удалось прочитать расширенную базу перков."
+        self._model_modes={(mode,role) for mode,role,_ in self.models}
         if self.path.is_file():
             try:
                 for entry in json.loads(self.path.read_text(encoding="utf-8")):
@@ -745,7 +948,7 @@ class PerkReferences:
                 self.warning="Не удалось прочитать локальные эталоны перков."
 
     def count(self):
-        return len(self.items.keys() | self.builtin.keys())
+        return len(self.items.keys() | self.builtin.keys() | {(role,name) for _,role,name in self.models})
 
     def add(self, role, name, feature):
         if not name or canonical_perk(name,role)!=name or feature is None:
@@ -789,8 +992,54 @@ class PerkReferences:
                 best[name]=max(best.get(name,-1),float(value))
         return sorted(best.items(),key=lambda p:(-p[1],p[0]))
 
+    def model_rank(self, feature, role, mode):
+        if feature is None:
+            return []
+        key=(mode,role)
+        if key not in self._model_matrix:
+            names=sorted(n for m,r,n in self.models if m==mode and r==role)
+            groups=[sorted(self.models[mode,role,n]) for n in names]
+            starts=np.cumsum([0]+[len(group) for group in groups[:-1]])
+            matrix=np.frombuffer(b"".join(h for group in groups for h in group),dtype=np.uint8).reshape(-1,PERK_MODEL_BITS//8)
+            self._model_matrix[key]=(names,starts,matrix)
+        names,starts,matrix=self._model_matrix[key]
+        if not names:
+            return []
+        distances=_PERK_POPCOUNT[np.bitwise_xor(matrix,perk_model_signature(feature))].sum(1)
+        distances=np.minimum.reduceat(distances,starts)
+        scores=np.cos(np.pi*distances/PERK_MODEL_BITS)
+        return sorted(zip(names,map(float,scores)),key=lambda p:(-p[1],p[0]))
+
     def suggest(self, image, role):
-        ranked=self.rank(scoreboard_feature(image),role)
+        feature=scoreboard_feature(image)
+        ranked=self.rank(feature,role)
+        if {("shape",role),("frame",role)} <= self._model_modes:
+            shape=self.model_rank(feature,role,"shape")
+            frame=self.model_rank(scoreboard_fixed_feature(image),role,"frame")
+            best=dict(shape)
+            # Keep exact locally corrected vectors; do not mix the older,
+            # lower precision built-in scores into the new model rank.
+            if feature is not None:
+                names,matrix=self._matrix[role]
+                if matrix is not None:
+                    for name,score in zip(names,matrix@feature):
+                        best[name]=max(best.get(name,-1),float(score))
+            shape=sorted(best.items(),key=lambda p:(-p[1],p[0]))
+            accepted=choose_perk_candidate(shape,frame)
+            # Include the strongest alternatives from both methods, even if
+            # neither was sufficiently confident for automatic acceptance.
+            candidates={}
+            for name,score in shape[:4]+frame[:4]:
+                candidates[name]=max(candidates.get(name,-1),score)
+            preferred=[]
+            if accepted:
+                preferred.append(accepted)
+            leaders=[r[0] for r in (shape,frame) if r]
+            for name,_ in sorted(leaders,key=lambda p:-p[1]):
+                if name not in preferred:
+                    preferred.append(name)
+            preferred+=sorted((name for name in candidates if name not in preferred),key=lambda n:(-candidates[n],n))
+            return accepted,[(name,candidates[name]) for name in preferred[:6]]
         if not ranked:
             return None, []
         # Two independent candidate names are needed for a meaningful margin.
@@ -2144,17 +2393,9 @@ def run_gui(cfg, store):
                 value=r.perks[j]
                 var=tk.StringVar(value=PERK_UNKNOWN if value is None else PERK_EMPTY if value=="" else value)
                 preferred=[name for name,score in ranked]
-                choices=list(dict.fromkeys([PERK_UNKNOWN,PERK_EMPTY]+preferred+PERK_NAMES.get(r.role,[])))
-                field=ttk.Combobox(cell,textvariable=var,values=choices,width=21 if compact else 29)
+                choices=list(dict.fromkeys(preferred+[PERK_UNKNOWN,PERK_EMPTY]+sorted(PERK_NAMES.get(r.role,[]),key=str.casefold)))
+                field=make_perk_picker(cell,var,choices,21 if compact else 29,tk,ttk)
                 field.pack(side="left",fill="x",expand=True)
-                # Search the role-specific catalogue as the user types.
-                def filter_perks(event,field=field,var=var,choices=choices):
-                    if event.keysym in ("Up","Down","Return","Escape","Tab"):
-                        return
-                    query=perk_key(var.get())
-                    matches=[name for name in choices if query in perk_key(name)]
-                    field.configure(values=matches or choices)
-                field.bind("<KeyRelease>",filter_perks)
                 flag=tk.Label(cell,text="?" if value is None else "✓",font=("Segoe UI",10,"bold"),
                               fg="#a34700" if value is None else "#21713a")
                 flag.pack(side="left",padx=3)

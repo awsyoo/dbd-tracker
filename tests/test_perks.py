@@ -142,6 +142,33 @@ class PerkImageTests(unittest.TestCase):
                          ("killer","Machine Learning"))
         self.assertIsNone(t.perk_icon_name("Perks/Qatar/IconPerks_SelfAware.png"))
 
+    def test_search_perks_by_substring_and_prefix(self):
+        choices=["Déjà Vu","Scourge Hook: Pain Resonance","Rancor","Rapid Brutality","Overcome"]
+        self.assertEqual(t.perk_search_choices(choices,"deja"),["Déjà Vu"])
+        self.assertEqual(t.perk_search_choices(choices,"pain res"),["Scourge Hook: Pain Resonance"])
+        self.assertEqual(t.perk_search_choices(choices,"ra"),["Rancor","Rapid Brutality"])
+        self.assertEqual(t.perk_search_choices(choices,""),choices)
+        self.assertEqual(t.perk_search_choices(choices,"not a perk"),[])
+
+    def test_model_consensus_and_disagreement(self):
+        self.assertEqual(t.choose_perk_candidate([("Bond",.91),("Lithe",.89)],
+                                                  [("Bond",.86),("Lithe",.84)]),"Bond")
+        self.assertIsNone(t.choose_perk_candidate([("Bond",.97),("Lithe",.75)],
+                                                    [("Lithe",.97),("Bond",.75)]))
+        self.assertIsNone(t.choose_perk_candidate([("Decisive Strike",.99),("Will to Live",.99)],
+                                                    [("Decisive Strike",.99),("Will to Live",.99)]))
+        self.assertEqual(t.choose_perk_candidate([("Infectious Fright",.79),("Rancor",.75)],
+                                                  [("Rapid Brutality",.95),("Rancor",.85)]),"Rapid Brutality")
+
+    def test_expanded_models_cover_both_roles_and_shapes(self):
+        refs=t.PerkReferences()
+        expected={(role,name) for role,names in t.PERK_NAMES.items() for name in names}
+        for mode in ("shape","frame"):
+            self.assertEqual({(role,name) for m,role,name in refs.models if m==mode},expected)
+        self.assertTrue(all(len(h)==t.PERK_MODEL_BITS//8 for values in refs.models.values() for h in values))
+        self.assertEqual(refs.count(),len(expected))
+        self.assertIsNone(refs.suggest(Image.new("RGB",(52,52),"black"),"survivor")[0])
+
     def test_layout_all_twenty_slots(self):
         im=Image.new("RGB",(2048,1148),"black")
         crops=[c for slot in range(1,6) for c in t.perk_crops(im,slot)]
