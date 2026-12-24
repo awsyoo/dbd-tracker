@@ -23,7 +23,7 @@ After each match, open **MATCH SCOREBOARD**, press **F9**, review the results, a
 
 ## Perk recognition
 
-A built-in multi-template database of compact similarity hashes covers all 339 perk names in the current catalog. No icon download or manual installation is required. After capture, review the four perk slots per participant. Type part of a perk name to filter the live list, then select with the mouse or arrow keys and Enter. Unknown or visually ambiguous perks require manual selection; empty and unknown slots are distinct.
+A built-in multi-template database of compact similarity hashes covers all 339 perk names in the current catalog. No icon download or manual installation is required. After capture, review the four perk slots per participant. Type part of a perk name to filter the live list, then select with the mouse or arrow keys and Enter. Missing fields are highlighted in red and uncertain fields in amber; saving is never blocked. Will to Live (Decisive Strike) is treated as one perk in recognition and history. Other visually ambiguous perks require manual selection; empty and unknown slots are distinct.
 
 The optional perk reference button (`Эталоны перков`) can import a local ZIP or extracted PNG folder, for example an updated [NightLight Default Icons](https://nightlight.gg/packs/default) pack. Local corrections stay on your PC and are preserved by updates. The repository contains only recognition hashes and names, not game images. Recognition is best-effort; unusual UI scaling and new or visually identical icons may require correction. Perk pick rates use fully recognized builds; partial builds contribute to a separate count.
 

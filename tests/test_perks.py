@@ -160,13 +160,49 @@ class PerkImageTests(unittest.TestCase):
         self.assertEqual(t.choose_perk_candidate([("Infectious Fright",.79),("Rancor",.75)],
                                                   [("Rapid Brutality",.95),("Rancor",.85)]),"Rapid Brutality")
 
+    def test_same_perk_names_do_not_compete(self):
+        shape=[("Decisive Strike",.98),("Will to Live",.98),("Bond",.90)]
+        frame=[("Will to Live",.97),("Decisive Strike",.97),("Bond",.88)]
+        self.assertEqual(t.choose_perk_candidate(shape,frame),t.WILL_TO_LIVE)
+        self.assertIsNone(t.choose_perk_candidate(shape,[("Bond",.99),("Will to Live",.85)]))
+        self.assertEqual(t.canonical_perk("Decisive Strike","survivor"),t.WILL_TO_LIVE)
+        self.assertEqual(t.canonical_perk("Will to Live","survivor"),t.WILL_TO_LIVE)
+        self.assertIsNone(t.canonical_perk("Decisive Strike","killer"))
+        self.assertEqual(t.decode_perks('["Decisive Strike","Bond","Lithe","Adrenaline"]',"survivor")[0],t.WILL_TO_LIVE)
+        self.assertEqual(t.normalize_perks(["Decisive Strike","Will to Live"],"survivor"),(None,None,None,None))
+        self.assertEqual(t.perk_search_choices([t.WILL_TO_LIVE],"decisive"),[t.WILL_TO_LIVE])
+
+    def test_perk_crop_alignment_for_shifted_diamonds(self):
+        image=Image.new("RGB",(2048,1148),(36,45,53))
+        draw=ImageDraw.Draw(image)
+        for x in (242,299,357,414):
+            x-=4
+            y=354+116*3+6
+            draw.polygon([(x,y-23),(x+23,y),(x,y+23),(x-23,y)],fill=(75,45,91))
+            draw.rectangle((x-2,y-2,x+2,y+2),fill=(200,200,200))
+        for crop in t.perk_crops(image,4):
+            self.assertEqual(crop.getpixel((26,26)),(200,200,200))
+
+    def test_review_missing_and_uncertain_fields(self):
+        row=make_rows()[0]
+        row.notes="неуверенно прочитан ник; не удалось однозначно найти свой ник"
+        self.assertEqual(t.review_field_warnings(row,row.character,row.nickname,"0","dead","player"),
+                         {"nickname":"uncertain","status":"uncertain"})
+        self.assertEqual(t.review_field_warnings(row,row.character,"","","unknown","skip"),
+                         {"nickname":"missing","score":"missing","outcome":"missing","status":"uncertain"})
+        row.notes=""
+        self.assertEqual(t.review_field_warnings(row,row.character,"","0","dead","anonymous"),{})
+        row.notes="неуверенно прочитан ник"
+        self.assertEqual(t.review_field_warnings(row,row.character,"Corrected","0","dead","player",{"nickname"}),{})
+        self.assertEqual(t.review_field_warnings(row,"","Corrected","0","dead","player",{"nickname"}),{"character":"missing"})
+
     def test_expanded_models_cover_both_roles_and_shapes(self):
         refs=t.PerkReferences()
         expected={(role,name) for role,names in t.PERK_NAMES.items() for name in names}
         for mode in ("shape","frame"):
             self.assertEqual({(role,name) for m,role,name in refs.models if m==mode},expected)
         self.assertTrue(all(len(h)==t.PERK_MODEL_BITS//8 for values in refs.models.values() for h in values))
-        self.assertEqual(refs.count(),len(expected))
+        self.assertEqual(refs.count(),len(expected)-1)
         self.assertIsNone(refs.suggest(Image.new("RGB",(52,52),"black"),"survivor")[0])
 
     def test_layout_all_twenty_slots(self):

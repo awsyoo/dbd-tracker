@@ -21,7 +21,7 @@ from typing import Optional
 import numpy as np
 from PIL import Image
 
-VERSION = "0.3.3"
+VERSION = "0.3.4"
 ROOT = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
 
 def choose_home(root=ROOT):
@@ -530,7 +530,7 @@ AMBIGUOUS_PERKS = {
     # The Chucky variants have distinct artwork in the default 10.3.1 pack;
     # their names can be distinguished by visual matching.
     "Dying Light", "Cull the Weak", "Play with Your Food", "See How They Run",
-    "Decisive Strike", "Will to Live", "Hex: Plaything", "Hex: Fortune's Fool",
+    "Hex: Plaything", "Hex: Fortune's Fool",
 }
 # Filename exceptions from the current default pack; identifiers, not images.
 PERK_FILENAME_ALIASES = {
@@ -562,6 +562,24 @@ PERK_SHARED_NAMES = {
     ("killer", "Hex: Plaything"): "Hex: Fortune's Fool",
 }
 
+# The two Halloween names refer to the same perk. Keep raw catalog labels
+# for compatibility with existing template files, but use one history label.
+WILL_TO_LIVE = "Will to Live (Decisive Strike)"
+PERK_EQUIVALENT_NAMES = {"Decisive Strike": WILL_TO_LIVE, "Will to Live": WILL_TO_LIVE}
+
+
+def unified_perk_name(name):
+    return PERK_EQUIVALENT_NAMES.get(name,name)
+
+
+def collapse_perk_rank(ranked):
+    best={}
+    for name,score in ranked:
+        name=unified_perk_name(name)
+        best[name]=max(best.get(name,-1),score)
+    return sorted(best.items(),key=lambda p:(-p[1],p[0]))
+
+
 def perk_key(value):
     return "".join(c for c in unicodedata.normalize("NFKD", str(value)).casefold()
                    if c.isalnum() and not unicodedata.combining(c))
@@ -578,7 +596,7 @@ def perk_search_choices(choices, query):
 def make_perk_picker(parent, var, choices, width, tk, ttk):
     """Editable picker with a live list that does not take keyboard focus."""
     frame=ttk.Frame(parent)
-    entry=ttk.Entry(frame,textvariable=var,width=width)
+    entry=tk.Entry(frame,textvariable=var,width=width)
     entry.pack(side="left",fill="x",expand=True)
     state={"popup":None,"list":None,"matches":[],"selecting":False}
     choices=list(choices)
@@ -697,7 +715,7 @@ def make_perk_picker(parent, var, choices, width, tk, ttk):
     entry.bind("<Escape>",escape)
     var.trace_add("write",editing)
     frame.bind("<Destroy>",lambda event:close() if event.widget is frame else None)
-    return frame
+    return frame,entry
 
 
 def canonical_perk(value, role):
@@ -710,6 +728,8 @@ def canonical_perk(value, role):
         return None
     # Do not accept a name from the wrong role or an OCR-invented name.
     target = perk_key(value)
+    if role=="survivor" and target in {perk_key(name) for name in (*PERK_EQUIVALENT_NAMES,WILL_TO_LIVE)}:
+        return WILL_TO_LIVE
     return next((p for p in PERK_NAMES.get(role, []) if perk_key(p) == target), None)
 
 def normalize_perks(values, role):
@@ -755,7 +775,24 @@ def perk_crops(image, slot):
     if image.size != (2048, 1148):
         image = image.resize((2048,1148), Image.Resampling.LANCZOS)
     y = 354 + 116 * (slot-1)
-    return [image.crop((x-26,y-26,x+26,y+26)) for x in (242,299,357,414)]
+    xs=(242,299,357,414)
+    # Locate the common purple diamond row rather than trusting exact HUD
+    # coordinates. Compare chroma inside the diamond with its outer ring.
+    # A median across four slots limits interference from empty slots.
+    patch=np.asarray(image.crop((xs[0]-35,y-35,xs[-1]+35,y+37)),dtype=np.float32)
+    r,g,b=patch.transpose(2,0,1)
+    chroma=np.maximum(0,np.minimum(r-g,b-g))
+    yy,xx=np.indices((52,52))
+    d=np.abs(xx-25.5)+np.abs(yy-25.5)
+    inner,outer=d<=22,(d>=26)&(d<=33)
+    def quality(dx,dy):
+        crops=np.stack([chroma[9+dy:61+dy,x-xs[0]+9+dx:x-xs[0]+61+dx] for x in xs])
+        return float(np.median(crops[:,inner].mean(1)-crops[:,outer].mean(1)))
+    base=quality(0,0)
+    score,dx,dy=max((quality(dx,dy),dx,dy) for dx in range(-8,9) for dy in range(-8,11))
+    if score<2 or score<=base+.12:
+        dx=dy=0
+    return [image.crop((x+dx-26,y+dy-26,x+dx+26,y+dy+26)) for x in xs]
 
 def _glyph_feature(signal):
     """Contrast-normalized shape, preserving aspect ratio and coarse texture."""
@@ -870,7 +907,7 @@ def read_perk_signatures(path):
         if not line or line.startswith("#"):
             continue
         role,name,value=line.split("\t")
-        if canonical_perk(name,role)!=name:
+        if name not in PERK_NAMES.get(role,[]):
             continue
         if len(value)!=PERK_SIGNATURE_BITS//4:
             raise ValueError("Invalid signature length")
@@ -889,7 +926,7 @@ def read_perk_models(path):
             raise ValueError("Unknown perk model format")
         for line in stream:
             mode,role,name,value=line.rstrip("\n").split("\t")
-            if mode not in ("shape","frame") or canonical_perk(name,role)!=name:
+            if mode not in ("shape","frame") or name not in PERK_NAMES.get(role,[]):
                 raise ValueError("Unknown perk model label")
             if len(value)!=PERK_MODEL_BITS//4:
                 raise ValueError("Invalid perk model signature length")
@@ -898,7 +935,8 @@ def read_perk_models(path):
 
 
 def choose_perk_candidate(shape,frame):
-    """Require a confidence gap; reject confident disagreement and shared icons."""
+    """Require a confidence gap against genuinely different perks."""
+    shape,frame=collapse_perk_rank(shape),collapse_perk_rank(frame)
     def confident(ranked,threshold,margin):
         return len(ranked)>=2 and ranked[0][1]>=threshold and ranked[0][1]-ranked[1][1]>=margin
     a=shape[0][0] if confident(shape,.88,.04) else None
@@ -939,7 +977,8 @@ class PerkReferences:
             try:
                 for entry in json.loads(self.path.read_text(encoding="utf-8")):
                     role,name,vector=entry
-                    if canonical_perk(name,role)!=name:
+                    name=canonical_perk(name,role)
+                    if not name:
                         continue
                     v=np.asarray(vector,dtype=np.float32)
                     if v.shape==(PERK_FEATURE_SIZE**2,) and np.isfinite(v).all() and np.linalg.norm(v)>.1:
@@ -948,10 +987,12 @@ class PerkReferences:
                 self.warning="Не удалось прочитать локальные эталоны перков."
 
     def count(self):
-        return len(self.items.keys() | self.builtin.keys() | {(role,name) for _,role,name in self.models})
+        return len({(role,unified_perk_name(name)) for role,name in
+                    self.items.keys() | self.builtin.keys() | {(role,name) for _,role,name in self.models}})
 
     def add(self, role, name, feature):
-        if not name or canonical_perk(name,role)!=name or feature is None:
+        name=canonical_perk(name,role)
+        if not name or feature is None:
             return False
         vectors=self.items.setdefault((role,name),[])
         if any(float(v @ feature)>.995 for v in vectors):
@@ -1025,6 +1066,7 @@ class PerkReferences:
                     for name,score in zip(names,matrix@feature):
                         best[name]=max(best.get(name,-1),float(score))
             shape=sorted(best.items(),key=lambda p:(-p[1],p[0]))
+            shape,frame=collapse_perk_rank(shape),collapse_perk_rank(frame)
             accepted=choose_perk_candidate(shape,frame)
             # Include the strongest alternatives from both methods, even if
             # neither was sufficiently confident for automatic acceptance.
@@ -1040,6 +1082,7 @@ class PerkReferences:
                     preferred.append(name)
             preferred+=sorted((name for name in candidates if name not in preferred),key=lambda n:(-candidates[n],n))
             return accepted,[(name,candidates[name]) for name in preferred[:6]]
+        ranked=collapse_perk_rank(ranked)
         if not ranked:
             return None, []
         # Two independent candidate names are needed for a meaningful margin.
@@ -1149,6 +1192,38 @@ class Row:
     notes: str = ""
     outcome: str = "unknown"
     perks: tuple = (None,None,None,None)
+
+def review_field_warnings(row, character, nickname, score, outcome, status, edited=()):
+    """Missing vs uncertain values, with explicit decisions respected."""
+    edited=set(edited)
+    notes=row.notes.casefold()
+    checks={}
+    if not character.strip():
+        checks["character"]="missing"
+    elif char_key(character) not in {char_key(n) for n in KNOWN_NAMES} or ("персонаж" in notes and "character" not in edited):
+        checks["character"]="uncertain"
+    # Intentional anonymity is not a recognition failure. Flag ambiguous
+    # anonymous guesses until the user confirms the status or corrects it.
+    doubtful_nick=any("ник" in reason and "свой ник" not in reason for reason in notes.split(";")) or "уверенность ocr" in notes
+    if status!="anonymous" and not nickname.strip():
+        checks["nickname"]="missing"
+    elif doubtful_nick and "nickname" not in edited and "status" not in edited:
+        checks["nickname"]="uncertain"
+    if optional_score(score)<0:
+        checks["score"]="missing"
+    if row.role=="survivor" and outcome=="unknown":
+        checks["outcome"]="missing"
+    if "свой ник" in notes and "status" not in edited:
+        checks["status"]="uncertain"
+    return checks
+
+
+def set_review_entry_warning(entry, warning):
+    colors={"missing":("#FFD0D0","#C51E32"),"uncertain":("#FFE19A","#C77500")}
+    background,border=colors.get(warning,("white","#ACACAC"))
+    entry.configure(background=background,foreground="#171717",
+                    highlightthickness=2,highlightbackground=border,highlightcolor=border if warning else "#287EC9")
+
 
 def classify(character, nickname, bot, my_nick):
     # A BOT badge means the original player may have disconnected. It must
@@ -2342,11 +2417,14 @@ def run_gui(cfg, store):
         win.geometry(f"{min(1480,win.winfo_screenwidth()-40)}x{min(720,win.winfo_screenheight()-90)}")
         win.minsize(min(1120,win.winfo_screenwidth()-60),min(580,win.winfo_screenheight()-90));win.attributes("-topmost",True)
         ttk.Label(win,text="Проверь ники, исходы и перки. Исправь нужные поля и нажми «Сохранить».",font=("Segoe UI",12)).pack(pady=(12,4))
-        ttk.Label(win,text="Анонимы сохраняются без ника, но с перками. Неизвестные перки не блокируют сохранение.").pack(pady=(0,6))
+        legend=ttk.Frame(win);legend.pack(pady=(0,6))
+        tk.Label(legend,text="  НЕ РАСПОЗНАНО  ",bg="#FFD0D0",fg="#8B1020",font=("Segoe UI",9,"bold")).pack(side="left",padx=4)
+        tk.Label(legend,text="  ПРОВЕРИТЬ  ",bg="#FFE19A",fg="#854100",font=("Segoe UI",9,"bold")).pack(side="left",padx=4)
+        ttk.Label(legend,text="Сохранение доступно всегда. Анонимы сохраняются без ника.").pack(side="left",padx=6)
         grid=ttk.Frame(win,padding=10);grid.pack(fill="both",expand=True)
         for j,t in enumerate(("Фрагмент","Персонаж","Ник","Очки","Исход","Статус","Примечание")):
             ttk.Label(grid,text=t,font=("Segoe UI",9,"bold")).grid(row=0,column=j,sticky="w",padx=4)
-        vals=[]; photos=[]; nick_entries=[]; perk_vars=[]
+        vals=[]; photos=[]; nick_entries=[]; perk_vars=[]; refresh_rows=[]; first_warning=[]
         refs=reader.references if reader else PerkReferences()
         im=image.convert("RGB").resize((2048,1148),Image.Resampling.LANCZOS)
         for i,r in enumerate(rows):
@@ -2356,35 +2434,69 @@ def run_gui(cfg, store):
             c=tk.StringVar(value=r.character);n=tk.StringVar(value=r.nickname);s=tk.StringVar(value="" if r.score is None else str(r.score));st=tk.StringVar(value=STATUS[r.status])
             outcome=tk.StringVar(value=OUTCOMES.get(r.outcome,OUTCOMES["unknown"]) if r.role=="survivor" else "")
             vals.append((c,n,s,st,outcome,r))
-            for j,(var,width) in enumerate(((c,17 if compact else 21),(n,18 if compact else 23),(s,8)),start=1):
-                entry=ttk.Entry(grid,textvariable=var,width=width)
-                entry.grid(row=2*i+1,column=j,padx=4)
+            fields={}
+            edited=set()
+            for j,(key,var,width) in enumerate((("character",c,17 if compact else 21),("nickname",n,18 if compact else 23),("score",s,8)),start=1):
+                entry=tk.Entry(grid,textvariable=var,width=width,font=("Segoe UI",9))
+                entry.grid(row=2*i+1,column=j,padx=4,sticky="ew")
+                fields[key]=entry
                 if j==2: nick_entries.append(entry)
+            wrappers={}
             if r.role=="survivor":
-                ttk.Combobox(grid,textvariable=outcome,values=list(OUTCOMES.values()),state="readonly",width=14).grid(row=2*i+1,column=4,padx=4)
+                wrapper=tk.Frame(grid,padx=3,pady=3);wrapper.grid(row=2*i+1,column=4,padx=4,sticky="ew")
+                ttk.Combobox(wrapper,textvariable=outcome,values=list(OUTCOMES.values()),state="readonly",width=14).pack(fill="x")
+                wrappers["outcome"]=wrapper
             else:
                 ttk.Label(grid,text="—").grid(row=2*i+1,column=4)
-            combo=ttk.Combobox(grid,textvariable=st,values=[v for k,v in STATUS.items() if k!="bot"],state="readonly",width=12)
-            combo.grid(row=2*i+1,column=5,padx=4)
+            wrapper=tk.Frame(grid,padx=3,pady=3);wrapper.grid(row=2*i+1,column=5,padx=4,sticky="ew")
+            combo=ttk.Combobox(wrapper,textvariable=st,values=[v for k,v in STATUS.items() if k!="bot"],state="readonly",width=12)
+            combo.pack(fill="x")
+            wrappers["status"]=wrapper
             # Recalculate auto status when an OCR nickname is corrected;
             # deliberate user status selections are kept.
             manual={"selected":False}
-            def on_select(event,manual=manual,st=st):
+            def on_select(event,manual=manual,st=st,edited=edited):
                 manual["selected"]=True
+                edited.add("status")
                 if st.get()==STATUS["self"]:
                     for _,_,_,other_st,_,_ in vals:
                         if other_st is not st and other_st.get()==STATUS["self"]:
                             other_st.set(STATUS["player"])
+                for refresh in refresh_rows:
+                    refresh()
             combo.bind("<<ComboboxSelected>>",on_select)
             def on_edit(*_,c=c,n=n,st=st,r=r,manual=manual):
                 if not manual["selected"] and r.status!="self":
                     st.set(STATUS[classify(c.get(),n.get(),False,cfg["my_nickname"])])
             c.trace_add("write",on_edit);n.trace_add("write",on_edit)
-            tk.Label(grid,text=r.notes or "OK",fg="#a34700" if r.uncertain else "#21713a",wraplength=120 if compact else 180,justify="left").grid(row=2*i+1,column=6,sticky="w")
+            note=tk.Label(grid,wraplength=120 if compact else 180,justify="left",font=("Segoe UI",9,"bold"),padx=4,pady=2)
+            note.grid(row=2*i+1,column=6,sticky="w")
+            def refresh(*_,c=c,n=n,s=s,st=st,outcome=outcome,r=r,fields=fields,wrappers=wrappers,edited=edited,note=note):
+                status_key=next((k for k,v in STATUS.items() if v==st.get()),"skip")
+                outcome_key=next((k for k,v in OUTCOMES.items() if v==outcome.get()),"unknown")
+                warnings=review_field_warnings(r,c.get(),n.get(),s.get(),outcome_key,status_key,edited)
+                if sum(v.get()==STATUS["self"] for _,_,_,v,_,_ in vals)==1:
+                    warnings.pop("status",None)
+                for key,entry in fields.items():
+                    set_review_entry_warning(entry,warnings.get(key))
+                for key,wrapper in wrappers.items():
+                    wrapper.configure(bg={"missing":"#C51E32","uncertain":"#C77500"}.get(warnings.get(key),grid.winfo_toplevel().cget("bg")))
+                labels={"character":"персонаж","nickname":"ник","score":"очки","outcome":"исход","status":"свой игрок"}
+                note.configure(text="Проверь: "+", ".join(labels[k] for k in warnings) if warnings else "OK",
+                               fg="#8B1020" if warnings else "#21713a",
+                               bg="#FFD0D0" if "missing" in warnings.values() else "#FFE19A" if warnings else win.cget("bg"))
+                return warnings
+            def edited_field(*_,key,edited=edited,refresh=refresh):
+                edited.add(key)
+                refresh()
+            for key,var in (("character",c),("nickname",n),("score",s),("outcome",outcome)):
+                var.trace_add("write",lambda *args,key=key,callback=edited_field:callback(*args,key=key))
+            st.trace_add("write",lambda *_: [callback() for callback in refresh_rows])
+            refresh_rows.append(refresh)
             perk_line=ttk.Frame(grid)
             perk_line.grid(row=2*i+2,column=0,columnspan=7,sticky="ew",padx=4,pady=(1,7))
             crop_list=perk_crops(im,r.slot)
-            variables=[]
+            variables=[]; refresh_perks=[]
             for j,crop in enumerate(crop_list):
                 cell=ttk.Frame(perk_line);cell.pack(side="left",padx=(0,9),fill="x",expand=True)
                 icon=ImageTk.PhotoImage(crop.resize((42,42),Image.Resampling.LANCZOS));photos.append(icon)
@@ -2393,18 +2505,29 @@ def run_gui(cfg, store):
                 value=r.perks[j]
                 var=tk.StringVar(value=PERK_UNKNOWN if value is None else PERK_EMPTY if value=="" else value)
                 preferred=[name for name,score in ranked]
-                choices=list(dict.fromkeys(preferred+[PERK_UNKNOWN,PERK_EMPTY]+sorted(PERK_NAMES.get(r.role,[]),key=str.casefold)))
-                field=make_perk_picker(cell,var,choices,21 if compact else 29,tk,ttk)
+                choices=list(dict.fromkeys(preferred+[PERK_UNKNOWN,PERK_EMPTY]+sorted({unified_perk_name(p) for p in PERK_NAMES.get(r.role,[])},key=str.casefold)))
+                field,entry=make_perk_picker(cell,var,choices,21 if compact else 29,tk,ttk)
                 field.pack(side="left",fill="x",expand=True)
                 flag=tk.Label(cell,text="?" if value is None else "✓",font=("Segoe UI",10,"bold"),
                               fg="#a34700" if value is None else "#21713a")
                 flag.pack(side="left",padx=3)
-                def flag_edit(*_,var=var,flag=flag,role=r.role):
-                    known=canonical_perk(var.get(),role) is not None
-                    flag.configure(text="✓" if known else "?",fg="#21713a" if known else "#a34700")
-                var.trace_add("write",flag_edit)
+                def flag_edit(*_,var=var,flag=flag,role=r.role,entry=entry,variables=variables):
+                    name=canonical_perk(var.get(),role)
+                    known=bool(var.get().strip()) and name is not None
+                    duplicate=bool(name) and sum(canonical_perk(v.get(),role)==name for v,_,_ in variables)>1
+                    warning="uncertain" if duplicate else None if known else "missing"
+                    set_review_entry_warning(entry,warning)
+                    flag.configure(text="!" if warning else "✓",fg="white" if warning else "#21713a",
+                                   bg={"missing":"#C51E32","uncertain":"#C77500"}.get(warning,win.cget("bg")),padx=3)
+                refresh_perks.append(flag_edit)
+                var.trace_add("write",lambda *_,callbacks=refresh_perks:[callback() for callback in callbacks])
+                if value is None: first_warning.append(entry)
                 variables.append((var,crop,value))
+            for flag_edit in refresh_perks:
+                flag_edit()
             perk_vars.append(variables)
+        for refresh in refresh_rows:
+            refresh()
         win.photos=photos
         def cancel():
             win.destroy();finish("Матч отменён. Можно повторить F9.",False)
@@ -2433,9 +2556,13 @@ def run_gui(cfg, store):
         win.bind("<Escape>",lambda event:cancel())
         win.protocol("WM_DELETE_WINDOW",cancel)
         win.lift();win.focus_force()
-        if nick_entries:
-            first_suspicious=next((i for i,r in enumerate(rows) if r.uncertain and r.status=="player"),0)
+        first_suspicious=next((i for i,r in enumerate(rows) if r.uncertain and r.status=="player"),None)
+        if first_suspicious is not None:
             nick_entries[first_suspicious].focus_set()
+        elif first_warning:
+            first_warning[0].focus_set()
+        elif nick_entries:
+            nick_entries[0].focus_set()
     def recognize(image):
         nonlocal reader
         try:
