@@ -14,7 +14,7 @@ Ideas agreed for future development. These are planned improvements, not promise
 ## Next
 
 - [ ] Simplify Google Sheets setup through an optional Google sign-in (OAuth), deferred while the app becomes the primary statistics interface.
-- [ ] Player profiles, encounter history and repeat-player search.
+- [x] Player profiles, encounter history and repeat-player search (0.4.9).
 - [ ] Analyze perk and build usage and outcomes, with sample-size caveats.
 - [ ] Import and review historical screenshots in batches.
 - [ ] Streamline verified catalog updates after game patches.

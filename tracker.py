@@ -26,7 +26,7 @@ from localization import EN, language_of, translate
 import desktop_theme as theme
 from scripts.update_app import latest_release, validate_checkout
 
-VERSION = "0.4.8"
+VERSION = "0.4.9"
 ROOT = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
 
 def choose_home(root=ROOT):
@@ -2015,6 +2015,16 @@ class Store:
                 terms[mid].extend([nick,*history_search_terms(char)])
         return [m for m in matches if any(q in text_key(str(v)) for v in (str(m.id),local_datetime(m.date),*history_search_terms(m.character),*terms[m.id]))]
 
+    def player_history(self):
+        """One consistent read snapshot containing only named encounters."""
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("BEGIN")
+            entries=[Encounter(*r) for r in db.execute("""SELECT m.played_at,e.nickname,e.character,e.role,e.relation,m.my_role,m.my_character,e.score,m.id,e.outcome,e.status,e.slot,e.perks
+                FROM encounters e JOIN matches m ON m.id=e.match_id
+                WHERE e.status='player' AND trim(e.nickname)<>'' ORDER BY m.id DESC,e.slot""")]
+            matches={m.id:m for m in (MatchData(*r) for r in db.execute(f"SELECT {MATCH_COLUMNS} FROM matches"))}
+        return entries,matches
+
     @staticmethod
     def _load_match(db, match_id, my_nick):
         item=db.execute(f"SELECT {MATCH_COLUMNS},my_slot FROM matches WHERE id=?",(match_id,)).fetchone()
@@ -2664,6 +2674,7 @@ def run_gui(cfg, store, *, preview_driver=None):
     stop=threading.Event()
     reader=None
     stats_window=None
+    players_window=None
     status=tk.StringVar(value=L("Готов к записи. Распознавание выполняется локально."))
     localized_widgets=[]
     def localized(widget,text):
@@ -2714,6 +2725,7 @@ def run_gui(cfg, store, *, preview_driver=None):
             busy.clear()
         if old_language!=language_of(cfg):
             if stats_window is not None and stats_window.winfo_exists():stats_window.destroy()
+            if players_window is not None and players_window.winfo_exists():players_window.destroy()
             if cfg.get("auto_sync_google",False):manual_sync()
             else:
                 try:store.export(DATA,language_of(cfg))
@@ -2761,9 +2773,47 @@ def run_gui(cfg, store, *, preview_driver=None):
             stats_window=open_dashboard(root,store.list_matches,language_of(cfg))
         except (sqlite3.Error,tk.TclError) as exc:
             messagebox.showerror("DBD Tracker",L("Не удалось открыть статистику: ")+str(exc),parent=root)
+    def refresh_players():
+        if players_window is not None and players_window.winfo_exists():
+            try:players_window.refresh_players()
+            except (sqlite3.Error,tk.TclError):pass
+    def edit_player_match(mid,parent):
+        if busy.is_set():
+            messagebox.showinfo("DBD Tracker",L("Дождись завершения текущей операции."),parent=parent);return
+        busy.set()
+        def closed():
+            busy.clear()
+            if parent.winfo_exists():parent.lift()
+        def saved():
+            try:
+                store.export(DATA,language_of(cfg))
+            except (OSError,sqlite3.Error) as exc:
+                status.set(L("CSV не обновлён: ")+str(exc))
+            finally:
+                closed()
+                refresh_personal_stats();refresh_players()
+        try:
+            m,rows=store.load_match(mid,cfg["my_nickname"])
+            review(None,rows,history={"window":parent,"id":mid,"date":local_datetime(m.date),"saved":saved,"closed":closed})
+        except (ValueError,sqlite3.Error,tk.TclError) as exc:
+            closed()
+            messagebox.showerror("DBD Tracker",L(str(exc)),parent=parent)
+    def open_players_window():
+        nonlocal players_window
+        if players_window is not None and players_window.winfo_exists():
+            refresh_players();players_window.deiconify();players_window.lift();return
+        from players_view import open_players
+        lang=language_of(cfg)
+        def player_perks(e):
+            values=decode_perks(e.perks_json,e.role)
+            return [L("Не записан")]*4 if not values else [L("Не распознан") if v is None else L("Нет перка") if v=="" else perk_display_name(v,lang) for v in values]
+        try:
+            players_window=open_players(root,store.player_history,lang,lambda v:character_display_name(v,lang),local_datetime,player_perks,edit_player_match)
+        except (sqlite3.Error,tk.TclError) as exc:
+            messagebox.showerror("DBD Tracker",L("Не удалось открыть игроков: ")+str(exc),parent=root)
     def finish(msg, ok=True):
         status.set(msg);busy.clear()
-        refresh_personal_stats()
+        refresh_personal_stats();refresh_players()
         beep(ok)
     def sync_worker(prefix=""):
         try:
@@ -3105,7 +3155,8 @@ def run_gui(cfg, store, *, preview_driver=None):
     task_actions=ttk.Frame(task);task_actions.pack(anchor="w",pady=(3,0))
     localized(ttk.Button(task_actions,command=open_personal_stats,style="Accent.TButton"),"Моя статистика").grid(row=0,column=0,sticky="w",padx=(0,8))
     localized(ttk.Button(task_actions,command=lambda:open_history()),"История матчей").grid(row=0,column=1,sticky="w")
-    localized(ttk.Button(task_actions,command=open_demo,style="Toolbar.TButton"),"Тестовый матч").grid(row=1,column=0,sticky="w",pady=(7,0))
+    localized(ttk.Button(task_actions,command=open_players_window),"Игроки").grid(row=1,column=0,sticky="w",pady=(7,0),padx=(0,8))
+    localized(ttk.Button(task_actions,command=open_demo,style="Toolbar.TButton"),"Тестовый матч").grid(row=1,column=1,sticky="w",pady=(7,0))
     def open_history():
         if busy.is_set():
             messagebox.showinfo("DBD Tracker",L("Дождись завершения текущей операции."),parent=root)
@@ -3203,7 +3254,7 @@ def run_gui(cfg, store, *, preview_driver=None):
             try:store.export(DATA,language_of(cfg))
             except (OSError,sqlite3.Error) as exc:notice+=" "+L("CSV не обновлён: ")+str(exc)
             refresh(preferred=mid)
-            refresh_personal_stats()
+            refresh_personal_stats();refresh_players()
             message.set(notice)
         def edit(event=None):
             mid=selection()

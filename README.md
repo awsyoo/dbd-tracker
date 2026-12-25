@@ -52,6 +52,10 @@ The desktop interface uses a high-contrast dark theme with keyboard-friendly mat
 
 Open **My statistics** to see the local dashboard with survivor and killer results, scores, rolling 7/30/90-day filters, and interactive activity and performance charts. Unknown outcomes and disconnects do not count as losses. Kill rates use only matches with all four death/escape outcomes. The dashboard updates after changes to history.
 
+### Players
+
+Open **Players** to search by nickname, sort by match count or dates, filter allies/opponents and find repeat encounters. Open a profile to view each match, its result, characters, scores and recorded perks. Open a match directly to correct its data. Profiles refresh after edits or deletions. Matches are counted once per visible nickname; identical nicknames are not proof of the same account. Anonymous players remain in match/perk statistics, not in this directory.
+
 ### Local match history
 
 Open **Match history** to browse saved matches. Search by player nickname, character (either language), date or number; filter by role. Double-click or select Open and edit to correct the players, scores, outcomes and perks. Delete requires confirmation. The SQLite database is the source of truth; CSVs are refreshed locally. Google Sheets sync is manual by default; enable automatic sync in Settings if needed.
