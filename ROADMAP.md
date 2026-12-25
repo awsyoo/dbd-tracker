@@ -5,7 +5,7 @@ Ideas agreed for future development. These are planned improvements, not promise
 ## High priority
 
 - [ ] Standalone Windows installer and executable, without installing Python or Git.
-- [ ] Modern dark desktop interface matching the project branding.
+- [x] Modern dark desktop interface matching the project branding (0.4.6).
 - [ ] Improve screenshot, nickname, outcome and perk recognition, with regression tests.
 - [ ] Browse, edit and delete saved matches from inside the application.
 - [ ] Built-in personal dashboards and charts, without requiring Google Sheets.

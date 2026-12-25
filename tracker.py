@@ -23,9 +23,10 @@ from typing import Optional
 import numpy as np
 from PIL import Image
 from localization import EN, language_of, translate
+import desktop_theme as theme
 from scripts.update_app import latest_release, validate_checkout
 
-VERSION = "0.4.5"
+VERSION = "0.4.6"
 ROOT = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
 
 def choose_home(root=ROOT):
@@ -502,30 +503,32 @@ def settings_dialog(parent,cfg):
     L=lambda text:translate(language_of(cfg),text)
     win=tk.Toplevel(parent)
     win.title(L("DBD Tracker · Настройки / Settings"))
+    win.configure(bg=theme.BG)
     win.resizable(False,False)
     if parent.winfo_viewable():win.transient(parent)
-    frame=ttk.Frame(win,padding=16);frame.grid(sticky="nsew")
+    frame=ttk.Frame(win,padding=24);frame.grid(sticky="nsew")
+    ttk.Label(frame,text=L("Настройки"),style="Heading.TLabel").grid(row=0,column=0,columnspan=2,sticky="w",pady=(0,17))
     nickname=tk.StringVar(value=cfg.get("my_nickname",""))
     sheet=tk.StringVar(value=cfg.get("spreadsheet_id",""))
     key=tk.StringVar(value=cfg.get("service_account_file",""))
-    ttk.Label(frame,text=L("Твой ник в игре / Your in-game nickname"),font=("Segoe UI",10,"bold")).grid(row=0,column=0,columnspan=2,sticky="w")
-    entry=ttk.Entry(frame,textvariable=nickname,width=54);entry.grid(row=1,column=0,columnspan=2,sticky="ew",pady=(4,12))
-    ttk.Separator(frame).grid(row=2,column=0,columnspan=2,sticky="ew",pady=8)
-    ttk.Label(frame,text=L("Google Sheets (необязательно / optional)"),font=("Segoe UI",10,"bold")).grid(row=3,column=0,columnspan=2,sticky="w")
-    ttk.Label(frame,text=L("Ссылка на отдельную таблицу / Spreadsheet URL")).grid(row=4,column=0,columnspan=2,sticky="w",pady=(10,3))
-    ttk.Entry(frame,textvariable=sheet,width=54).grid(row=5,column=0,columnspan=2,sticky="ew")
-    ttk.Label(frame,text=L("JSON сервисного аккаунта / Service account JSON")).grid(row=6,column=0,columnspan=2,sticky="w",pady=(10,3))
-    ttk.Entry(frame,textvariable=key,width=42).grid(row=7,column=0,sticky="ew")
+    ttk.Label(frame,text=L("Твой ник в игре / Your in-game nickname"),style="Section.TLabel").grid(row=1,column=0,columnspan=2,sticky="w")
+    entry=ttk.Entry(frame,textvariable=nickname,width=54);entry.grid(row=2,column=0,columnspan=2,sticky="ew",pady=(4,12))
+    ttk.Separator(frame).grid(row=3,column=0,columnspan=2,sticky="ew",pady=8)
+    ttk.Label(frame,text=L("Google Sheets (необязательно / optional)"),style="Section.TLabel").grid(row=4,column=0,columnspan=2,sticky="w")
+    ttk.Label(frame,text=L("Ссылка на отдельную таблицу / Spreadsheet URL")).grid(row=5,column=0,columnspan=2,sticky="w",pady=(10,3))
+    ttk.Entry(frame,textvariable=sheet,width=54).grid(row=6,column=0,columnspan=2,sticky="ew")
+    ttk.Label(frame,text=L("JSON сервисного аккаунта / Service account JSON")).grid(row=7,column=0,columnspan=2,sticky="w",pady=(10,3))
+    ttk.Entry(frame,textvariable=key,width=42).grid(row=8,column=0,sticky="ew")
     def browse():
         path=filedialog.askopenfilename(parent=win,filetypes=[("JSON","*.json"),("All files","*.*")])
         if path:key.set(path)
-    ttk.Button(frame,text=L("Выбрать / Browse"),command=browse).grid(row=7,column=1,padx=(6,0))
-    ttk.Label(frame,text=L("Оставь Google Sheets пустым для локального режима.\nLeave Google Sheets empty for local-only use."),justify="left").grid(row=8,column=0,columnspan=2,sticky="w",pady=10)
+    ttk.Button(frame,text=L("Выбрать / Browse"),command=browse).grid(row=8,column=1,padx=(6,0))
+    ttk.Label(frame,text=L("Оставь Google Sheets пустым для локального режима.\nLeave Google Sheets empty for local-only use."),justify="left",style="Muted.TLabel",wraplength=520).grid(row=9,column=0,columnspan=2,sticky="w",pady=10)
     lang=tk.StringVar(value="Русский" if language_of(cfg)=="ru" else "English")
     auto_update=tk.BooleanVar(value=cfg.get("auto_check_updates",True))
-    ttk.Label(frame,text="Language / Язык").grid(row=9,column=0,sticky="w",pady=(4,2))
-    ttk.Combobox(frame,textvariable=lang,values=("English","Русский"),state="readonly",width=16).grid(row=9,column=1,sticky="e")
-    ttk.Checkbutton(frame,text=L("Автоматически проверять обновления"),variable=auto_update).grid(row=10,column=0,columnspan=2,sticky="w",pady=6)
+    ttk.Label(frame,text="Language / Язык").grid(row=10,column=0,sticky="w",pady=(4,2))
+    ttk.Combobox(frame,textvariable=lang,values=("English","Русский"),state="readonly",width=16).grid(row=10,column=1,sticky="e")
+    ttk.Checkbutton(frame,text=L("Автоматически проверять обновления"),variable=auto_update).grid(row=11,column=0,columnspan=2,sticky="w",pady=6)
     answer=[]
     def commit(event=None):
         try:
@@ -536,11 +539,13 @@ def settings_dialog(parent,cfg):
             return
         answer.append(result)
         win.destroy()
-    foot=ttk.Frame(frame);foot.grid(row=11,column=0,columnspan=2,pady=(2,0))
-    ttk.Button(foot,text=L("Сохранить / Save"),command=commit).pack(side="left",padx=5)
+    foot=ttk.Frame(frame);foot.grid(row=12,column=0,columnspan=2,sticky="e",pady=(14,0))
+    ttk.Button(foot,text=L("Сохранить / Save"),command=commit,style="Accent.TButton").pack(side="left",padx=5)
     ttk.Button(foot,text=L("Отмена / Cancel"),command=win.destroy).pack(side="left",padx=5)
     win.bind("<Return>",commit);win.bind("<Escape>",lambda _:win.destroy())
-    win.lift();win.wait_visibility();win.grab_set();entry.focus_set()
+    win.lift()
+    if not win.winfo_viewable():win.wait_visibility()
+    theme.dark_titlebar(win);win.grab_set();entry.focus_set()
     parent.wait_window(win)
     return answer[0] if answer else None
 
@@ -711,7 +716,7 @@ def perk_search_choices(choices, query, role=None):
 def make_perk_picker(parent, var, choices, width, tk, ttk, no_matches="Нет совпадений", role=None):
     """Editable picker with a live list that does not take keyboard focus."""
     frame=ttk.Frame(parent)
-    entry=tk.Entry(frame,textvariable=var,width=width)
+    entry=tk.Entry(frame,textvariable=var,width=width,font=("Segoe UI",10),relief="flat")
     entry.pack(side="left",fill="x",expand=True)
     state={"popup":None,"list":None,"matches":[],"selecting":False}
     choices=list(choices)
@@ -742,11 +747,12 @@ def make_perk_picker(parent, var, choices, width, tk, ttk, no_matches="Нет с
         popup=state["popup"]
         if popup is None or not popup.winfo_exists():
             popup=tk.Toplevel(frame)
+            popup.configure(bg=theme.BG)
             popup.withdraw()
             popup.overrideredirect(True)
             popup.attributes("-topmost",True)
             panel=ttk.Frame(popup,relief="solid",borderwidth=1);panel.pack(fill="both",expand=True)
-            lb=tk.Listbox(panel,exportselection=False,activestyle="none",font=("Segoe UI",9))
+            lb=tk.Listbox(panel,exportselection=False,activestyle="none",font=("Segoe UI",10),bg=theme.FIELD,fg=theme.TEXT,selectbackground=theme.SELECTION,selectforeground=theme.TEXT,relief="flat",borderwidth=0,highlightthickness=0)
             scroll=ttk.Scrollbar(panel,orient="vertical",command=lb.yview)
             lb.configure(yscrollcommand=scroll.set)
             lb.pack(side="left",fill="both",expand=True);scroll.pack(side="right",fill="y")
@@ -782,7 +788,7 @@ def make_perk_picker(parent, var, choices, width, tk, ttk, no_matches="Нет с
         else:
             entry.focus_set()
             show(True)
-    ttk.Button(frame,text="▾",width=2,command=toggle,takefocus=False).pack(side="right")
+    ttk.Button(frame,text="▾",width=2,command=toggle,takefocus=False,style="Picker.TButton").pack(side="right")
     def editing(*_):
         if not state["selecting"] and entry.winfo_exists() and entry.focus_get() is entry:
             show()
@@ -1373,10 +1379,7 @@ def review_field_warnings(row, character, nickname, score, outcome, status, edit
 
 
 def set_review_entry_warning(entry, warning):
-    colors={"missing":("#FFD0D0","#C51E32"),"uncertain":("#FFE19A","#C77500")}
-    background,border=colors.get(warning,("white","#ACACAC"))
-    entry.configure(background=background,foreground="#171717",
-                    highlightthickness=2,highlightbackground=border,highlightcolor=border if warning else "#287EC9")
+    theme.entry_warning(entry,warning)
 
 
 def classify(character, nickname, bot, my_nick):
@@ -2496,27 +2499,29 @@ def capture_game():
     return ImageGrab.grab(bbox=selected.bbox, all_screens=True)
 
 
-def run_gui(cfg, store):
+def run_gui(cfg, store, *, preview_driver=None):
     import tkinter as tk
     from tkinter import ttk,messagebox,filedialog
     from PIL import ImageTk
     from ctypes import wintypes
-    if sys.platform!="win32":
+    if sys.platform!="win32" and preview_driver is None:
         raise SystemExit("GUI предназначен для Windows; для проверки снимка используй --image.")
     try:
         ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
     except Exception:
         pass
     root=tk.Tk()
+    theme.apply_theme(root)
     L=lambda text:translate(language_of(cfg),text)
     logo=ImageTk.PhotoImage(Image.open(ROOT/"assets"/"logo.png").resize((48,48)))
     root.iconphoto(True,logo)
     try:root.iconbitmap(default=str(ROOT/"assets"/"logo.ico"))
     except tk.TclError:pass
     root._logo=logo
-    root.geometry("820x315")
+    root.geometry(f"{min(900,root.winfo_screenwidth()-40)}x{min(445,root.winfo_screenheight()-80)}")
     root.title(f"DBD Tracker {VERSION}")
-    root.resizable(False,False)
+    root.minsize(min(760,root.winfo_screenwidth()-50),min(410,root.winfo_screenheight()-90))
+    root.resizable(True,True)
     if not cfg.get("my_nickname"):
         root.withdraw()
         first=settings_dialog(root,cfg)
@@ -2529,7 +2534,7 @@ def run_gui(cfg, store):
     busy=threading.Event()
     stop=threading.Event()
     reader=None
-    status=tk.StringVar(value=L("Готов. После матча нажми F9 на экране MATCH SCOREBOARD."))
+    status=tk.StringVar(value=L("Готов к записи. Распознавание выполняется локально."))
     localized_widgets=[]
     def localized(widget,text):
         localized_widgets.append((widget,text));widget.configure(text=L(text));return widget
@@ -2538,11 +2543,28 @@ def run_gui(cfg, store):
     pending_update=None
     def ref_text():
         return L("Перки: {count} эталонов; импорт необязателен.").format(count=PerkReferences().count())
-    ttk.Label(root,text="DBD Tracker",image=logo,compound="left",font=("Segoe UI",18,"bold"),padding=6).pack(pady=(9,3))
-    ttk.Label(root,textvariable=status,wraplength=570,justify="center").pack(pady=10)
-    localized(ttk.Label(root),"F9 • поиск окна DBD • локальная обработка").pack()
-    buttons=ttk.Frame(root);buttons.pack(pady=10)
-    localized(ttk.Button(buttons,command=lambda:os.startfile(str(DATA))),"Открыть CSV").pack(side="left",padx=5)
+    # Main workspace: brand on the left, one clear task and its status on the right.
+    shell=ttk.Frame(root,padding=(24,20));shell.pack(fill="both",expand=True)
+    header=ttk.Frame(shell);header.pack(fill="x")
+    ttk.Label(header,text="DBD Tracker",font=("Segoe UI",14,"bold")).pack(side="left")
+    ttk.Label(header,text=f"v{VERSION}",style="Muted.TLabel").pack(side="right")
+    ttk.Separator(shell).pack(fill="x",pady=(12,14))
+    workspace=ttk.Frame(shell);workspace.pack(fill="both",expand=True)
+    banner=Image.open(ROOT/"assets"/"brand-banner.webp").convert("RGB")
+    banner.thumbnail((340,228),Image.Resampling.LANCZOS)
+    root._banner=ImageTk.PhotoImage(banner)
+    ttk.Label(workspace,image=root._banner).pack(side="left",anchor="center",padx=(0,22))
+    task=ttk.Frame(workspace);task.pack(side="left",fill="both",expand=True)
+    localized(ttk.Label(task,style="Heading.TLabel"),"Запись матча").pack(anchor="w",pady=(5,12))
+    shortcut=ttk.Frame(task);shortcut.pack(fill="x",pady=(0,12))
+    tk.Label(shortcut,text="F9",font=("Segoe UI",20,"bold"),bg=theme.FIELD,fg=theme.TEXT,
+             padx=14,pady=6,highlightthickness=1,highlightbackground=theme.BORDER).pack(side="left",padx=(0,12))
+    localized(ttk.Label(shortcut,wraplength=270,justify="left"),"Нажми F9 на итоговом экране матча.").pack(side="left",fill="x",expand=True)
+    ttk.Label(task,textvariable=status,wraplength=390,justify="left",style="Muted.TLabel").pack(anchor="w",fill="x",pady=(0,10))
+    ttk.Separator(shell).pack(fill="x",pady=(14,10))
+    buttons=ttk.Frame(shell);buttons.pack(fill="x")
+    statusline=ttk.Frame(shell);statusline.pack(fill="x",pady=(10,0))
+    localized(ttk.Button(buttons,style="Toolbar.TButton",command=lambda:os.startfile(str(DATA))),"Открыть CSV").pack(side="left",padx=5)
     def edit_settings():
         nonlocal reader
         if busy.is_set():
@@ -2562,7 +2584,7 @@ def run_gui(cfg, store):
             busy.clear()
         if old_language!=language_of(cfg):
             manual_sync()
-    localized(ttk.Button(buttons,command=edit_settings),"Настройки").pack(side="left",padx=5)
+    localized(ttk.Button(buttons,style="Toolbar.TButton",command=edit_settings),"Настройки").pack(side="left",padx=5)
     def reference_import():
         nonlocal reader
         if busy.is_set():return
@@ -2583,9 +2605,9 @@ def run_gui(cfg, store):
             status.set(L("Ошибка импорта эталонов: ")+L(str(exc)))
         finally:
             busy.clear()
-    localized(ttk.Button(buttons,command=reference_import),"Эталоны перков").pack(side="left",padx=5)
+    localized(ttk.Button(buttons,style="Toolbar.TButton",command=reference_import),"Эталоны перков").pack(side="left",padx=5)
     ref_status=tk.StringVar(value=ref_text())
-    ttk.Label(root,textvariable=ref_status,wraplength=660).pack()
+    ttk.Label(statusline,textvariable=ref_status,style="Muted.TLabel",wraplength=660).pack(side="left")
     def beep(success):
         try:
             import winsound
@@ -2606,7 +2628,7 @@ def run_gui(cfg, store):
         if not busy.is_set():
             busy.set();status.set(L("Синхронизация..."))
             threading.Thread(target=sync_worker,daemon=True).start()
-    localized(ttk.Button(buttons,command=manual_sync),"Синхронизировать").pack(side="left",padx=5)
+    localized(ttk.Button(buttons,style="Toolbar.TButton",command=manual_sync),"Синхронизировать").pack(side="left",padx=5)
     def check_updates(manual=False):
         nonlocal update_checking
         if update_checking or (manual and busy.is_set()):
@@ -2625,7 +2647,7 @@ def run_gui(cfg, store):
             except Exception as exc:
                 events.put(("update",None,str(exc),manual))
         threading.Thread(target=worker,daemon=True).start()
-    localized(ttk.Button(buttons,command=lambda:check_updates(True)),"Обновления").pack(side="left",padx=5)
+    localized(ttk.Button(buttons,style="Toolbar.TButton",command=lambda:check_updates(True)),"Обновления").pack(side="left",padx=5)
     def offer_update():
         nonlocal update_tag,pending_update
         if pending_update is None or busy.is_set():
@@ -2673,52 +2695,106 @@ def run_gui(cfg, store):
         ui_status={k:L(v) for k,v in STATUS.items()}
         ui_outcomes={k:L(v) for k,v in OUTCOMES.items()}
         win=tk.Toplevel(root);win.title(L("DBD Tracker · Тестовый матч" if demo else "DBD Tracker · Проверка матча"))
+        win.configure(bg=theme.BG);theme.dark_titlebar(win)
         compact=win.winfo_screenwidth()<1500
-        win.geometry(f"{min(1480,win.winfo_screenwidth()-40)}x{min(720,win.winfo_screenheight()-90)}")
-        win.minsize(min(1120,win.winfo_screenwidth()-60),min(580,win.winfo_screenheight()-90));win.attributes("-topmost",True)
-        ttk.Label(win,text=L("Попробуй изменить ники, исходы и перки, затем нажми «Пробное сохранение»." if demo else "Проверь ники, исходы и перки. Исправь нужные поля и нажми «Сохранить»."),font=("Segoe UI",12)).pack(pady=(12,4))
+        win.geometry(f"{min(1480,win.winfo_screenwidth()-40)}x{min(810,win.winfo_screenheight()-90)}")
+        win.minsize(min(1000,win.winfo_screenwidth()-60),min(500,win.winfo_screenheight()-100))
+        win.attributes("-topmost",True)
+        mast=ttk.Frame(win,padding=(20,14,20,8));mast.pack(fill="x")
+        ttk.Label(mast,text=L("Тестовый матч" if demo else "Проверка матча"),style="Heading.TLabel").pack(side="left")
+        ttk.Label(win,text=L("Попробуй изменить ники, исходы и перки, затем нажми «Пробное сохранение»." if demo else "Проверь ники, исходы и перки. Исправь нужные поля и нажми «Сохранить»."),style="Muted.TLabel",wraplength=950).pack(anchor="w",padx=20,pady=(0,7))
         if demo:
-            tk.Label(win,text=L("ТЕСТОВЫЙ РЕЖИМ: данные не сохраняются и не отправляются в Google Sheets."),bg="#FFF1CC",fg="#704500",font=("Segoe UI",10,"bold"),padx=10,pady=4).pack(pady=(0,5))
-        legend=ttk.Frame(win);legend.pack(pady=(0,6))
-        tk.Label(legend,text=L("  НЕ РАСПОЗНАНО  "),bg="#FFD0D0",fg="#8B1020",font=("Segoe UI",9,"bold")).pack(side="left",padx=4)
-        tk.Label(legend,text=L("  ПРОВЕРИТЬ  "),bg="#FFE19A",fg="#854100",font=("Segoe UI",9,"bold")).pack(side="left",padx=4)
-        ttk.Label(legend,text=L("Сохранение доступно всегда. Анонимы сохраняются без ника.")).pack(side="left",padx=6)
-        grid=ttk.Frame(win,padding=10);grid.pack(fill="both",expand=True)
+            tk.Label(win,text=L("ТЕСТОВЫЙ РЕЖИМ: данные не сохраняются и не отправляются в Google Sheets."),bg=theme.UNCERTAIN_BG,fg=theme.UNCERTAIN_TEXT,font=("Segoe UI",10,"bold"),padx=10,pady=5,anchor="w").pack(fill="x",padx=20,pady=(0,8))
+        legend=ttk.Frame(win);legend.pack(fill="x",padx=20,pady=(0,8))
+        tk.Label(legend,text=L("  НЕ РАСПОЗНАНО  "),bg=theme.MISSING_BG,fg=theme.MISSING_TEXT,font=("Segoe UI",9,"bold"),pady=3).pack(side="left",padx=(0,8))
+        tk.Label(legend,text=L("  ПРОВЕРИТЬ  "),bg=theme.UNCERTAIN_BG,fg=theme.UNCERTAIN_TEXT,font=("Segoe UI",9,"bold"),pady=3).pack(side="left",padx=(0,8))
+        ttk.Label(legend,text=L("Сохранение доступно всегда. Анонимы сохраняются без ника."),style="Muted.TLabel",wraplength=640).pack(side="left",fill="x",expand=True)
+        ttk.Separator(win).pack(fill="x",padx=20)
+        # Keep the primary action visible even on shorter displays.
+        foot=ttk.Frame(win,padding=(20,10));foot.pack(side="bottom",fill="x")
+        body=ttk.Frame(win,padding=(20,0,12,0));body.pack(fill="both",expand=True)
+        canvas=tk.Canvas(body,bg=theme.BG,highlightthickness=0,bd=0)
+        yscroll=ttk.Scrollbar(body,orient="vertical",command=canvas.yview)
+        xscroll=ttk.Scrollbar(body,orient="horizontal",command=canvas.xview)
+        canvas.configure(yscrollcommand=yscroll.set,xscrollcommand=xscroll.set)
+        body.columnconfigure(0,weight=1);body.rowconfigure(0,weight=1)
+        canvas.grid(row=0,column=0,sticky="nsew");yscroll.grid(row=0,column=1,sticky="ns")
+        grid=ttk.Frame(canvas,padding=(0,8,6,3))
+        viewport=canvas.create_window((0,0),window=grid,anchor="nw")
+        def size_grid(event=None):
+            required=grid.winfo_reqwidth()
+            width=max(canvas.winfo_width(),required)
+            if int(float(canvas.itemcget(viewport,"width") or 0))!=width:
+                canvas.itemconfigure(viewport,width=width)
+            canvas.configure(scrollregion=canvas.bbox("all"))
+            if required>canvas.winfo_width():
+                xscroll.grid(row=1,column=0,sticky="ew")
+            else:
+                xscroll.grid_remove()
+        canvas.bind("<Configure>",size_grid);grid.bind("<Configure>",size_grid)
+        def scroll_review(event):
+            # A menu or dropdown owns its own wheel events.
+            if isinstance(event.widget,(tk.Listbox,ttk.Combobox)):return
+            delta=event.delta or (120 if getattr(event,"num",0)==4 else -120)
+            canvas.yview_scroll(-1 if delta>0 else 1,"units")
+        win.bind("<MouseWheel>",scroll_review)
+        win.bind("<Button-4>",scroll_review);win.bind("<Button-5>",scroll_review)
+        def reveal_field(event):
+            widget=event.widget
+            if not str(widget).startswith(str(grid)+"."):return
+            canvas.update_idletasks()
+            y=widget.winfo_rooty()-canvas.winfo_rooty()
+            h=widget.winfo_height()
+            region=canvas.bbox("all")
+            if not region:return
+            x=widget.winfo_rootx()-canvas.winfo_rootx()
+            w=widget.winfo_width()
+            if x<0:canvas.xview_moveto(max(0,(canvas.canvasx(0)+x-8)/max(1,region[2])))
+            elif x+w>canvas.winfo_width():
+                canvas.xview_moveto(max(0,(canvas.canvasx(0)+x+w-canvas.winfo_width()+8)/max(1,region[2])))
+            if y<0:canvas.yview_moveto(max(0,(canvas.canvasy(0)+y-8)/max(1,region[3])))
+            elif y+h>canvas.winfo_height():
+                canvas.yview_moveto(max(0,(canvas.canvasy(0)+y+h-canvas.winfo_height()+8)/max(1,region[3])))
+        win.bind("<FocusIn>",reveal_field,add="+")
         for j,t in enumerate(("Фрагмент","Персонаж","Ник","Очки","Исход","Статус","Примечание")):
-            ttk.Label(grid,text=L(t),font=("Segoe UI",9,"bold")).grid(row=0,column=j,sticky="w",padx=4)
+            grid.columnconfigure(j,weight=(2 if j in (1,2) else 1))
+            ttk.Label(grid,text=L(t),style="Column.TLabel").grid(row=0,column=j,sticky="w",padx=5,pady=(0,7))
         vals=[]; photos=[]; nick_entries=[]; perk_vars=[]; refresh_rows=[]; first_warning=[]
         refs=None if demo else (reader.references if reader else PerkReferences())
         im=None if demo else image.convert("RGB").resize((2048,1148),Image.Resampling.LANCZOS)
         for i,r in enumerate(rows):
             y=298+116*i
+            # Horizontal divisions separate players, with a red rule for the killer.
+            if i:
+                tk.Frame(grid,height=2 if r.role=="killer" else 1,bg=theme.KILLER if r.role=="killer" else theme.LINE).grid(row=3*i,column=0,columnspan=7,sticky="ew",pady=(5,5))
             if demo:
                 # Text-only simulated crop, not a real game screenshot.
-                fragment=tk.Frame(grid,width=285 if compact else 388,height=30,bg="#25323c")
-                fragment.grid(row=2*i+1,column=0,pady=(5,2),padx=4)
+                fragment=tk.Frame(grid,width=225 if compact else 280,height=32,bg=theme.SURFACE)
+                fragment.grid(row=3*i+1,column=0,pady=(5,2),padx=4)
                 fragment.pack_propagate(False)
-                tk.Label(fragment,text=f"{character_display_name(r.character,language_of(cfg))}   {r.nickname}",bg="#25323c",fg="white",font=("Segoe UI",9,"bold"),anchor="w",padx=8).pack(fill="both",expand=True)
+                tk.Label(fragment,text=f"{character_display_name(r.character,language_of(cfg))}   {r.nickname}",bg=theme.SURFACE,fg=theme.KILLER if r.role=="killer" else theme.SURVIVOR,font=("Segoe UI",9,"bold"),anchor="w",padx=8).pack(fill="both",expand=True)
             else:
-                p=ImageTk.PhotoImage(im.crop((215,y-19,700,y+19)).resize((285 if compact else 388,30)))
-                photos.append(p);ttk.Label(grid,image=p).grid(row=2*i+1,column=0,pady=(5,2),padx=4)
+                p=ImageTk.PhotoImage(im.crop((215,y-19,700,y+19)).resize((225 if compact else 280,32)))
+                photos.append(p);ttk.Label(grid,image=p).grid(row=3*i+1,column=0,pady=(5,2),padx=4)
             c=tk.StringVar(value=character_display_name(r.character,language_of(cfg)));n=tk.StringVar(value=r.nickname);s=tk.StringVar(value="" if r.score is None else str(r.score));st=tk.StringVar(value=ui_status[r.status])
             outcome=tk.StringVar(value=ui_outcomes.get(r.outcome,ui_outcomes["unknown"]) if r.role=="survivor" else "")
             vals.append((c,n,s,st,outcome,r))
             fields={}
             edited=set()
-            for j,(key,var,width) in enumerate((("character",c,17 if compact else 21),("nickname",n,18 if compact else 23),("score",s,8)),start=1):
-                entry=tk.Entry(grid,textvariable=var,width=width,font=("Segoe UI",9))
-                entry.grid(row=2*i+1,column=j,padx=4,sticky="ew")
+            for j,(key,var,width) in enumerate((("character",c,14 if compact else 18),("nickname",n,14 if compact else 19),("score",s,8)),start=1):
+                entry=tk.Entry(grid,textvariable=var,width=width,font=("Segoe UI",10),relief="flat")
+                entry.grid(row=3*i+1,column=j,padx=4,sticky="ew")
                 fields[key]=entry
                 if j==2: nick_entries.append(entry)
             wrappers={}
             if r.role=="survivor":
-                wrapper=tk.Frame(grid,padx=3,pady=3);wrapper.grid(row=2*i+1,column=4,padx=4,sticky="ew")
-                ttk.Combobox(wrapper,textvariable=outcome,values=list(ui_outcomes.values()),state="readonly",width=14).pack(fill="x")
+                wrapper=tk.Frame(grid,padx=2,pady=2,bg=theme.BG);wrapper.grid(row=3*i+1,column=4,padx=4,sticky="ew")
+                ttk.Combobox(wrapper,textvariable=outcome,values=list(ui_outcomes.values()),state="readonly",width=11).pack(fill="x")
                 wrappers["outcome"]=wrapper
             else:
-                ttk.Label(grid,text="—").grid(row=2*i+1,column=4)
-            wrapper=tk.Frame(grid,padx=3,pady=3);wrapper.grid(row=2*i+1,column=5,padx=4,sticky="ew")
-            combo=ttk.Combobox(wrapper,textvariable=st,values=[v for k,v in ui_status.items() if k!="bot"],state="readonly",width=12)
+                ttk.Label(grid,text="—").grid(row=3*i+1,column=4)
+            wrapper=tk.Frame(grid,padx=2,pady=2,bg=theme.BG);wrapper.grid(row=3*i+1,column=5,padx=4,sticky="ew")
+            combo=ttk.Combobox(wrapper,textvariable=st,values=[v for k,v in ui_status.items() if k!="bot"],state="readonly",width=10)
             combo.pack(fill="x")
             wrappers["status"]=wrapper
             # Recalculate auto status when an OCR nickname is corrected;
@@ -2738,8 +2814,8 @@ def run_gui(cfg, store):
                 if not manual["selected"] and r.status!="self":
                     st.set(ui_status[classify(c.get(),n.get(),False,cfg["my_nickname"])])
             c.trace_add("write",on_edit);n.trace_add("write",on_edit)
-            note=tk.Label(grid,wraplength=120 if compact else 180,justify="left",font=("Segoe UI",9,"bold"),padx=4,pady=2)
-            note.grid(row=2*i+1,column=6,sticky="w")
+            note=tk.Label(grid,wraplength=115 if compact else 150,justify="left",font=("Segoe UI",9,"bold"),padx=4,pady=2)
+            note.grid(row=3*i+1,column=6,sticky="w")
             def refresh(*_,c=c,n=n,s=s,st=st,outcome=outcome,r=r,fields=fields,wrappers=wrappers,edited=edited,note=note):
                 status_key=next((k for k,v in ui_status.items() if v==st.get()),"skip")
                 outcome_key=next((k for k,v in ui_outcomes.items() if v==outcome.get()),"unknown")
@@ -2749,11 +2825,11 @@ def run_gui(cfg, store):
                 for key,entry in fields.items():
                     set_review_entry_warning(entry,warnings.get(key))
                 for key,wrapper in wrappers.items():
-                    wrapper.configure(bg={"missing":"#C51E32","uncertain":"#C77500"}.get(warnings.get(key),grid.winfo_toplevel().cget("bg")))
+                    wrapper.configure(bg=theme.WARNING.get(warnings.get(key),(theme.BG,theme.BG,theme.TEXT))[1])
                 labels={k:L(v) for k,v in {"character":"персонаж","nickname":"ник","score":"очки","outcome":"исход","status":"свой игрок"}.items()}
                 note.configure(text=L("Проверь: ")+", ".join(labels[k] for k in warnings) if warnings else "OK",
-                               fg="#8B1020" if warnings else "#21713a",
-                               bg="#FFD0D0" if "missing" in warnings.values() else "#FFE19A" if warnings else win.cget("bg"))
+                               fg=theme.MISSING_TEXT if "missing" in warnings.values() else theme.UNCERTAIN_TEXT if warnings else theme.OK,
+                               bg=theme.MISSING_BG if "missing" in warnings.values() else theme.UNCERTAIN_BG if warnings else theme.BG)
                 return warnings
             def edited_field(*_,key,edited=edited,refresh=refresh):
                 edited.add(key)
@@ -2763,28 +2839,29 @@ def run_gui(cfg, store):
             st.trace_add("write",lambda *_: [callback() for callback in refresh_rows])
             refresh_rows.append(refresh)
             perk_line=ttk.Frame(grid)
-            perk_line.grid(row=2*i+2,column=0,columnspan=7,sticky="ew",padx=4,pady=(1,7))
+            perk_line.grid(row=3*i+2,column=0,columnspan=7,sticky="ew",padx=4,pady=(3,6))
             crop_list=[None]*4 if demo else perk_crops(im,r.slot)
             variables=[]; refresh_perks=[]
             for j,crop in enumerate(crop_list):
-                cell=ttk.Frame(perk_line);cell.pack(side="left",padx=(0,9),fill="x",expand=True)
+                perk_line.columnconfigure(j,weight=1,uniform="perk")
+                cell=ttk.Frame(perk_line);cell.grid(row=0,column=j,padx=(0,8),sticky="ew")
                 if demo:
-                    tile=tk.Frame(cell,width=42,height=42,bg="#493c58")
+                    tile=tk.Frame(cell,width=36,height=36,bg=theme.FIELD)
                     tile.pack(side="left",padx=(0,3));tile.pack_propagate(False)
-                    tk.Label(tile,text=str(j+1),font=("Segoe UI",12,"bold"),bg="#493c58",fg="white").pack(expand=True)
+                    tk.Label(tile,text=str(j+1),font=("Segoe UI",12,"bold"),bg=theme.FIELD,fg=theme.MUTED).pack(expand=True)
                     ranked=[]
                 else:
-                    icon=ImageTk.PhotoImage(crop.resize((42,42),Image.Resampling.LANCZOS));photos.append(icon)
+                    icon=ImageTk.PhotoImage(crop.resize((36,36),Image.Resampling.LANCZOS));photos.append(icon)
                     ttk.Label(cell,image=icon).pack(side="left",padx=(0,3))
                     accepted,ranked=refs.suggest(crop,r.role)
                 value=r.perks[j]
                 var=tk.StringVar(value=L(PERK_UNKNOWN) if value is None else L(PERK_EMPTY) if value=="" else perk_display_name(value,language_of(cfg)))
                 preferred=[perk_display_name(name,language_of(cfg)) for name,score in ranked]
                 choices=list(dict.fromkeys(preferred+[L(PERK_UNKNOWN),L(PERK_EMPTY)]+sorted({perk_display_name(unified_perk_name(p),language_of(cfg)) for p in PERK_NAMES.get(r.role,[])},key=str.casefold)))
-                field,entry=make_perk_picker(cell,var,choices,21 if compact else 29,tk,ttk,L("Нет совпадений"),r.role)
+                field,entry=make_perk_picker(cell,var,choices,13 if compact else 19,tk,ttk,L("Нет совпадений"),r.role)
                 field.pack(side="left",fill="x",expand=True)
                 flag=tk.Label(cell,text="?" if value is None else "✓",font=("Segoe UI",10,"bold"),
-                              fg="#a34700" if value is None else "#21713a")
+                              fg=theme.MISSING_TEXT if value is None else theme.OK,bg=theme.BG)
                 flag.pack(side="left",padx=3)
                 def flag_edit(*_,var=var,flag=flag,role=r.role,entry=entry,variables=variables):
                     name=canonical_perk(var.get(),role)
@@ -2792,8 +2869,8 @@ def run_gui(cfg, store):
                     duplicate=bool(name) and sum(canonical_perk(v.get(),role)==name for v,_,_ in variables)>1
                     warning="uncertain" if duplicate else None if known else "missing"
                     set_review_entry_warning(entry,warning)
-                    flag.configure(text="!" if warning else "✓",fg="white" if warning else "#21713a",
-                                   bg={"missing":"#C51E32","uncertain":"#C77500"}.get(warning,win.cget("bg")),padx=3)
+                    flag.configure(text="!" if warning else "✓",fg=theme.WARNING.get(warning,(theme.BG,theme.BORDER,theme.OK))[2],
+                                   bg=theme.WARNING.get(warning,(theme.BG,theme.BORDER,theme.OK))[0],padx=3)
                 refresh_perks.append(flag_edit)
                 var.trace_add("write",lambda *_,callbacks=refresh_perks:[callback() for callback in callbacks])
                 if value is None: first_warning.append(entry)
@@ -2827,13 +2904,12 @@ def run_gui(cfg, store):
             dispatch_review(out,learning,cfg["my_nickname"],demo,start_save,
                             lambda:finish(L("Тест завершён. Данные не сохранены.")))
             return "break"
-        foot=ttk.Frame(win);foot.pack(pady=(4,12))
-        ttk.Button(foot,text=L("Пробное сохранение (Ctrl+Enter)" if demo else "Сохранить (Ctrl+Enter)"),command=commit).pack(side="left",padx=8)
-        ttk.Button(foot,text=L("Отмена"),command=cancel).pack(side="left",padx=8)
+        ttk.Button(foot,text=L("Пробное сохранение (Ctrl+Enter)" if demo else "Сохранить (Ctrl+Enter)"),command=commit,style="Accent.TButton").pack(side="right")
+        ttk.Button(foot,text=L("Отмена"),command=cancel).pack(side="right",padx=(0,10))
         win.bind("<Control-Return>",commit)
         win.bind("<Escape>",lambda event:cancel())
         win.protocol("WM_DELETE_WINDOW",cancel)
-        win.lift();win.focus_force()
+        win.update_idletasks();size_grid();win.lift();win.focus_force()
         first_suspicious=next((i for i,r in enumerate(rows) if r.uncertain and r.status=="player"),None)
         if first_suspicious is not None:
             nick_entries[first_suspicious].focus_set()
@@ -2851,7 +2927,7 @@ def run_gui(cfg, store):
             review(None,demo_match(cfg["my_nickname"]),demo=True)
         except Exception as exc:
             finish(L("Ошибка открытия тестового матча: ")+str(exc),False)
-    localized(ttk.Button(root,command=open_demo),"Тестовый матч").pack(pady=10)
+    localized(ttk.Button(task,command=open_demo,style="Accent.TButton"),"Тестовый матч").pack(anchor="w",pady=(3,0))
     def recognize(image):
         nonlocal reader
         try:
@@ -2904,6 +2980,14 @@ def run_gui(cfg, store):
             pass
         if offer_update():return
         root.after(100,pump)
+    if preview_driver is not None:
+        try:
+            root.update_idletasks()
+            preview_driver(root,open_demo,edit_settings)
+        finally:
+            try:root.destroy()
+            except tk.TclError:pass
+        return None
     store.export(DATA,language_of(cfg))
     threading.Thread(target=hotkey_loop,daemon=True).start()
     root.after(100,pump)

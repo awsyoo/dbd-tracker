@@ -2,6 +2,12 @@
 from __future__ import annotations
 
 EN = {
+    "Запись матча": "Record a match",
+    "Нажми F9 на итоговом экране матча.": "Press F9 on the post-match scoreboard.",
+    "Готов к записи. Распознавание выполняется локально.": "Ready. Recognition runs locally.",
+    "Проверка матча": "Review match",
+    "4 выживших · 1 убийца": "4 survivors · 1 killer",
+
     "Тестовый матч": "Test match",
     "Попробуй изменить ники, исходы и перки, затем нажми «Пробное сохранение».": "Try editing nicknames, outcomes and perks, then press Test save.",
     "DBD Tracker · Тестовый матч": "DBD Tracker · Test match",

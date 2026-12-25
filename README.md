@@ -20,6 +20,8 @@ Free, open-source match tracker for **Dead by Daylight** on Windows. Remember wh
 
 Legendary outfit names are grouped under the base character. See the [character catalog](docs/character-names.md).
 
+The desktop interface uses a high-contrast dark theme with keyboard-friendly match review.
+
 ## What you can track
 
 | Feature | What you get |
