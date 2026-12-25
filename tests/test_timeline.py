@@ -172,6 +172,40 @@ class TimelineTests(unittest.TestCase):
         self.assertEqual([e.type for e in r.events].count("exit_ready"),1)
         self.assertEqual(parse_scores([("BLEEDING +3",.99),("GATE OPEN +500",.99)]),())
 
+    def test_hatch_does_not_complete_generators(self):
+        r=self.started()
+        for t in (13,14):self.sample(r,t,gen=2,exit_ready=False,hatch_open=False)
+        for t in (15,16):self.sample(r,t,gen=None,exit_ready=True,hatch_open=True,collapse=False)
+        for t in (17,18):self.sample(r,t,gen=None,exit_ready=True,hatch_open=False,collapse=True)
+        kinds=[e.type for e in r.events]
+        self.assertEqual(r.gen,2)
+        self.assertIn("hatch_open",kinds);self.assertIn("hatch_closed",kinds)
+        self.assertNotIn("generators_complete",kinds)
+        self.assertEqual(kinds.count("gate_open"),1)
+
+    def test_actions_and_hook_stages(self):
+        r=self.started()
+        for t in (13,14):self.sample(r,t,activities=("repair","idle","idle","idle"))
+        self.sample(r,15,activities=(None,"idle","idle","idle"))
+        for t in (16,17):self.sample(r,t,activities=("repair","idle","idle","idle"))
+        for t in (18,19):self.sample(r,t,activities=("self_heal","idle","idle","idle"))
+        for t in (20,21,22,23):
+            self.sample(r,t,states=("free","hooked","free","free"),hook_counts=(None,2,None,None))
+        kinds=[e.type for e in r.events]
+        self.assertEqual(kinds.count("repair_start"),1);self.assertIn("repair_end",kinds)
+        self.assertIn("self_heal_start",kinds)
+        self.assertEqual([e.payload["stage"] for e in r.events if e.type=="hook_stage"],[2])
+
+    def test_tick_ridges(self):
+        from timeline_hud import hook_ticks
+        from PIL import Image,ImageDraw
+        a=Image.new("RGB",(31,31),"#333333")
+        self.assertIsNone(hook_ticks(a))
+        ImageDraw.Draw(a).rectangle((9,5,11,25),fill="#bbbbbb")
+        self.assertEqual(hook_ticks(a),1)
+        ImageDraw.Draw(a).rectangle((18,5,20,25),fill="#bbbbbb")
+        self.assertEqual(hook_ticks(a),2)
+
     def test_hud_features_file(self):
         from timeline_hud import references,collapse_bar,deep_wound,gate_ready
         from PIL import Image,ImageDraw

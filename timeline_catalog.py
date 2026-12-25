@@ -5,6 +5,12 @@ The raw OCR notification is always retained, including unknown future events.
 Russian labels are tracker display names, not purported official game OCR aliases.
 """
 CATALOG={
+    "pallet drop":("pallet_drop","boldness","Сброс доски"),
+    "chased":("chase_score",None,"Очки за погоню"),
+    "repairs":("repair","objectives","Ремонт генератора"),
+    "heal":("healing","altruism","Лечение"),
+    "vault":("vault","boldness","Преодоление препятствия"),
+    "assist":("assist","altruism","Помощь"),
     "hit":("hit","brutality","Попадание"),
     "damage generator":("damage_generator","brutality","Повреждение генератора"),
     "destruction":("destruction","brutality","Разрушение объекта"),
@@ -55,8 +61,8 @@ SEMANTIC_GROUPS={
     "combat":("hit","catch","bleeding_score","killer_stun","killer_blind"),
     "chase":("survivor_found","chase_score","escaped_score"),
     "hooks":("hook_score","first_hook_score","struggle_score","hook_rescue","safe_hook_rescue"),
-    "objectives":("damage_generator","destruction","repair","great_skill_check","good_skill_check","totem_cleansing"),
-    "support":("healing",),
+    "objectives":("damage_generator","destruction","pallet_drop","vault","repair","great_skill_check","good_skill_check","totem_cleansing"),
+    "support":("healing","assist"),
     "endgame":("gate_open_score","hatch_closed_score","escape_score","sacrifice_score","kill_score","bleedout_score"),
     "power":("deep_cut","caffeinated_combo","frenzied"),
     "players":("disconnect_score",),
@@ -64,10 +70,10 @@ SEMANTIC_GROUPS={
 STATE_GROUPS={
     "combat":("injured","downed","carried","released","free","deep_wound","deep_wound_end"),
     "chase":("chase_start","chase_end","chase"),
-    "hooks":("hooked","unhook"),
-    "support":("healed","recovered"),
-    "objectives":("generator","generators_complete"),
-    "endgame":("dead","escaped","sacrificed","exit_ready","gate_open"),
+    "hooks":("hooked","unhook","hook_stage"),
+    "support":("healed","recovered","self_heal_start","self_heal_end","heal_other_start","heal_other_end"),
+    "objectives":("generator","generators_complete","repair_start","repair_end"),
+    "endgame":("dead","escaped","sacrificed","exit_ready","gate_open","hatch_open","hatch_closed"),
     "players":("bot_present","disconnect"),
     "technical":("start","end","interrupted","gap","resume"),
 }

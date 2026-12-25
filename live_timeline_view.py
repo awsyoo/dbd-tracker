@@ -50,6 +50,7 @@ def open_live_timeline(parent,controller,language):
     group_combo.bind("<<ComboboxSelected>>",lambda _:state.update(key=None))
     def label_event(e):
         text=event_label(e,ru) or e["raw_text"] or LABELS.get(e["type"],(e["type"],e["type"]))[not ru]
+        if e["type"]=="hook_stage":text+=f" {e['payload'].get('stage','?')}"
         if e["type"]=="generator":text+=f" ×{e['payload'].get('count',1)} ({e['payload'].get('remaining','?')})"
         if e["duration_ms"] is not None:text+=f" · {clock(e['duration_ms'])}"
         return text
@@ -91,7 +92,12 @@ def open_live_timeline(parent,controller,language):
                 name=snap["names"].get(str(i)) or L(f"Выживший {i+1}",f"Survivor {i+1}")
                 confidence=f" {obs.confidence[i]:.0%}" if obs and raw else ""
                 suffix=L(" · подтверждено"," · confirmed") if raw and raw==stable else L(" · не подтверждено"," · unconfirmed") if raw else ""
-                widget.configure(text=f"{name}\n{rawname}{confidence}{suffix}",fg=theme.OK if raw and raw==stable and mode=="recording" else theme.UNCERTAIN_TEXT if raw else theme.MUTED)
+                extra=[]
+                if obs:
+                    if obs.activities[i] in ("repair","self_heal","heal_other"):extra.append(LABELS[obs.activities[i]+"_start"][not ru])
+                    if obs.hook_counts[i]:extra.append(L("Крюков: ","Hooks: ")+str(obs.hook_counts[i]))
+                    if obs.chases[i]:extra.append(L("Погоня","Chase"))
+                widget.configure(text=f"{name}\n{rawname}{confidence}{suffix}"+("\n"+" · ".join(extra) if extra else ""),fg=theme.OK if raw and raw==stable and mode=="recording" else theme.UNCERTAIN_TEXT if raw else theme.MUTED)
             gen=obs.generators if obs else None
             info.set(L("Генераторы: ","Generators: ")+str(gen if gen is not None else "—")+L(" · подтверждено: "," · confirmed: ")+str(snap["generators"] if snap["generators"] is not None else "—")+L(" · уведомлений: "," · notifications: ")+str(len(obs.scores) if obs and obs.scores is not None else "—"))
             key=(snap["session_id"],snap["revision"])

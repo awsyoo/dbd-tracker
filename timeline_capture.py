@@ -6,7 +6,7 @@ import threading
 import time
 
 from hook_timers import core_box, suggested_profile
-from timeline_hud import classify_state, deep_wound, chase_marker, gate_ready, collapse_bar
+from timeline_hud import classify_state, deep_wound, chase_marker, gate_ready, collapse_bar, activity, hook_ticks, objective
 from map_overlay import Ocr, detect_end, detect_map, region
 from timeline import Observation, Recorder, TimelineStore, parse_scores
 
@@ -37,16 +37,18 @@ def read_observation(now,rect,capture,ocr,profiles,recording=False,read_names=Fa
     count=sum(s is not None for s,c in states)
     x,y,d=centers[-1]
     gen=None;intro=None;end=False;names=(None,)*4;scores=None;bot_slots=None
-    deep=(None,)*4;chase=(None,)*4;ready=None;collapse=None
+    deep=(None,)*4;chase=(None,)*4;ready=None;collapse=None;hatch=None;activities=(None,)*4;ticks=(None,)*4
     diagnostic={"generator_ocr":None,"score_ocr":None,"recognized_slots":count}
     if count>=3 or (recording and count>=2):
-        ready=gate_ready(local((x+d*.45,y+d*.78,x+d*1.35,y+d*1.5)))
-        if ready is True:gen=0
+        obj=objective(local((x-d*.53,y+d*.70,x+d*1.55,y+d*1.65)))
+        hatch=True if obj=="hatch" else False if obj in ("exit","generator") else None
+        ready=True if obj in ("exit","hatch") else False if obj=="generator" else gate_ready(local((x+d*.45,y+d*.78,x+d*1.35,y+d*1.5)))
+        if ready is True:pass
         else:
             lines=ocr.read(local((x+d*.4,y+d*.65,x+d*1.05,y+d*1.65)))
             diagnostic["generator_ocr"]=lines;gen=digit_count(lines)
             if gen is None:
-                lines=ocr.read(local((x-d*.55,y+d*.65,x+d*1.6,y+d*1.65)))
+                lines=ocr.read(local((x-d*.7,y+d*.65,x+d*1.6,y+d*1.65)))
                 diagnostic["generator_ocr"]=lines;gen=digit_count(lines)
         deep=tuple(deep_wound(local((x+d*.76,y+d*.22,x+d*1.95,y+d*.47))) if state=="injured"
                    else False if state is not None else None for (x,y,d),(state,_) in zip(centers,states))
@@ -54,14 +56,16 @@ def read_observation(now,rect,capture,ocr,profiles,recording=False,read_names=Fa
                     else False if state is not None else None for (x,y,d),(state,_) in zip(centers,states))
         if recording or ready is True:
             collapse=collapse_bar(capture(bounded(rect,(l+w*.2266,t+h*.0104,l+w*.7695,t+h*.0694))))
-        diagnostic.update(deep_wound=deep,chase=chase,exit_ready=ready,collapse=collapse)
+        activities=tuple(activity(local((x+d*.78,y-d*.46,x+d*1.19,y-d*.04))) if state in ("free","injured") else "idle" if state is not None else None for (x,y,d),(state,_) in zip(centers,states))
+        ticks=tuple(hook_ticks(local((x+d*1.20,y-d*.34,x+d*1.53,y-d*.01))) if state is not None else None for (x,y,d),(state,_) in zip(centers,states))
+        diagnostic.update(deep_wound=deep,chase=chase,exit_ready=ready,collapse=collapse,hatch_open=hatch,activities=activities,hook_counts=ticks)
     if read_banner and not recording:
         intro=detect_map(ocr.read(capture(region(rect,"map"))))
     if read_end and (recording or count<3):
         end=detect_end(ocr.read(capture(region(rect,"end"))))
     # Require both independent HUD and generator evidence before joining.
     # While recording, gate/hatch states may replace the numeric counter.
-    valid=((count>=3 and (gen is not None or recording or intro is not None)) or (recording and count>=2 and gen is not None)) and not end
+    valid=((count>=3 and (gen is not None or ready is True or recording or intro is not None)) or (recording and count>=2 and gen is not None)) and not end
     if valid and read_names:
         result=[];bots=[]
         for index,(x,y,d) in enumerate(centers):
@@ -73,7 +77,7 @@ def read_observation(now,rect,capture,ocr,profiles,recording=False,read_names=Fa
     if valid and recording:
         lines=ocr.read(capture((l+w*.72,t+h*.02,l+w*.995,t+h*.36)))
         diagnostic["score_ocr"]=lines;scores=parse_scores(lines)
-    return Observation(now,valid,tuple(s for s,c in states),gen,intro,end,names,scores,tuple(c for s,c in states),bot_slots,deep,chase,ready,collapse),profile,diagnostic
+    return Observation(now,valid,tuple(s for s,c in states),gen,intro,end,names,scores,tuple(c for s,c in states),bot_slots,deep,chase,ready,collapse,activities,ticks,hatch),profile,diagnostic
 
 class TimelineController:
     def __init__(self,root,path,models,find_window,blocked,enabled,profiles,language):

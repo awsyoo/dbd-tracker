@@ -53,6 +53,9 @@ class Observation:
     chases: tuple = (None,)*4
     exit_ready: bool | None = None
     collapse: bool | None = None
+    activities: tuple = (None,)*4
+    hook_counts: tuple = (None,)*4
+    hatch_open: bool | None = None
 
 @dataclass
 class Event:
@@ -88,10 +91,10 @@ class Recorder:
         self.start_candidate=None; self.intro=None; self.end_hits=0
         self.stable=[None]*4; self.pending=[None]*4; self.intervals={}
         self.gen=None; self.gen_pending=None; self.gap=False
-        self.names={}; self.score_visible={}; self.events=[]; self.status="idle"
+        self.names={}; self.name_pending={}; self.score_visible={}; self.events=[]; self.status="idle"
         self.started_at=None; self.slot_seen=[None]*4
         self.bot_seen=set();self.bot_pending=set()
-        self.flags={};self.flag_pending={};self.flag_seen={};self.chase_started={};self.endgame_seen=set()
+        self.flags={};self.flag_pending={};self.flag_seen={};self.chase_started={};self.endgame_seen=set();self.activities=[None]*4;self.activity_pending={};self.hook_counts=[0]*4;self.hook_pending={};self.hatch_pending=None;self.hatch_visible=False
 
     def ms(self,now):
         return max(0,round((now-self.started)*1000))
@@ -156,6 +159,43 @@ class Recorder:
                 self.emit(kind,"global",prev[1],source="hud",confidence=.85,payload={"initial":self.flags.get(key) is not False})
             else:self.flag_pending[key]=(True,o.now,1)
 
+    def survivor_observe(self,o):
+        for slot,value in enumerate(o.activities):
+            if value not in ("repair","self_heal","heal_other","idle"):
+                self.activity_pending.pop(slot,None);continue
+            if value==self.activities[slot]:
+                self.activity_pending.pop(slot,None);continue
+            prev=self.activity_pending.get(slot)
+            if not prev or prev[0]!=value:
+                self.activity_pending[slot]=(value,o.now);continue
+            self.activity_pending.pop(slot,None)
+            old=self.activities[slot];self.activities[slot]=value
+            if old not in (None,"idle"):
+                self.emit(old+"_end","state",prev[1],slot,confidence=.80)
+            if value!="idle":
+                self.emit(value+"_start","state",prev[1],slot,confidence=.80,payload={"initial":old is None})
+        for slot,value in enumerate(o.hook_counts):
+            if self.stable[slot]!="hooked" or value not in (1,2) or value<=self.hook_counts[slot]:
+                self.hook_pending.pop(slot,None);continue
+            prev=self.hook_pending.get(slot)
+            if not prev or prev[0]!=value:
+                self.hook_pending[slot]=(value,o.now);continue
+            self.hook_counts[slot]=value;self.hook_pending.pop(slot,None)
+            self.emit("hook_stage","state",prev[1],slot,confidence=.85,payload={"stage":value})
+        if o.hatch_open is True and not self.hatch_visible and "hatch_closed" not in self.endgame_seen:
+            if self.hatch_pending and self.hatch_pending[0]:
+                self.hatch_visible=True;self.endgame_seen.add("hatch_open")
+                self.emit("hatch_open","global",self.hatch_pending[1],confidence=.85)
+                self.hatch_pending=None
+            else:self.hatch_pending=(True,o.now)
+        elif self.hatch_visible and o.hatch_open is False and o.collapse is True:
+            if self.hatch_pending and not self.hatch_pending[0]:
+                self.hatch_visible=False;self.endgame_seen.add("hatch_closed")
+                self.emit("hatch_closed","global",self.hatch_pending[1],confidence=.85)
+                self.hatch_pending=None
+            else:self.hatch_pending=(False,o.now)
+        else:self.hatch_pending=None
+
     def lose(self,now):
         if not self.id or self.status!="recording" or self.gap:return
         self.partial=True;self.gap=True
@@ -164,7 +204,7 @@ class Recorder:
         self.stable=[None]*4;self.pending=[None]*4;self.slot_seen=[None]*4
         self.gen=None;self.gen_pending=None;self.score_visible={};self.bot_pending.clear()
         for slot in list(self.chase_started):self.close_chase(slot,self.last,False)
-        self.flags.clear();self.flag_pending.clear();self.flag_seen.clear()
+        self.flags.clear();self.flag_pending.clear();self.flag_seen.clear();self.activity_pending.clear();self.activities=[None]*4;self.hook_pending.clear();self.hatch_pending=None;self.hatch_visible=False
 
     def finish(self,now,confirmed=False):
         if not self.id or self.status!="recording":return
@@ -198,7 +238,10 @@ class Recorder:
             if nick:
                 prev=self.names.get(str(i))
                 if prev is None:self.names[str(i)]=nick
-                elif name_key(prev)!=name_key(nick):self.names[str(i)]=""  # ambiguous, never remap
+                elif prev and name_key(prev)!=name_key(nick):
+                    if self.name_pending.get(i)==name_key(nick):self.names[str(i)]=""  # confirmed ambiguity, never remap
+                    else:self.name_pending[i]=name_key(nick)
+                else:self.name_pending.pop(i,None)
         if o.bot_slots is not None:
             visible=set(o.bot_slots)
             for slot in visible & self.bot_pending - self.bot_seen:
@@ -231,7 +274,8 @@ class Recorder:
             if state in ("hooked","downed","carried","injured"):
                 self.intervals[i]=(state,at,o.confidence[i],old is not None)
         self.flags_observe(o)
-        n=0 if o.exit_ready is True else o.generators
+        self.survivor_observe(o)
+        n=0 if o.exit_ready is True and o.hatch_open is not True and "hatch_open" not in self.endgame_seen and o.collapse is not True else o.generators
         if isinstance(n,int) and 0<=n<=5:
             if n==self.gen:self.gen_pending=None
             elif self.gen_pending and self.gen_pending[0]==n:

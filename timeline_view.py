@@ -5,6 +5,10 @@ import desktop_theme as theme
 from timeline_catalog import GROUPS,event_group,event_label
 
 LABELS={
+ "hook_stage":("Стадия крюка","Hook stage"),"hatch_open":("Люк открыт","Hatch open"),"hatch_closed":("Люк закрыт","Hatch closed"),
+ "repair_start":("Начал ремонт","Repair started"),"repair_end":("Закончил ремонт","Repair ended"),
+ "self_heal_start":("Начал самолечение","Self-healing started"),"self_heal_end":("Закончил самолечение","Self-healing ended"),
+ "heal_other_start":("Начал лечить другого","Healing teammate started"),"heal_other_end":("Закончил лечить другого","Healing teammate ended"),
  "deep_wound":("Глубокая рана","Deep wound"),"deep_wound_end":("Глубокая рана исчезла","Deep wound ended"),
  "chase_start":("Начало погони","Chase started"),"chase_end":("Конец погони","Chase ended"),"chase_interval":("Погоня","Chase"),
  "exit_ready":("Выходы доступны","Exit gates powered"),"gate_open":("Начало коллапса","Endgame collapse started"),
@@ -20,7 +24,7 @@ LABELS={
  "hooked_interval":("На крюке","On hook"),"downed_interval":("На земле","Dying"),
  "carried_interval":("Переноска","Carried"),
 }
-COLORS={"deep_wound":"#D9A34B","deep_wound_end":theme.OK,"chase_start":"#D9A34B","chase_end":theme.OK,"chase_interval":"#D9A34B","exit_ready":theme.OK,"gate_open":theme.KILLER,"injured":theme.UNCERTAIN_TEXT,"injured_interval":theme.UNCERTAIN_TEXT,"healed":theme.OK,"escaped":theme.OK,"sacrificed":theme.KILLER,"generators_complete":theme.OK,"hooked":"#A886DB","hooked_interval":"#A886DB","unhook":theme.OK,
+COLORS={"hook_stage":"#A886DB","hatch_open":theme.OK,"hatch_closed":theme.KILLER,"repair_start":theme.OK,"self_heal_start":theme.OK,"heal_other_start":theme.OK,"deep_wound":"#D9A34B","deep_wound_end":theme.OK,"chase_start":"#D9A34B","chase_end":theme.OK,"chase_interval":"#D9A34B","exit_ready":theme.OK,"gate_open":theme.KILLER,"injured":theme.UNCERTAIN_TEXT,"injured_interval":theme.UNCERTAIN_TEXT,"healed":theme.OK,"escaped":theme.OK,"sacrificed":theme.KILLER,"generators_complete":theme.OK,"hooked":"#A886DB","hooked_interval":"#A886DB","unhook":theme.OK,
         "generator":theme.OK,"downed":theme.KILLER,"downed_interval":theme.KILLER,
         "dead":"#E16A70","carried":"#D9A34B","carried_interval":"#D9A34B","score":"#E3BC78",
         "gap":"#E3BC78","recovered":theme.OK,"released":theme.OK}
@@ -77,6 +81,7 @@ def open_timeline(parent,match_id,data,language):
         return e["participant_id"]+1 if e["participant_id"] is not None else 5 if e["category"]=="score" else 0
     def label(e):
         s=event_label(e,ru) or e["raw_text"] or LABELS.get(e["type"],(e["type"],e["type"]))[not ru]
+        if e["type"]=="hook_stage":s+=f" {e['payload'].get('stage','?')}"
         if e["type"]=="generator":s+=f" ×{e['payload']['count']} ({e['payload']['remaining']})"
         if e["payload"].get("initial"):s+=" · "+L("наблюдалось","observed")
         return s
