@@ -26,7 +26,7 @@ from localization import EN, language_of, translate
 import desktop_theme as theme
 from scripts.update_app import latest_release, validate_checkout
 
-VERSION = "0.8.4"
+VERSION = "0.8.5"
 ROOT = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
 
 def choose_home(root=ROOT):
@@ -717,10 +717,25 @@ def perk_search_choices(choices, query, role=None):
         key=lambda item:not any(v.startswith(key) for v in item[1]))]
 
 
+def bind_review_edit_shortcuts(entry):
+    def control(event):
+        action={"a":"select","c":"copy","v":"paste","x":"cut"}.get(event.keysym.lower())
+        if sys.platform=="win32":
+            action={65:"select",67:"copy",86:"paste",88:"cut"}.get(event.keycode,action)
+        if action=="select":
+            entry.selection_range(0,"end");entry.icursor("end")
+        elif action:
+            entry.event_generate({"copy":"<<Copy>>","paste":"<<Paste>>","cut":"<<Cut>>"}[action])
+        else:return None
+        return "break"
+    entry.bind("<Control-KeyPress>",control)
+
+
 def make_perk_picker(parent, var, choices, width, tk, ttk, no_matches="Нет совпадений", role=None):
     """Editable picker with a live list that does not take keyboard focus."""
     frame=ttk.Frame(parent)
-    entry=tk.Entry(frame,textvariable=var,width=width,font=("Segoe UI",10),relief="flat")
+    entry=tk.Entry(frame,textvariable=var,width=width,font=("Segoe UI",10),relief="flat",exportselection=False)
+    bind_review_edit_shortcuts(entry)
     entry.pack(side="left",fill="x",expand=True,ipady=3)
     state={"popup":None,"list":None,"matches":[],"selecting":False}
     choices=list(choices)
@@ -770,7 +785,7 @@ def make_perk_picker(parent, var, choices, width, tk, ttk, no_matches="Нет с
         for name in matches or [no_matches]:
             lb.insert("end",name)
         if matches:
-            selected=matches.index(var.get()) if all_choices and var.get() in matches else 0
+            selected=0
             lb.selection_set(selected);lb.activate(selected);lb.see(selected)
         lb.configure(height=min(9,max(1,len(matches))))
         popup.update_idletasks()
@@ -835,8 +850,6 @@ def make_perk_picker(parent, var, choices, width, tk, ttk, no_matches="Нет с
         return "break"
     entry.bind("<FocusIn>",focus_in)
     entry.bind("<FocusOut>",focus_out)
-    entry.bind("<Control-a>",select_all)
-    entry.bind("<Control-A>",select_all)
     entry.bind("<Down>",lambda e:move(1))
     entry.bind("<Up>",lambda e:move(-1))
     entry.bind("<Return>",accept)
@@ -1077,7 +1090,7 @@ def choose_perk_candidate(shape,frame):
     # Agreement between complementary views may identify a dim icon whose
     # closest alternatives are individually less separated.
     if not name and len(shape)>=2 and len(frame)>=2 and shape[0][0]==frame[0][0]:
-        if confident(shape,.90,.018) and confident(frame,.83,.008):
+        if confident(shape,.86,.018) and confident(frame,.80,.008):
             name=shape[0][0]
     return name
 
@@ -1198,20 +1211,12 @@ class PerkReferences:
             shape=sorted(best.items(),key=lambda p:(-p[1],p[0]))
             shape,frame=collapse_perk_rank(shape),collapse_perk_rank(frame)
             accepted=choose_perk_candidate(shape,frame)
-            # Include the strongest alternatives from both methods, even if
-            # neither was sufficiently confident for automatic acceptance.
+            # All recognized candidates are ordered by best similarity, not
+            # alphabetically after the first six. Never call these probabilities.
             candidates={}
-            for name,score in shape[:4]+frame[:4]:
+            for name,score in shape+frame:
                 candidates[name]=max(candidates.get(name,-1),score)
-            preferred=[]
-            if accepted:
-                preferred.append(accepted)
-            leaders=[r[0] for r in (shape,frame) if r]
-            for name,_ in sorted(leaders,key=lambda p:-p[1]):
-                if name not in preferred:
-                    preferred.append(name)
-            preferred+=sorted((name for name in candidates if name not in preferred),key=lambda n:(-candidates[n],n))
-            return accepted,[(name,candidates[name]) for name in preferred[:6]]
+            return accepted,sorted(candidates.items(),key=lambda p:(-p[1],p[0]))
         ranked=collapse_perk_rank(ranked)
         if not ranked:
             return None, []
@@ -1221,7 +1226,7 @@ class PerkReferences:
         margin=PERK_BUILTIN_MARGIN if self.builtin else PERK_MARGIN
         accepted=(len(ranked)>=2 and first[1]>=(threshold if len(ranked)>=10 else .96)
                   and first[1]-ranked[1][1]>=margin)
-        return (first[0] if accepted else None), ranked[:4]
+        return (first[0] if accepted else None), ranked
 
     def import_pack(self, location):
         """Read PNGs from a local folder or ZIP. Never extract into the game."""
@@ -3112,7 +3117,8 @@ def run_gui(cfg, store, *, preview_driver=None):
             fields={}
             edited=set()
             for j,(key,var,width) in enumerate((("character",c,14 if compact else 18),("nickname",n,14 if compact else 19),("score",s,8)),start=1):
-                entry=tk.Entry(grid,textvariable=var,width=width,font=("Segoe UI",10),relief="flat")
+                entry=tk.Entry(grid,textvariable=var,width=width,font=("Segoe UI",10),relief="flat",exportselection=False)
+                bind_review_edit_shortcuts(entry)
                 entry.grid(row=3*i+1,column=j,padx=4,ipady=3,sticky="ew")
                 fields[key]=entry
                 if j==2: nick_entries.append(entry)

@@ -71,7 +71,7 @@ class Player:
     box: tuple
 
 
-def pair_labels(lines, catalog, my_nick="", audit=None):
+def pair_labels(lines, catalog, my_nick="", audit=None, survivor=False):
     """Recognize known character headers and the smaller line immediately below."""
     headers = [(line, catalog.match(line.text)) for line in lines if line.confidence >= .72]
     headers = [(line, char) for line, char in headers if char]
@@ -79,7 +79,7 @@ def pair_labels(lines, catalog, my_nick="", audit=None):
     observations=[]
     for head, char in headers:
         h = head.box[3]-head.box[1]
-        if not .005 <= h <= .034 or not .12 <= head.center <= .82:
+        if not .005 <= h <= .034 or not .12 <= head.center <= (.92 if survivor else .82):
             continue
         choices = []
         for nick in lines:
@@ -193,13 +193,13 @@ class LobbyOCR:
         ready=self.read_control(image,(.74,.88,.91,.97))
         if key(ready) in {"play","играть","поискигры","searchingformatch"}:
             self.gate_reason="main_menu";return False,[]
-        if not killer_button(image):
+        killer=killer_button(image)
+        if not killer:
             # Public matchmaking uses a gray emblem when the countdown is
             # active. The visible killer name under Ready is an independent,
             # stronger role signal than the colour of the emblem.
             role=self.read_control(image,(.75,.95,.865,.99))
-            if key(role) not in catalog.killers:
-                return False,[]
+            killer=key(role) in catalog.killers
         # Controls are independently sampled. No search outside an identified lobby.
         quick=[self.read_control(image,(.045,.928,.115,.965)),ready]
         if any(key(x) in {"play","играть","поискигры","searchingformatch"} for x in quick):
@@ -212,6 +212,19 @@ class LobbyOCR:
             if not lobby_controls(control_text):
                 self.gate_reason="lobby_controls"
                 return False,[]
+        if not killer:
+            # Survivor names are above the characters, not in the killer's
+            # distant campsite. Require our own visible name before sending
+            # any other player's nickname.
+            lines=self.read_zone(image,(.29,.09,.94,.32),mask=True,scale=1.7)
+            observed=[]
+            players=pair_labels(lines,catalog,my_nick,observed,survivor=True)
+            if not my_nick or not any(o.state=="self" for o in observed):
+                self.gate_reason="survivor_identity"
+                return False,[]
+            if audit is not None:audit.extend(observed)
+            self.gate_reason="lobby"
+            return True,players
         self.gate_reason="lobby"
         zone=(.24,.28,.65,.67)
         lines=self.read_zone(image,zone,mask=True,scale=1.7)

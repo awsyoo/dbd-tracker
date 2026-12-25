@@ -41,13 +41,20 @@ class PublicLobbyTests(unittest.TestCase):
         self.assertEqual(ocr.gate_reason,"main_menu")
         ocr.read_zone.assert_not_called()
 
-    def test_role_gate_does_not_scan_names_in_survivor_lobby(self):
+    def test_survivor_lobby_requires_visible_own_name(self):
         ocr=LobbyOCR.__new__(LobbyOCR)
-        ocr.read_control=Mock(return_value="YUI KIMURA")
-        ocr.read_zone=Mock()
+        ocr.read_control=Mock(side_effect=["READY","","BACK"])
+        ocr.read_zone=Mock(return_value=labels("STEVE HARRINGTON","SelfPlayer",.825,.16)+
+                          labels("MEG THOMAS","OtherPlayer",.65,.22))
+        audit=[]
         with patch("lobby_streamers.killer_button",return_value=False):
-            self.assertEqual(ocr.scan(None,CAT,""),(False,[]))
-        ocr.read_zone.assert_not_called()
+            lobby,players=ocr.scan(None,CAT,"SelfPlayer",audit)
+        self.assertTrue(lobby)
+        self.assertEqual([p.nickname for p in players],["OtherPlayer"])
+        self.assertEqual([a.state for a in audit],["self","candidate"])
+        ocr.read_control=Mock(side_effect=["READY","","BACK"])
+        with patch("lobby_streamers.killer_button",return_value=False):
+            self.assertEqual(ocr.scan(None,CAT,"Missing"),(False,[]))
 
 
 class JournalTests(unittest.TestCase):

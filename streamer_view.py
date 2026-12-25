@@ -12,8 +12,8 @@ def open_streamers(parent,controller,language):
     page=ttk.Frame(parent,padding=(20,16))
     header=ttk.Frame(page);header.pack(fill="x",pady=(0,12))
     ttk.Label(header,text=tr("Стримеры Twitch","Twitch streamers"),style="Heading.TLabel").pack(anchor="w")
-    ttk.Label(header,text=tr("Отметки над выжившими в лобби убийцы.",
-        "Badges next to survivors in a killer lobby."),style="Muted.TLabel").pack(anchor="w",pady=(3,0))
+    ttk.Label(header,text=tr("Отметки над игроками в обоих типах лобби.",
+        "Badges next to players in both lobby types."),style="Muted.TLabel").pack(anchor="w",pady=(3,0))
     body=ttk.Frame(page);body.pack(fill="both",expand=True)
     journal=JournalPanel(body,language)
     journal.configure(width=340);journal.pack(side="right",fill="y",padx=(16,0));journal.pack_propagate(False)
@@ -90,8 +90,8 @@ def open_streamers(parent,controller,language):
     status_label.pack(anchor="w",fill="x",pady=(8,10));wraps.append(status_label)
     statuses={
         "disabled":tr("Выключено","Disabled"),
-        "waiting":tr("Ожидание лобби убийцы","Waiting for killer lobby"),
-        "lobby":tr("Лобби убийцы обнаружено","Killer lobby detected"),
+        "waiting":tr("Ожидание лобби","Waiting for lobby"),
+        "lobby":tr("Лобби обнаружено","Lobby detected"),
         "authorizing":tr("Подтверди подключение в браузере","Complete authorization in your browser"),
         "connected":tr("Twitch подключён","Twitch connected"),
         "connect":tr("Подключи Twitch","Connect Twitch"),

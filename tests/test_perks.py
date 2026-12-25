@@ -213,6 +213,19 @@ class PerkImageTests(unittest.TestCase):
         self.assertEqual(t.perk_search_choices(choices,""),choices)
         self.assertEqual(t.perk_search_choices(choices,"not a perk"),[])
 
+    def test_dim_model_consensus_and_complete_ranking(self):
+        from unittest.mock import patch
+        self.assertEqual(t.choose_perk_candidate([("Déjà Vu",.88),("Bond",.85)],
+                                                 [("Déjà Vu",.82),("Bond",.80)]),"Déjà Vu")
+        self.assertIsNone(t.choose_perk_candidate([("Resilience",.88),("Bond",.879)],
+                                                   [("Resilience",.82),("Bond",.819)]))
+        refs=t.PerkReferences()
+        shape=[("Resilience",.88),("Bond",.85),("Lithe",.80),("Déjà Vu",.79)]
+        frame=[("Déjà Vu",.92),("Bond",.87),("Lithe",.84),("Resilience",.81),("Adrenaline",.79)]
+        with patch.object(refs,"model_rank",side_effect=[shape,frame]):
+            _,ranked=refs.suggest(self.glyph(0),"survivor")
+        self.assertEqual([n for n,_ in ranked],["Déjà Vu","Resilience","Bond","Lithe","Adrenaline"])
+
     def test_model_consensus_and_disagreement(self):
         self.assertEqual(t.choose_perk_candidate([("Bond",.91),("Lithe",.89)],
                                                   [("Bond",.86),("Lithe",.84)]),"Bond")
