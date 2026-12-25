@@ -5,6 +5,9 @@ import desktop_theme as theme
 from timeline_catalog import GROUPS,event_group,event_label
 
 LABELS={
+ "deep_wound":("Глубокая рана","Deep wound"),"deep_wound_end":("Глубокая рана исчезла","Deep wound ended"),
+ "chase_start":("Начало погони","Chase started"),"chase_end":("Конец погони","Chase ended"),"chase_interval":("Погоня","Chase"),
+ "exit_ready":("Выходы доступны","Exit gates powered"),"gate_open":("Начало коллапса","Endgame collapse started"),
  "bot_present":("Обнаружена плашка BOT","BOT badge detected"),
  "injured":("Ранение","Injured"),"injured_interval":("Ранен","Injured"),"healed":("Исцеление","Healed"),
  "escaped":("Побег","Escaped"),"sacrificed":("Жертвоприношение","Sacrificed"),"generators_complete":("Все генераторы починены","All generators completed"),
@@ -17,7 +20,7 @@ LABELS={
  "hooked_interval":("На крюке","On hook"),"downed_interval":("На земле","Dying"),
  "carried_interval":("Переноска","Carried"),
 }
-COLORS={"injured":theme.UNCERTAIN_TEXT,"injured_interval":theme.UNCERTAIN_TEXT,"healed":theme.OK,"escaped":theme.OK,"sacrificed":theme.KILLER,"generators_complete":theme.OK,"hooked":"#A886DB","hooked_interval":"#A886DB","unhook":theme.OK,
+COLORS={"deep_wound":"#D9A34B","deep_wound_end":theme.OK,"chase_start":"#D9A34B","chase_end":theme.OK,"chase_interval":"#D9A34B","exit_ready":theme.OK,"gate_open":theme.KILLER,"injured":theme.UNCERTAIN_TEXT,"injured_interval":theme.UNCERTAIN_TEXT,"healed":theme.OK,"escaped":theme.OK,"sacrificed":theme.KILLER,"generators_complete":theme.OK,"hooked":"#A886DB","hooked_interval":"#A886DB","unhook":theme.OK,
         "generator":theme.OK,"downed":theme.KILLER,"downed_interval":theme.KILLER,
         "dead":"#E16A70","carried":"#D9A34B","carried_interval":"#D9A34B","score":"#E3BC78",
         "gap":"#E3BC78","recovered":theme.OK,"released":theme.OK}

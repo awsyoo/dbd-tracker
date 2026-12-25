@@ -62,11 +62,12 @@ SEMANTIC_GROUPS={
     "players":("disconnect_score",),
 }
 STATE_GROUPS={
-    "combat":("injured","downed","carried","released","free"),
+    "combat":("injured","downed","carried","released","free","deep_wound","deep_wound_end"),
+    "chase":("chase_start","chase_end","chase"),
     "hooks":("hooked","unhook"),
     "support":("healed","recovered"),
     "objectives":("generator","generators_complete"),
-    "endgame":("dead","escaped","sacrificed"),
+    "endgame":("dead","escaped","sacrificed","exit_ready","gate_open"),
     "players":("bot_present","disconnect"),
     "technical":("start","end","interrupted","gap","resume"),
 }
@@ -92,6 +93,11 @@ def notification_details(key):
         result["supplementary"]=True
     if result["group"]=="power":result["killer"]="THE LEGION"
     return result
+
+IGNORED_NOTIFICATIONS={"bleeding","gate open"}
+
+def ignored_event(event):
+    return event["type"]=="score" and canonical_notification(event["payload"].get("event","")) in IGNORED_NOTIFICATIONS
 
 def event_group(event):
     if event["type"]=="score":

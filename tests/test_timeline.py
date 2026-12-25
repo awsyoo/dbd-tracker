@@ -144,3 +144,45 @@ class TimelineTests(unittest.TestCase):
         self.sample(r,13,gen=0);self.sample(r,14,gen=0)
         self.assertIn("generators_complete",[e.type for e in r.events])
         self.assertNotIn("gate_open",[e.type for e in r.events])
+
+    def test_visible_flags_chase_and_deep_wound(self):
+        r=self.started();f=(False,)*4
+        for t in (13,14):self.sample(r,t,chases=f,deep_wounds=f)
+        for t in (15,16):self.sample(r,t,states=("free","injured","free","free"),
+                                      chases=(False,True,False,False),deep_wounds=(False,True,False,False))
+        # One disappearing arc does not end the chase.
+        self.sample(r,17,chases=f,deep_wounds=f)
+        self.sample(r,18,chases=(False,True,False,False),deep_wounds=(False,True,False,False))
+        for t in (19,20,21):self.sample(r,t,chases=f,deep_wounds=f)
+        self.assertEqual([(e.type,e.participant_id) for e in r.events if e.type in
+                          ("chase_start","chase_end","deep_wound","deep_wound_end")],
+                         [("deep_wound",1),("chase_start",1),("deep_wound_end",1),("chase_end",1)])
+        interval=next(e for e in r.events if e.type=="chase_interval")
+        self.assertTrue(interval.payload["complete"]);self.assertEqual(interval.duration_ms,4000)
+
+    def test_exit_and_collapse_are_independent(self):
+        r=self.started()
+        for t in (13,14):self.sample(r,t,gen=1,exit_ready=False,collapse=False)
+        for t in (15,16):self.sample(r,t,gen=None,exit_ready=True,collapse=False)
+        self.assertEqual(r.gen,0)
+        self.assertEqual([e.type for e in r.events].count("generators_complete"),1)
+        self.assertNotIn("gate_open",[e.type for e in r.events])
+        for t in (17,18,19):self.sample(r,t,gen=None,exit_ready=True,collapse=True)
+        self.assertEqual([e.type for e in r.events].count("gate_open"),1)
+        self.assertEqual([e.type for e in r.events].count("exit_ready"),1)
+        self.assertEqual(parse_scores([("BLEEDING +3",.99),("GATE OPEN +500",.99)]),())
+
+    def test_hud_features_file(self):
+        from timeline_hud import references,collapse_bar,deep_wound,gate_ready
+        from PIL import Image,ImageDraw
+        self.assertTrue({"free","injured","downed","carried","hooked","exit_ready"}.issubset(references()))
+        a=Image.new("RGB",(300,85),"#222222")
+        self.assertFalse(collapse_bar(a))
+        for color in ("#b0b0b0","#e22d19"):
+            b=a.copy();ImageDraw.Draw(b).line((0,42,299,42),fill=color,width=2)
+            self.assertTrue(collapse_bar(b))
+        a=Image.new("RGB",(112,18),"#222222")
+        self.assertFalse(deep_wound(a))
+        ImageDraw.Draw(a).rectangle((4,7,89,11),fill="#baac38")
+        self.assertTrue(deep_wound(a))
+        self.assertIsNone(gate_ready(Image.new("RGB",(60,60),"#222222")))

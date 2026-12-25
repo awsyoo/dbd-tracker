@@ -8,7 +8,7 @@ import sqlite3
 import time
 import unicodedata
 import uuid
-from timeline_catalog import canonical_notification, notification_details, event_group
+from timeline_catalog import canonical_notification, notification_details, event_group, IGNORED_NOTIFICATIONS, ignored_event
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS timeline_sessions(
@@ -49,6 +49,10 @@ class Observation:
     scores: tuple | None = None
     confidence: tuple = (0.,)*4
     bot_slots: tuple | None = None
+    deep_wounds: tuple = (None,)*4
+    chases: tuple = (None,)*4
+    exit_ready: bool | None = None
+    collapse: bool | None = None
 
 @dataclass
 class Event:
@@ -73,6 +77,7 @@ def parse_scores(lines):
         match=re.fullmatch(r"(.+?)(?:\s*\+\s*([0-9]{1,5})|\s+(MAX|МАКС\.?))",raw.strip(),re.I)
         if match and any(c.isalpha() for c in match[1]):
             label=match[1].strip()
+            if canonical_notification(label) in IGNORED_NOTIFICATIONS:continue
             result.append((name_key(label), raw, int(match[2]) if match[2] else None, bool(match[3]), confidence))
     return tuple(result)
 
@@ -86,6 +91,7 @@ class Recorder:
         self.names={}; self.score_visible={}; self.events=[]; self.status="idle"
         self.started_at=None; self.slot_seen=[None]*4
         self.bot_seen=set();self.bot_pending=set()
+        self.flags={};self.flag_pending={};self.flag_seen={};self.chase_started={};self.endgame_seen=set()
 
     def ms(self,now):
         return max(0,round((now-self.started)*1000))
@@ -105,6 +111,51 @@ class Recorder:
             self.emit(state+"_interval","state",start,slot,duration_ms=max(0,self.ms(now)-self.ms(start)),
                       confidence=confidence,payload={"complete":complete and known_start})
 
+    def close_chase(self,slot,now,complete):
+        if slot in self.chase_started:
+            start,known=self.chase_started.pop(slot)
+            self.emit("chase_interval","state",start,slot,duration_ms=max(0,self.ms(now)-self.ms(start)),
+                      confidence=.80,payload={"complete":complete and known})
+
+    def flags_observe(self,o):
+        for kind,values in (("deep_wound",o.deep_wounds),("chase",o.chases)):
+            for slot,value in enumerate(values):
+                key=(kind,slot);old=self.flags.get(key)
+                if value is None:
+                    self.flag_pending.pop(key,None)
+                    last=self.flag_seen.get(key)
+                    if last is not None and o.now-last>=3:
+                        if kind=="chase":self.close_chase(slot,last,False)
+                        self.flags.pop(key,None);self.flag_seen.pop(key,None)
+                    continue
+                self.flag_seen[key]=o.now
+                if value==old:self.flag_pending.pop(key,None);continue
+                prev=self.flag_pending.get(key)
+                count=prev[2]+1 if prev and prev[0]==value else 1
+                at=prev[1] if count>1 else o.now
+                self.flag_pending[key]=(value,at,count)
+                # A missed animated frame must not terminate a chase or deep wound.
+                if count<(2 if value or old is None else 3):continue
+                self.flags[key]=value;self.flag_pending.pop(key,None)
+                if value:
+                    self.emit("chase_start" if kind=="chase" else kind,"state",at,slot,confidence=.80,payload={"initial":old is None})
+                    if kind=="chase":self.chase_started[slot]=(at,old is False)
+                elif old is True:
+                    self.emit("chase_end" if kind=="chase" else "deep_wound_end","state",at,slot,confidence=.80)
+                    if kind=="chase":self.close_chase(slot,at,True)
+        for kind,value in (("exit_ready",o.exit_ready),("gate_open",o.collapse)):
+            if kind in self.endgame_seen:continue
+            key=(kind,None)
+            if value is not True:
+                self.flag_pending.pop(key,None)
+                if value is False:self.flags[key]=False
+                continue
+            prev=self.flag_pending.get(key)
+            if prev:
+                self.endgame_seen.add(kind);self.flag_pending.pop(key,None)
+                self.emit(kind,"global",prev[1],source="hud",confidence=.85,payload={"initial":self.flags.get(key) is not False})
+            else:self.flag_pending[key]=(True,o.now,1)
+
     def lose(self,now):
         if not self.id or self.status!="recording" or self.gap:return
         self.partial=True;self.gap=True
@@ -112,10 +163,13 @@ class Recorder:
         self.emit("gap","match",self.last,payload={"reason":"HUD unavailable"})
         self.stable=[None]*4;self.pending=[None]*4;self.slot_seen=[None]*4
         self.gen=None;self.gen_pending=None;self.score_visible={};self.bot_pending.clear()
+        for slot in list(self.chase_started):self.close_chase(slot,self.last,False)
+        self.flags.clear();self.flag_pending.clear();self.flag_seen.clear()
 
     def finish(self,now,confirmed=False):
         if not self.id or self.status!="recording":return
         for slot in list(self.intervals):self.close_interval(slot,self.last,False)
+        for slot in list(self.chase_started):self.close_chase(slot,self.last,False)
         self.partial=self.partial or not confirmed or self.gap
         self.emit("end" if confirmed else "interrupted","match",self.last)
         self.status="finished" if confirmed else "interrupted"
@@ -176,7 +230,8 @@ class Recorder:
                 self.emit(kind,"state",at,i,confidence=o.confidence[i],payload={"previous":old,"initial":old is None})
             if state in ("hooked","downed","carried","injured"):
                 self.intervals[i]=(state,at,o.confidence[i],old is not None)
-        n=o.generators
+        self.flags_observe(o)
+        n=0 if o.exit_ready is True else o.generators
         if isinstance(n,int) and 0<=n<=5:
             if n==self.gen:self.gen_pending=None
             elif self.gen_pending and self.gen_pending[0]==n:
@@ -192,6 +247,7 @@ class Recorder:
             current={}
             # Occurrence index preserves simultaneous identical messages.
             for key,raw,points,maxed,confidence in o.scores:
+                if canonical_notification(key) in IGNORED_NOTIFICATIONS:continue
                 token=(canonical_notification(key),points,maxed)
                 index=current.get(token,0);current[token]=index+1
                 identity=(*token,index)
@@ -270,7 +326,7 @@ class TimelineStore:
                          WHERE session_id=? ORDER BY id DESC LIMIT 500""",(session_id,))]
             feedback=[dict(event_id=e[0],timestamp_ms=e[1],verdict=e[2],note=e[3])
                       for e in db.execute("SELECT event_id,timestamp_ms,verdict,note FROM timeline_feedback WHERE session_id=? ORDER BY id",(session_id,))]
-            return dict(duration_ms=duration,status=status,partial=bool(partial),names=names,events=events,feedback=feedback)
+            return dict(duration_ms=duration,status=status,partial=bool(partial),names=names,events=[e for e in events if not ignored_event(e)],feedback=feedback)
 
     def add_feedback(self,session_id,timestamp_ms,verdict,note,event_id=None):
         if verdict not in ("correct","incorrect","missing"):raise ValueError("Invalid feedback")
@@ -291,11 +347,11 @@ class TimelineStore:
                          duration_ms=e[5],confidence=e[6],payload=json.loads(e[7]),raw_text=e[8])
                     for e in db.execute("""SELECT id,participant_id,type,category,timestamp_ms,duration_ms,
                     confidence,payload,raw_text FROM timeline_events WHERE session_id=? ORDER BY timestamp_ms,id""",(sid,))]
-            return dict(duration_ms=duration,status=status,partial=bool(partial),participants=json.loads(participants),events=events)
+            return dict(duration_ms=duration,status=status,partial=bool(partial),participants=json.loads(participants),events=[e for e in events if not ignored_event(e)])
 
 def metrics(data):
     """Confirmed aggregate values only. A missing event is not a measured zero."""
-    events=data["events"]
+    events=[e for e in data["events"] if not ignored_event(e)]
     totals={}
     for event in events:
         if event["duration_ms"] is not None and event["payload"].get("complete"):

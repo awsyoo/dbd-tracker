@@ -5,7 +5,8 @@ import sys
 import threading
 import time
 
-from hook_timers import builtin_references, classify_observation, core_box, observe_icon, suggested_profile
+from hook_timers import core_box, suggested_profile
+from timeline_hud import classify_state, deep_wound, chase_marker, gate_ready, collapse_bar
 from map_overlay import Ocr, detect_end, detect_map, region
 from timeline import Observation, Recorder, TimelineStore, parse_scores
 
@@ -21,23 +22,39 @@ def read_observation(now,rect,capture,ocr,profiles,recording=False,read_names=Fa
     """Shared screen-region recognition; capture() can read a saved frame."""
     l,t,r,b=rect;w=r-l;h=b-t
     choices=[]
-    refs=builtin_references()
     for p in profiles:
         centers=p.centres(rect)
-        boxes=[core_box(c) for c in centers]
-        group=(min(a[0] for a in boxes),min(a[1] for a in boxes),max(a[2] for a in boxes),max(a[3] for a in boxes))
+        x,y,d=centers[-1]
+        group=bounded(rect,(x-d*.68,centers[0][1]-d*.52,x+d*2.0,y+d*1.7))
         shot=capture(group)
-        states=[classify_observation(observe_icon(shot.crop((x-group[0],y-group[1],u-group[0],v-group[1]))),refs)
-                for x,y,u,v in boxes]
-        choices.append((sum(s is not None for s,c in states),sum(c for s,c in states if s is not None),centers,states,p))
-    _,_,centers,states,profile=max(choices,key=lambda c:c[:2])
+        def local(box):
+            a,b,c,e=box;return shot.crop(tuple(round(v) for v in (a-group[0],b-group[1],c-group[0],e-group[1])))
+        states=[classify_state(local(core_box(c))) for c in centers]
+        choices.append((sum(s is not None for s,c in states),sum(c for s,c in states if s is not None),centers,states,p,shot,group))
+    _,_,centers,states,profile,shot,group=max(choices,key=lambda c:c[:2])
+    def local(box):
+        a,b,c,e=box;return shot.crop(tuple(round(v) for v in (a-group[0],b-group[1],c-group[0],e-group[1])))
     count=sum(s is not None for s,c in states)
     x,y,d=centers[-1]
     gen=None;intro=None;end=False;names=(None,)*4;scores=None;bot_slots=None
+    deep=(None,)*4;chase=(None,)*4;ready=None;collapse=None
     diagnostic={"generator_ocr":None,"score_ocr":None,"recognized_slots":count}
     if count>=3 or (recording and count>=2):
-        lines=ocr.read(capture((x-d*.55,y+d*.65,x+d*1.6,y+d*1.65)))
-        diagnostic["generator_ocr"]=lines;gen=digit_count(lines)
+        ready=gate_ready(local((x+d*.45,y+d*.78,x+d*1.35,y+d*1.5)))
+        if ready is True:gen=0
+        else:
+            lines=ocr.read(local((x+d*.4,y+d*.65,x+d*1.05,y+d*1.65)))
+            diagnostic["generator_ocr"]=lines;gen=digit_count(lines)
+            if gen is None:
+                lines=ocr.read(local((x-d*.55,y+d*.65,x+d*1.6,y+d*1.65)))
+                diagnostic["generator_ocr"]=lines;gen=digit_count(lines)
+        deep=tuple(deep_wound(local((x+d*.76,y+d*.22,x+d*1.95,y+d*.47))) if state=="injured"
+                   else False if state is not None else None for (x,y,d),(state,_) in zip(centers,states))
+        chase=tuple(chase_marker(local((x-d*.66,y-d*.47,x+d*.66,y+d*.525))) if state in ("free","injured")
+                    else False if state is not None else None for (x,y,d),(state,_) in zip(centers,states))
+        if recording or ready is True:
+            collapse=collapse_bar(capture(bounded(rect,(l+w*.2266,t+h*.0104,l+w*.7695,t+h*.0694))))
+        diagnostic.update(deep_wound=deep,chase=chase,exit_ready=ready,collapse=collapse)
     if read_banner and not recording:
         intro=detect_map(ocr.read(capture(region(rect,"map"))))
     if read_end and (recording or count<3):
@@ -56,7 +73,7 @@ def read_observation(now,rect,capture,ocr,profiles,recording=False,read_names=Fa
     if valid and recording:
         lines=ocr.read(capture((l+w*.72,t+h*.02,l+w*.995,t+h*.36)))
         diagnostic["score_ocr"]=lines;scores=parse_scores(lines)
-    return Observation(now,valid,tuple(s for s,c in states),gen,intro,end,names,scores,tuple(c for s,c in states),bot_slots),profile,diagnostic
+    return Observation(now,valid,tuple(s for s,c in states),gen,intro,end,names,scores,tuple(c for s,c in states),bot_slots,deep,chase,ready,collapse),profile,diagnostic
 
 class TimelineController:
     def __init__(self,root,path,models,find_window,blocked,enabled,profiles,language):
