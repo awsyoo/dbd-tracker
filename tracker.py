@@ -26,7 +26,7 @@ from localization import EN, language_of, translate
 import desktop_theme as theme
 from scripts.update_app import latest_release, validate_checkout
 
-VERSION = "0.6.0"
+VERSION = "0.6.1"
 ROOT = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
 
 def choose_home(root=ROOT):

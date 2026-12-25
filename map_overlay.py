@@ -100,12 +100,30 @@ def fit_rect(rect, image_size, size, x, y):
 
 def region(rect, zone):
     x,y,r,b=rect;w,h=r-x,b-y
-    bounds=(.015,.68,.48,.96) if zone=="map" else (.76,.85,.99,.99)
+    bounds=(.015,.76,.68,.97) if zone=="map" else (.76,.85,.99,.99)
     return tuple(round(v) for v in (x+w*bounds[0],y+h*bounds[1],x+w*bounds[2],y+h*bounds[3]))
 
+def _ocr_map(text, *, fuzzy=True):
+    m=match_map(text,fuzzy=fuzzy)
+    if m:return m
+    # The RPD banner fades at the right edge, and WING may be read as
+    # WIN or WLNG. Require the full station name and the whole direction;
+    # never infer a wing from an incomplete direction or just the realm.
+    key=normalize(text)
+    for direction in ("east","west"):
+        if key in {"raccooncitypolicestation"+direction+suffix
+                   for suffix in ("","win","wln","wlng")}:
+            return BY_ID["rpd"+direction+"wing"]
+    return None
+
 def detect_map(lines):
+    # A long banner can be split into consecutive OCR boxes. Accept the
+    # joined text only when it exactly matches a known name or alias.
     matches={m.id for text,confidence in lines
-             if confidence>=.80 and (m:=match_map(text)) is not None}
+             if confidence>=.80 and (m:=_ocr_map(text)) is not None}
+    for (first,a),(second,b) in zip(lines,lines[1:]):
+        if min(a,b)>=.80 and (m:=_ocr_map(first+" "+second,fuzzy=False)):
+            matches.add(m.id)
     return next(iter(matches)) if len(matches)==1 else None
 
 def detect_end(lines):
@@ -123,7 +141,7 @@ class DetectionState:
             self.end_hits+=1;self.pending=None;self.hits=0
             if self.end_hits>=2:self.reset(now)
             return self.current
-        self.end_hits=0
+        if end is False:self.end_hits=0
         if now<self.cooldown:return self.current
         if not map_id:
             self.pending=None;self.hits=0;return self.current
@@ -156,7 +174,7 @@ class OverlayController:
         self.settings=OverlaySettings.load(self.path);self.library=MapLibrary(self.home/"maps")
         self.find_window=find_window;self.blocked=blocked;self.state=DetectionState()
         self.generation=0;self.results=queue.Queue();self.worker=None;self.timer=None;self.ocr=None;self.ocr_language=None
-        self.last_scan=0.;self.error="";self.game=None;self.window=None;self.preview_until=0.;self.manual=None
+        self.last_scan=0.;self.last_end_scan=0.;self.error="";self.game=None;self.window=None;self.preview_until=0.;self.manual=None
         self.listeners=[];self.closed=False;self.suspended=False
     def save(self):
         self.settings.save(self.path)
@@ -172,7 +190,8 @@ class OverlayController:
     def set_manual(self,map_id):
         if map_id not in BY_ID:return
         self.settings.selected=map_id;self.manual=map_id;self.state.current=map_id
-        self.generation+=1;self.save();self.notify()
+        self.state.pending=None;self.state.hits=0;self.state.end_hits=0;self.state.cooldown=0
+        self.last_scan=0.;self.generation+=1;self.save();self.notify()
     def finish_match(self):
         self.generation+=1;self.state.reset(time.monotonic());self.manual=None;self.preview_until=0
         if self.window:self.window.hide()
@@ -193,7 +212,7 @@ class OverlayController:
     def preview(self):
         self.preview_until=time.monotonic()+8
         self.notify()
-    def _scan(self,generation,rect,language,check_end,end_only=False):
+    def _scan(self,generation,rect,language,check_end):
         try:
             from PIL import ImageGrab
             if self.ocr is None or self.ocr_language!=language:
@@ -202,12 +221,11 @@ class OverlayController:
             if generation!=self.generation or self.blocked():return
             game=self.find_window()
             if game is None or game.bbox!=rect:return
-            lines=[]
-            if not end_only:
-                shot=ImageGrab.grab(bbox=region(rect,"map"),all_screens=True)
-                if generation!=self.generation or self.blocked() or self.find_window()!=game:return
-                lines=self.ocr.read(shot)
-            end=False
+            shot=ImageGrab.grab(bbox=region(rect,"map"),all_screens=True)
+            if generation!=self.generation or self.blocked() or self.find_window()!=game:return
+            lines=self.ocr.read(shot)
+            # None means not sampled, not a negative end-screen observation.
+            end=None
             if check_end:
                 if generation!=self.generation or self.blocked():return
                 game=self.find_window()
@@ -230,22 +248,24 @@ class OverlayController:
                 if not error:
                     old=self.state.current
                     self.state.observe(map_id,end,now)
-                    if self.state.current!=old:self.manual=None
+                    confirmed=(map_id is not None and self.state.current==map_id and
+                               self.state.pending==map_id and self.state.hits>=2)
+                    if self.state.current!=old or confirmed:self.manual=None
                 self.notify()
             if self.settings.enabled and not self.suspended and not self.blocked() and sys.platform=="win32":
                 self.game=self.find_window()
             else:self.game=None
-            if self.game and self.settings.automatic and not self.manual and not self.error:
-                interval=2.5 if self.state.current else .8
+            if self.game and self.settings.automatic and not self.error:
+                # Manual selection is a fallback, not a lock. Look for the next
+                # banner even when an earlier map is still visible.
+                seeking=(not self.state.current or self.manual is not None or
+                         (self.state.pending is not None and self.state.pending!=self.state.current))
+                interval=.8 if seeking else 1.25
                 if now-self.last_scan>=interval and (self.worker is None or not self.worker.is_alive()):
                     self.last_scan=now
-                    self.worker=threading.Thread(target=self._scan,args=(self.generation,self.game.bbox,self.settings.game_language,bool(self.state.current)),daemon=True)
-                    self.worker.start()
-            elif self.game and self.manual and self.settings.automatic and not self.error:
-                # Keep checking the end screen even when a map was selected manually.
-                if now-self.last_scan>=3 and (self.worker is None or not self.worker.is_alive()):
-                    self.last_scan=now
-                    self.worker=threading.Thread(target=self._scan,args=(self.generation,self.game.bbox,self.settings.game_language,True,True),daemon=True)
+                    check_end=bool(self.state.current) and now-self.last_end_scan>=2.5
+                    if check_end:self.last_end_scan=now
+                    self.worker=threading.Thread(target=self._scan,args=(self.generation,self.game.bbox,self.settings.game_language,check_end),daemon=True)
                     self.worker.start()
             current=self.state.current
             if now<self.preview_until:

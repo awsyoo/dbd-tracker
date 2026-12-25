@@ -24,6 +24,12 @@ class MapOverlayTests(unittest.TestCase):
         self.assertIsNone(detect_map([("Coal Tower",.99),("Blood Lodge",.98)]))
         self.assertIsNone(detect_map([("Coal Tower",.60)]))
         self.assertEqual(detect_map([("Coal Tower",.95)]),"coaltower")
+        self.assertEqual(detect_map([("RACCOON CITY POLICE STATION",.96),("EAST WING",.93),("RACCOON CITY",.95)]),"rpdeastwing")
+        self.assertEqual(detect_map([("RACCOON CITY POLICE STATION WEST WING",.96),("RACCOON CITY",.95)]),"rpdwestwing")
+        self.assertIsNone(detect_map([("RACCOON CITY POLICE STATION",.98),("WING",.98)]))
+        self.assertEqual(detect_map([("RACCOON CITY POLICE STATION EAST WIN",.95)]),"rpdeastwing")
+        self.assertEqual(detect_map([("RACCOON CITY POLICE STATION WEST WLNG",.95)]),"rpdwestwing")
+        self.assertIsNone(detect_map([("RACCOON CITY POLICE STATION EAS",.98)]))
         self.assertFalse(detect_end([("Continue",.5)]))
         self.assertTrue(detect_end([("CONTINUE",.99)]))
     def test_classic_index_uses_only_matching_public_images(self):
@@ -67,6 +73,48 @@ class MapOverlayTests(unittest.TestCase):
         self.assertIsNone(state.observe("coaltower",False,5))
         self.assertIsNone(state.observe("coaltower",False,10))
         self.assertEqual(state.observe("coaltower",False,11),"coaltower")
+    def test_manual_selection_does_not_lock_out_auto_detection(self):
+        with tempfile.TemporaryDirectory() as d:
+            game=Mock(bbox=(0,0,2048,1148))
+            c=OverlayController(Mock(),Path(d),lambda:game)
+            c.settings.enabled=True
+            c.set_manual("gasheaven")
+            self.assertEqual(c.state.current,"gasheaven")
+            with patch("map_overlay.sys.platform","win32"), patch("map_overlay.threading.Thread") as thread:
+                thread.return_value.is_alive.return_value=False
+                c.tick()
+                # The worker now reads the map banner, even after manual selection.
+                thread.assert_called_once()
+                self.assertEqual(thread.call_args.kwargs["args"][:3],(c.generation,game.bbox,"en"))
+                self.assertEqual(len(thread.call_args.kwargs["args"]),4)
+                # The first new observation does not replace a map prematurely.
+                c.results.put((c.generation,"rpdeastwing",None,""))
+                c.tick()
+                self.assertEqual(c.state.current,"gasheaven")
+                c.results.put((c.generation,"rpdeastwing",False,""))
+                c.tick()
+                self.assertEqual(c.state.current,"rpdeastwing")
+                self.assertIsNone(c.manual)
+                # Disabling automatic detection really does stop subsequent reads.
+                c.settings.automatic=False
+                c.last_scan=0
+                thread.reset_mock()
+                c.tick()
+                thread.assert_not_called()
+            c.close()
+
+    def test_end_screen_confirmation_ignores_unsampled_frames(self):
+        state=DetectionState()
+        state.current="gasheaven"
+        state.observe(None,True,1)
+        state.observe(None,None,2)
+        self.assertEqual(state.end_hits,1)
+        self.assertIsNone(state.observe(None,True,3))
+        state.current="gasheaven"
+        state.observe(None,True,10)
+        state.observe(None,False,11)
+        self.assertEqual(state.observe(None,True,12),"gasheaven")
+
     def test_private_import_and_settings(self):
         with tempfile.TemporaryDirectory() as d:
             base=Path(d);library=MapLibrary(base/"private"/"maps")
@@ -84,6 +132,9 @@ class MapOverlayTests(unittest.TestCase):
             path.write_text('{"opacity":1000,"size":-1,"enabled":"false","selected":"not a map"}')
             self.assertEqual(OverlaySettings.load(path),OverlaySettings())
     def test_position_negative_monitor_and_crop(self):
+        crop=region((0,0,2048,1148),"map")
+        self.assertLess(crop[0],80);self.assertGreater(crop[2],945)
+        self.assertLess(crop[1],958);self.assertGreater(crop[3],1030)
         rect=(-2560,0,0,1440)
         x,y,w,h=fit_rect(rect,(400,200),25,1,1)
         self.assertEqual((x,y,w,h),(-640,1120,640,320))
