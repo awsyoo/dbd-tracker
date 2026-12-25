@@ -1,0 +1,69 @@
+"""Command discovery and native single-window workspace regressions."""
+import os
+import sys
+import unittest
+from unittest.mock import Mock
+from desktop_shell import Command, search_commands, Workspace
+import desktop_theme as theme
+
+
+class WorkspaceSearchTests(unittest.TestCase):
+    def test_search_is_case_insensitive_and_accepts_aliases(self):
+        commands = [
+            Command("history", "История матчей", Mock(), ("Match history", "matches")),
+            Command("perks", "Перки и билды", Mock(), ("Perks & builds",)),
+        ]
+        self.assertEqual(search_commands(commands, "MATCH hist"), commands[:1])
+        self.assertEqual(search_commands(commands, "ПЕРКИ"), commands[1:])
+        self.assertEqual(search_commands(commands, "nonexistent"), [])
+        self.assertEqual(search_commands(commands, " "), commands)
+
+    @unittest.skipUnless(sys.platform == "win32" or os.environ.get("DISPLAY"), "Requires desktop")
+    def test_sidebar_switch_and_command_palette(self):
+        import tkinter as tk
+        from tkinter import ttk
+        root = tk.Tk()
+        try:
+            theme.apply_theme(root)
+            root.geometry("1024x650")
+            status = tk.StringVar(value="Ready")
+            allowed = [True]
+            ws = Workspace(root, lambda s: s, "", "0.5.0", status, tk.StringVar(), lambda: allowed[0])
+            first = ttk.Frame(ws.content)
+            second = ttk.Frame(ws.content)
+            value = tk.StringVar(value="persistent")
+            ttk.Entry(first, textvariable=value).pack()
+            ws.add_nav("overview", "Overview", lambda: ws.show("overview", first), shortcut="Ctrl+1")
+            ws.add_nav("history", "History", lambda: ws.show("history", second), ("История",), "Ctrl+2")
+            ws.nav["overview"][0].invoke()
+            root.update()
+            self.assertTrue(first.winfo_ismapped())
+            ws.nav["history"][0].invoke()
+            root.update()
+            self.assertFalse(first.winfo_ismapped())
+            self.assertTrue(second.winfo_ismapped())
+            ws.nav["overview"][0].invoke()
+            root.update()
+            self.assertEqual(value.get(), "persistent")
+            ws.open_palette()
+            pop = ws.palette
+            root.update()
+            frame = pop.winfo_children()[0]
+            entry = next(w for w in frame.winfo_children() if isinstance(w, ttk.Entry))
+            entry.insert(0, "История")
+            root.update()
+            tree = next(w for child in frame.winfo_children() for w in child.winfo_children() if isinstance(w, ttk.Treeview))
+            self.assertEqual(len(tree.get_children()), 1)
+            self.assertEqual(tree.item("0", "values")[0], "History")
+            entry.focus_force()
+            root.update()
+            entry.event_generate("<Return>")
+            root.update()
+            self.assertEqual(ws.active, "history")
+            self.assertIsNone(ws.palette)
+            self.assertEqual(len([w for w in ws.pages.values() if w.winfo_ismapped()]), 1)
+            allowed[0] = False
+            ws.open_palette()
+            self.assertIsNone(ws.palette)
+        finally:
+            root.destroy()

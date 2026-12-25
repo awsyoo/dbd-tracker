@@ -26,7 +26,7 @@ from localization import EN, language_of, translate
 import desktop_theme as theme
 from scripts.update_app import latest_release, validate_checkout
 
-VERSION = "0.4.11"
+VERSION = "0.5.0"
 ROOT = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
 
 def choose_home(root=ROOT):
@@ -721,7 +721,7 @@ def make_perk_picker(parent, var, choices, width, tk, ttk, no_matches="Нет с
     """Editable picker with a live list that does not take keyboard focus."""
     frame=ttk.Frame(parent)
     entry=tk.Entry(frame,textvariable=var,width=width,font=("Segoe UI",10),relief="flat")
-    entry.pack(side="left",fill="x",expand=True)
+    entry.pack(side="left",fill="x",expand=True,ipady=3)
     state={"popup":None,"list":None,"matches":[],"selecting":False}
     choices=list(choices)
     def close():
@@ -2683,9 +2683,9 @@ def run_gui(cfg, store, *, preview_driver=None):
     try:root.iconbitmap(default=str(ROOT/"assets"/"logo.ico"))
     except tk.TclError:pass
     root._logo=logo
-    root.geometry(f"{min(900,root.winfo_screenwidth()-40)}x{min(490,root.winfo_screenheight()-80)}")
+    root.geometry(f"{min(1260,root.winfo_screenwidth()-40)}x{min(800,root.winfo_screenheight()-80)}")
     root.title(f"DBD Tracker {VERSION}")
-    root.minsize(min(760,root.winfo_screenwidth()-50),min(455,root.winfo_screenheight()-90))
+    root.minsize(min(1000,root.winfo_screenwidth()-50),min(630,root.winfo_screenheight()-90))
     root.resizable(True,True)
     if not cfg.get("my_nickname"):
         root.withdraw()
@@ -2703,37 +2703,34 @@ def run_gui(cfg, store, *, preview_driver=None):
     players_window=None
     perk_window=None
     characters_window=None
+    overview_window=None
+    history_window=None
     status=tk.StringVar(value=L("Готов к записи. Распознавание выполняется локально."))
-    localized_widgets=[]
-    def localized(widget,text):
-        localized_widgets.append((widget,text));widget.configure(text=L(text));return widget
     update_tag=None
     update_checking=False
     pending_update=None
     def ref_text():
-        return L("Перки: {count} эталонов; импорт необязателен.").format(count=PerkReferences().count())
-    # Main workspace: brand on the left, one clear task and its status on the right.
-    shell=ttk.Frame(root,padding=(24,20));shell.pack(fill="both",expand=True)
-    header=ttk.Frame(shell);header.pack(fill="x")
-    ttk.Label(header,text="DBD Tracker",font=("Segoe UI",14,"bold")).pack(side="left")
-    ttk.Label(header,text=f"v{VERSION}",style="Muted.TLabel").pack(side="right")
-    ttk.Separator(shell).pack(fill="x",pady=(12,14))
-    workspace=ttk.Frame(shell);workspace.pack(fill="both",expand=True)
-    banner=Image.open(ROOT/"assets"/"brand-banner.webp").convert("RGB")
-    banner.thumbnail((340,228),Image.Resampling.LANCZOS)
-    root._banner=ImageTk.PhotoImage(banner)
-    ttk.Label(workspace,image=root._banner).pack(side="left",anchor="center",padx=(0,22))
-    task=ttk.Frame(workspace);task.pack(side="left",fill="both",expand=True)
-    localized(ttk.Label(task,style="Heading.TLabel"),"Запись матча").pack(anchor="w",pady=(5,12))
-    shortcut=ttk.Frame(task);shortcut.pack(fill="x",pady=(0,12))
-    tk.Label(shortcut,text="F9",font=("Segoe UI",20,"bold"),bg=theme.FIELD,fg=theme.TEXT,
-             padx=14,pady=6,highlightthickness=1,highlightbackground=theme.BORDER).pack(side="left",padx=(0,12))
-    localized(ttk.Label(shortcut,wraplength=270,justify="left"),"Нажми F9 на итоговом экране матча.").pack(side="left",fill="x",expand=True)
-    ttk.Label(task,textvariable=status,wraplength=390,justify="left",style="Muted.TLabel").pack(anchor="w",fill="x",pady=(0,10))
-    ttk.Separator(shell).pack(fill="x",pady=(14,10))
-    buttons=ttk.Frame(shell);buttons.pack(fill="x")
-    statusline=ttk.Frame(shell);statusline.pack(fill="x",pady=(10,0))
-    localized(ttk.Button(buttons,style="Toolbar.TButton",command=lambda:os.startfile(str(DATA))),"Открыть CSV").pack(side="left",padx=5)
+        return L("Эталонов перков: {count}").format(count=PerkReferences().count())
+    ref_status=tk.StringVar(value=ref_text())
+    from desktop_shell import Workspace,open_overview
+    root._nav_logo=ImageTk.PhotoImage(Image.open(ROOT/"assets"/"logo.png").resize((32,32),Image.Resampling.LANCZOS))
+    workspace=Workspace(root,L,root._nav_logo,VERSION,status,ref_status,lambda:not busy.is_set() and root.grab_current() is None)
+    root._workspace=workspace
+    def open_overview_page():
+        nonlocal overview_window
+        if overview_window is None or not overview_window.winfo_exists():
+            lang=language_of(cfg)
+            overview_window=open_overview(workspace.content,store.list_matches,lang,lambda v:character_display_name(v,lang),local_datetime,history_outcome,open_history,edit_player_match)
+        else:overview_window.refresh_overview()
+        workspace.show("overview",overview_window)
+    def refresh_overview():
+        if overview_window is not None and overview_window.winfo_exists():
+            try:overview_window.refresh_overview()
+            except (sqlite3.Error,tk.TclError):pass
+    def refresh_history():
+        if history_window is not None and history_window.winfo_exists():
+            try:history_window.refresh_history()
+            except (sqlite3.Error,tk.TclError):pass
     def edit_settings():
         nonlocal reader
         if busy.is_set():
@@ -2746,7 +2743,7 @@ def run_gui(cfg, store, *, preview_driver=None):
             if changed:
                 cfg.clear();cfg.update(changed)
                 reader=None
-                for widget,label in localized_widgets: widget.configure(text=L(label))
+                workspace.relocalize()
                 ref_status.set(ref_text())
                 status.set(L("Настройки сохранены. Можно продолжать играть."))
         finally:
@@ -2756,11 +2753,13 @@ def run_gui(cfg, store, *, preview_driver=None):
             if players_window is not None and players_window.winfo_exists():players_window.destroy()
             if perk_window is not None and perk_window.winfo_exists():perk_window.destroy()
             if characters_window is not None and characters_window.winfo_exists():characters_window.destroy()
+            if overview_window is not None and overview_window.winfo_exists():overview_window.destroy()
+            if history_window is not None and history_window.winfo_exists():history_window.destroy()
+            open_overview_page()
             if cfg.get("auto_sync_google",False):manual_sync()
             else:
                 try:store.export(DATA,language_of(cfg))
                 except (OSError,sqlite3.Error) as exc:status.set(L("CSV не обновлён: ")+str(exc))
-    localized(ttk.Button(buttons,style="Toolbar.TButton",command=edit_settings),"Настройки").pack(side="left",padx=5)
     def reference_import():
         nonlocal reader
         if busy.is_set():return
@@ -2776,14 +2775,11 @@ def run_gui(cfg, store, *, preview_driver=None):
             added,unmapped=refs.import_pack(location)
             reader=None
             status.set(L("Эталонов перков: {count}; добавлено вариантов: {added}. Не сопоставлено файлов: {unmapped}.").format(count=refs.count(),added=added,unmapped=unmapped))
-            ref_status.set(L("Перки: {count} эталонов.").format(count=refs.count()))
+            ref_status.set(L("Эталонов перков: {count}").format(count=refs.count()))
         except Exception as exc:
             status.set(L("Ошибка импорта эталонов: ")+L(str(exc)))
         finally:
             busy.clear()
-    localized(ttk.Button(buttons,style="Toolbar.TButton",command=reference_import),"Эталоны перков").pack(side="left",padx=5)
-    ref_status=tk.StringVar(value=ref_text())
-    ttk.Label(statusline,textvariable=ref_status,style="Muted.TLabel",wraplength=660).pack(side="left")
     def beep(success):
         try:
             import winsound
@@ -2797,10 +2793,11 @@ def run_gui(cfg, store, *, preview_driver=None):
     def open_personal_stats():
         nonlocal stats_window
         if stats_window is not None and stats_window.winfo_exists():
-            refresh_personal_stats();stats_window.deiconify();stats_window.lift();return
+            refresh_personal_stats();workspace.show("statistics",stats_window);return
         from statistics_view import open_dashboard
         try:
-            stats_window=open_dashboard(root,store.list_matches,language_of(cfg))
+            stats_window=open_dashboard(workspace.content,store.list_matches,language_of(cfg),embedded=True)
+            workspace.show("statistics",stats_window)
         except (sqlite3.Error,tk.TclError) as exc:
             messagebox.showerror("DBD Tracker",L("Не удалось открыть статистику: ")+str(exc),parent=root)
     def refresh_players():
@@ -2817,11 +2814,12 @@ def run_gui(cfg, store, *, preview_driver=None):
         def saved():
             try:
                 store.export(DATA,language_of(cfg))
+                status.set(L("Изменения сохранены локально."))
             except (OSError,sqlite3.Error) as exc:
                 status.set(L("CSV не обновлён: ")+str(exc))
             finally:
                 closed()
-                refresh_personal_stats();refresh_players();refresh_perk_analysis();refresh_characters()
+                refresh_personal_stats();refresh_players();refresh_perk_analysis();refresh_characters();refresh_overview();refresh_history()
         try:
             m,rows=store.load_match(mid,cfg["my_nickname"])
             review(None,rows,history={"window":parent,"id":mid,"date":local_datetime(m.date),"saved":saved,"closed":closed})
@@ -2831,14 +2829,15 @@ def run_gui(cfg, store, *, preview_driver=None):
     def open_players_window():
         nonlocal players_window
         if players_window is not None and players_window.winfo_exists():
-            refresh_players();players_window.deiconify();players_window.lift();return
+            refresh_players();workspace.show("players",players_window);return
         from players_view import open_players
         lang=language_of(cfg)
         def player_perks(e):
             values=decode_perks(e.perks_json,e.role)
             return [L("Не записан")]*4 if not values else [L("Не распознан") if v is None else L("Нет перка") if v=="" else perk_display_name(v,lang) for v in values]
         try:
-            players_window=open_players(root,store.player_history,lang,lambda v:character_display_name(v,lang),local_datetime,player_perks,edit_player_match)
+            players_window=open_players(workspace.content,store.player_history,lang,lambda v:character_display_name(v,lang),local_datetime,player_perks,edit_player_match,embedded=True)
+            workspace.show("players",players_window)
         except (sqlite3.Error,tk.TclError) as exc:
             messagebox.showerror("DBD Tracker",L("Не удалось открыть игроков: ")+str(exc),parent=root)
     def refresh_perk_analysis():
@@ -2848,11 +2847,12 @@ def run_gui(cfg, store, *, preview_driver=None):
     def open_perk_window():
         nonlocal perk_window
         if perk_window is not None and perk_window.winfo_exists():
-            refresh_perk_analysis();perk_window.deiconify();perk_window.lift();return
+            refresh_perk_analysis();workspace.show("perks",perk_window);return
         from perk_analysis_view import open_perk_analysis
         lang=language_of(cfg)
         try:
-            perk_window=open_perk_analysis(root,store.perk_observations,lang,lambda n:perk_display_name(n,lang),perk_search_choices)
+            perk_window=open_perk_analysis(workspace.content,store.perk_observations,lang,lambda n:perk_display_name(n,lang),perk_search_choices,embedded=True)
+            workspace.show("perks",perk_window)
         except (sqlite3.Error,tk.TclError) as exc:
             messagebox.showerror("DBD Tracker",L("Не удалось открыть перки и билды: ")+str(exc),parent=root)
     def refresh_characters():
@@ -2862,20 +2862,21 @@ def run_gui(cfg, store, *, preview_driver=None):
     def open_characters_window():
         nonlocal characters_window
         if characters_window is not None and characters_window.winfo_exists():
-            refresh_characters();characters_window.deiconify();characters_window.lift();return
+            refresh_characters();workspace.show("characters",characters_window);return
         from character_view import open_characters
         lang=language_of(cfg)
         def search_character(name,query):
             q=char_key(query)
             return bool(q and name and any(q in char_key(term) for term in history_search_terms(name)))
         try:
-            characters_window=open_characters(root,store.perk_observations,CHARACTERS,lang,
-                  lambda n:character_display_name(n,lang),search_character,lambda n:perk_display_name(n,lang),local_datetime,edit_player_match)
+            characters_window=open_characters(workspace.content,store.perk_observations,CHARACTERS,lang,
+                  lambda n:character_display_name(n,lang),search_character,lambda n:perk_display_name(n,lang),local_datetime,edit_player_match,embedded=True)
+            workspace.show("characters",characters_window)
         except (sqlite3.Error,tk.TclError) as exc:
             messagebox.showerror("DBD Tracker",L("Не удалось открыть персонажей: ")+str(exc),parent=root)
     def finish(msg, ok=True):
         status.set(msg);busy.clear()
-        refresh_personal_stats();refresh_players();refresh_perk_analysis();refresh_characters()
+        refresh_personal_stats();refresh_players();refresh_perk_analysis();refresh_characters();refresh_overview();refresh_history()
         beep(ok)
     def sync_worker(prefix=""):
         try:
@@ -2888,7 +2889,6 @@ def run_gui(cfg, store, *, preview_driver=None):
         if not busy.is_set():
             busy.set();status.set(L("Синхронизация..."))
             threading.Thread(target=sync_worker,daemon=True).start()
-    localized(ttk.Button(buttons,style="Toolbar.TButton",command=manual_sync),"Google Sheets").pack(side="left",padx=5)
     def check_updates(manual=False):
         nonlocal update_checking
         if update_checking or (manual and busy.is_set()):
@@ -2907,7 +2907,6 @@ def run_gui(cfg, store, *, preview_driver=None):
             except Exception as exc:
                 events.put(("update",None,str(exc),manual))
         threading.Thread(target=worker,daemon=True).start()
-    localized(ttk.Button(buttons,style="Toolbar.TButton",command=lambda:check_updates(True)),"Обновления").pack(side="left",padx=5)
     def offer_update():
         nonlocal update_tag,pending_update
         if pending_update is None or busy.is_set():
@@ -3027,7 +3026,7 @@ def run_gui(cfg, store, *, preview_driver=None):
             elif y+h>canvas.winfo_height():
                 canvas.yview_moveto(max(0,(canvas.canvasy(0)+y+h-canvas.winfo_height()+8)/max(1,region[3])))
         win.bind("<FocusIn>",reveal_field,add="+")
-        for j,t in enumerate(("Участник" if editing_history else "Фрагмент","Персонаж","Ник","Очки","Исход","Статус","Примечание")):
+        for j,t in enumerate(("Участник" if text_only else "Фрагмент","Персонаж","Ник","Очки","Исход","Статус","Примечание")):
             grid.columnconfigure(j,weight=(2 if j in (1,2) else 1))
             ttk.Label(grid,text=L(t),style="Column.TLabel").grid(row=0,column=j,sticky="w",padx=5,pady=(0,7))
         vals=[]; photos=[]; nick_entries=[]; perk_vars=[]; refresh_rows=[]; first_warning=[]
@@ -3040,10 +3039,10 @@ def run_gui(cfg, store, *, preview_driver=None):
                 tk.Frame(grid,height=2 if r.role=="killer" else 1,bg=theme.KILLER if r.role=="killer" else theme.LINE).grid(row=3*i,column=0,columnspan=7,sticky="ew",pady=(5,5))
             if text_only:
                 # Stored history has no original screenshot; display role instead.
-                fragment=tk.Frame(grid,width=225 if compact else 280,height=32,bg=theme.SURFACE)
+                fragment=tk.Frame(grid,width=130 if compact else 145,height=32,bg=theme.SURFACE)
                 fragment.grid(row=3*i+1,column=0,pady=(5,2),padx=4)
                 fragment.pack_propagate(False)
-                tk.Label(fragment,text=(L(ROLES.get(r.role,"Не определена")) if editing_history else f"{character_display_name(r.character,language_of(cfg))}   {r.nickname}"),bg=theme.SURFACE,fg=theme.KILLER if r.role=="killer" else theme.SURVIVOR,font=("Segoe UI",9,"bold"),anchor="w",padx=8).pack(fill="both",expand=True)
+                tk.Label(fragment,text=(L(ROLES.get(r.role,"Не определена"))+((" · "+L("Я")) if r.status=="self" else "")),bg=theme.SURFACE,fg=theme.KILLER if r.role=="killer" else theme.SURVIVOR,font=("Segoe UI",9,"bold"),anchor="w",padx=8).pack(fill="both",expand=True)
             else:
                 p=ImageTk.PhotoImage(im.crop((215,y-19,700,y+19)).resize((225 if compact else 280,32)))
                 photos.append(p);ttk.Label(grid,image=p).grid(row=3*i+1,column=0,pady=(5,2),padx=4)
@@ -3054,7 +3053,7 @@ def run_gui(cfg, store, *, preview_driver=None):
             edited=set()
             for j,(key,var,width) in enumerate((("character",c,14 if compact else 18),("nickname",n,14 if compact else 19),("score",s,8)),start=1):
                 entry=tk.Entry(grid,textvariable=var,width=width,font=("Segoe UI",10),relief="flat")
-                entry.grid(row=3*i+1,column=j,padx=4,sticky="ew")
+                entry.grid(row=3*i+1,column=j,padx=4,ipady=3,sticky="ew")
                 fields[key]=entry
                 if j==2: nick_entries.append(entry)
             wrappers={}
@@ -3213,25 +3212,11 @@ def run_gui(cfg, store, *, preview_driver=None):
             review(None,demo_match(cfg["my_nickname"]),demo=True)
         except Exception as exc:
             finish(L("Ошибка открытия тестового матча: ")+str(exc),False)
-    # Local history is the main destination; the demo remains a secondary action.
-    task_actions=ttk.Frame(task);task_actions.pack(anchor="w",pady=(3,0))
-    localized(ttk.Button(task_actions,command=open_personal_stats,style="Accent.TButton"),"Моя статистика").grid(row=0,column=0,sticky="w",padx=(0,8))
-    localized(ttk.Button(task_actions,command=lambda:open_history()),"История матчей").grid(row=0,column=1,sticky="w")
-    localized(ttk.Button(task_actions,command=open_players_window),"Игроки").grid(row=1,column=0,sticky="w",pady=(7,0),padx=(0,8))
-    localized(ttk.Button(task_actions,command=open_perk_window),"Перки и билды").grid(row=1,column=1,sticky="w",pady=(7,0))
-    localized(ttk.Button(task_actions,command=open_characters_window),"Персонажи").grid(row=2,column=0,sticky="w",pady=(7,0),padx=(0,8))
-    localized(ttk.Button(task_actions,command=open_demo,style="Toolbar.TButton"),"Тестовый матч").grid(row=2,column=1,sticky="w",pady=(7,0))
     def open_history():
-        if busy.is_set():
-            messagebox.showinfo("DBD Tracker",L("Дождись завершения текущей операции."),parent=root)
-            return
-        busy.set()
-        win=tk.Toplevel(root)
-        win.title(L("DBD Tracker · История матчей"))
-        win.configure(bg=theme.BG)
-        win.geometry(f"{min(1040,win.winfo_screenwidth()-40)}x{min(680,win.winfo_screenheight()-90)}")
-        win.minsize(min(740,win.winfo_screenwidth()-60),min(430,win.winfo_screenheight()-100))
-        win.transient(root);theme.dark_titlebar(win)
+        nonlocal history_window
+        if history_window is not None and history_window.winfo_exists():
+            refresh_history();workspace.show("history",history_window);return
+        win=theme.page_window(workspace.content,L("DBD Tracker · История матчей"),(1040,680),(740,430),True)
         layout=ttk.Frame(win,padding=20);layout.pack(fill="both",expand=True)
         header=ttk.Frame(layout);header.pack(fill="x")
         ttk.Label(header,text=L("История матчей"),style="Heading.TLabel").pack(side="left")
@@ -3318,39 +3303,56 @@ def run_gui(cfg, store, *, preview_driver=None):
             try:store.export(DATA,language_of(cfg))
             except (OSError,sqlite3.Error) as exc:notice+=" "+L("CSV не обновлён: ")+str(exc)
             refresh(preferred=mid)
-            refresh_personal_stats();refresh_players();refresh_perk_analysis();refresh_characters()
+            refresh_personal_stats();refresh_players();refresh_perk_analysis();refresh_characters();refresh_overview();refresh_history()
             message.set(notice)
         def edit(event=None):
             mid=selection()
-            if mid is None:return
-            try:m,rows=store.load_match(mid,cfg["my_nickname"])
-            except (ValueError,sqlite3.Error) as exc:
-                messagebox.showerror("DBD Tracker",L(str(exc)),parent=win);return
-            def closed():
-                win.grab_set();win.lift();tree.focus_set()
-            def saved():
-                updated(mid,L("Изменения сохранены локально."));closed()
-            review(None,rows,history={"window":win,"id":mid,"date":local_datetime(m.date),"saved":saved,"closed":closed})
+            if mid is not None:edit_player_match(mid,win)
         def delete(event=None):
             mid=selection()
             if mid is None:return
-            if not messagebox.askyesno(L("Удалить матч"),L("Удалить матч №{id} и всех его участников из локальной истории? Это действие нельзя отменить. При следующей синхронизации Google Sheets запись также исчезнет, если история не пуста.").format(id=mid),parent=win):return
-            try:store.delete_match(mid)
+            if busy.is_set():
+                messagebox.showinfo("DBD Tracker",L("Дождись завершения текущей операции."),parent=win);return
+            busy.set()
+            try:
+                if not messagebox.askyesno(L("Удалить матч"),L("Удалить матч №{id} и всех его участников из локальной истории? Это действие нельзя отменить. При следующей синхронизации Google Sheets запись также исчезнет, если история не пуста.").format(id=mid),parent=win):return
+                store.delete_match(mid)
+                updated(mid,L("Матч удалён из локальной истории."))
             except (ValueError,sqlite3.Error) as exc:
-                messagebox.showerror("DBD Tracker",L(str(exc)),parent=win);return
-            updated(mid,L("Матч удалён из локальной истории."))
-        def close():
-            if state["after"] is not None:win.after_cancel(state["after"])
-            win.destroy();busy.clear();status.set(L("Готов к записи. Распознавание выполняется локально."))
+                messagebox.showerror("DBD Tracker",L(str(exc)),parent=win)
+            finally:
+                busy.clear()
+        def on_destroy(event):
+            if event.widget is win and state["after"] is not None:
+                win.after_cancel(state["after"]);state["after"]=None
+        win.bind("<Destroy>",on_destroy)
         edit_button=ttk.Button(foot,text=L("Открыть и изменить"),command=edit,style="Accent.TButton");edit_button.pack(side="right")
         delete_button=ttk.Button(foot,text=L("Удалить матч"),command=delete);delete_button.pack(side="right",padx=(0,10))
-        ttk.Button(foot,text=L("Закрыть"),command=close).pack(side="left")
         tree.bind("<<TreeviewSelect>>",enable_actions)
         tree.bind("<Double-1>",lambda event:edit() if tree.identify_row(event.y) else None)
         tree.bind("<Return>",edit);tree.bind("<Delete>",delete)
-        win.bind("<Escape>",lambda _:close())
-        win.protocol("WM_DELETE_WINDOW",close)
-        refresh();win.update_idletasks();win.grab_set();win.lift();search.focus_set()
+        win.refresh_history=refresh
+        try:refresh()
+        except (sqlite3.Error,tk.TclError) as exc:
+            win.destroy()
+            messagebox.showerror("DBD Tracker",str(exc),parent=root);return
+        history_window=win
+        workspace.show("history",win);search.focus_set()
+    # Navigation and commands share a single registry; secondary actions stay
+    # accessible from the menu without crowding the main workspace.
+    workspace.add_nav("overview","Обзор",open_overview_page,("overview","home","главная"),"Ctrl+1")
+    workspace.add_nav("statistics","Моя статистика",open_personal_stats,("statistics","stats"),"Ctrl+2")
+    workspace.add_nav("history","История матчей",open_history,("history","matches"),"Ctrl+3")
+    workspace.add_nav("players","Игроки",open_players_window,("players","ник"),"Ctrl+4")
+    workspace.add_nav("characters","Персонажи",open_characters_window,("characters","killer","survivor"),"Ctrl+5")
+    workspace.add_nav("perks","Перки и билды",open_perk_window,("perks","builds"),"Ctrl+6")
+    workspace.add_tool("demo","Тестовый матч",open_demo,("demo","test"))
+    workspace.add_tool("settings","Настройки",edit_settings,("settings","preferences"))
+    workspace.add_tool("csv","Открыть CSV",lambda:os.startfile(str(DATA)),("export","csv"),visible=False)
+    workspace.add_tool("references","Эталоны перков",reference_import,("references","import"),visible=False)
+    workspace.add_tool("google","Google Sheets",manual_sync,("sync","синхронизация"),visible=False)
+    workspace.add_tool("updates","Обновления",lambda:check_updates(True),("update","version"),visible=False)
+    open_overview_page()
     def recognize(image):
         nonlocal reader
         try:

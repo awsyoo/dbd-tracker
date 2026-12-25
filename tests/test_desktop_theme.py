@@ -42,7 +42,7 @@ class ThemeTests(unittest.TestCase):
         for lang in ("ru","en"):
             with self.subTest(language=lang), tempfile.TemporaryDirectory() as d:
                 cfg={**tracker.DEFAULT_CONFIG,"my_nickname":"TestUser","language":lang}
-                store=Mock()
+                store=Mock();store.list_matches.return_value=[]
                 L=lambda t:translate(lang,t)
                 def driver(root,open_demo,edit_settings):
                     errors=[]

@@ -9,14 +9,9 @@ PAGE = 100
 MIN_OUTCOMES = 10
 
 
-def open_perk_analysis(parent, fetch, language, display_perk, search_perks):
+def open_perk_analysis(parent, fetch, language, display_perk, search_perks, *, embedded=False):
     L = lambda s: translate(language, s)
-    win = tk.Toplevel(parent)
-    win.title(L("DBD Tracker · Перки и билды"))
-    win.configure(bg=theme.BG)
-    win.geometry(f"{min(1240,win.winfo_screenwidth()-40)}x{min(750,win.winfo_screenheight()-90)}")
-    win.minsize(min(790,win.winfo_screenwidth()-60),min(520,win.winfo_screenheight()-100))
-    theme.dark_titlebar(win)
+    win=theme.page_window(parent,L("DBD Tracker · Перки и билды"),(1240, 750),(790, 520),embedded)
     shell = ttk.Frame(win,padding=20);shell.pack(fill="both",expand=True)
     state = {"observations": (), "analysis": None, "tab": "perks", "page": 0,
              "sort": "confirmed", "desc": True, "visible": [], "after": None}
@@ -28,7 +23,7 @@ def open_perk_analysis(parent, fetch, language, display_perk, search_perks):
     def on_destroy(event):
         if event.widget is win and state["after"] is not None:
             win.after_cancel(state["after"]);state["after"] = None
-    win.protocol("WM_DELETE_WINDOW",close)
+    if not embedded:win.protocol("WM_DELETE_WINDOW",close)
     win.bind("<Destroy>",on_destroy)
 
     ttk.Label(shell,text=L("Перки и билды"),style="Heading.TLabel").pack(anchor="w")
@@ -112,7 +107,7 @@ def open_perk_analysis(parent, fetch, language, display_perk, search_perks):
     detail_stat_label=ttk.Label(detail,textvariable=detail_stat,style="SurfaceMuted.TLabel",wraplength=1050,justify="left")
     detail_stat_label.pack(anchor="w",pady=(5,0))
     foot=ttk.Frame(shell);foot.pack(fill="x")
-    ttk.Button(foot,text=L("Закрыть"),command=close).pack(side="right")
+    if not embedded:ttk.Button(foot,text=L("Закрыть"),command=close).pack(side="right")
     foot_note=ttk.Label(foot,text=L("Жёлтый: от 1 до 9 известных исходов. Связь с результатом не доказывает эффективность перка."),style="Muted.TLabel",wraplength=900)
     foot_note.pack(side="left",fill="x",expand=True)
 
@@ -184,7 +179,7 @@ def open_perk_analysis(parent, fetch, language, display_perk, search_perks):
     def switch(key):
         state["tab"]=key
         state["sort"]="confirmed";state["desc"]=True
-        for name,b in tabs.items():b.configure(style="Accent.TButton" if name==key else "TButton")
+        for name,b in tabs.items():b.configure(style="TabActive.TButton" if name==key else "Tab.TButton")
         render(True)
     def recalculate(reset=False):
         a=build_analysis(state["observations"],selected("role"),selected("source"),selected("period"))

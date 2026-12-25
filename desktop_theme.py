@@ -1,18 +1,19 @@
 """DBD Tracker desktop palette and standard Tk/ttk control styles."""
 from __future__ import annotations
 
-BG = "#121316"
-SURFACE = "#1B1D21"
-FIELD = "#24272C"
-BORDER = "#53565D"
-LINE = "#34363C"
-TEXT = "#F1EBE3"
-MUTED = "#B8B5B3"
-ACCENT = "#B7242D"
-ACCENT_HOVER = "#96212A"
+BG = "#19191C"
+SIDEBAR = "#131315"
+SURFACE = "#202024"
+FIELD = "#29292E"
+BORDER = "#3B3B42"
+LINE = "#2C2C31"
+TEXT = "#F1EEEA"
+MUTED = "#B3AFB3"
+ACCENT = "#B62D38"
+ACCENT_HOVER = "#A12832"
 ACCENT_DOWN = "#791B24"
 FOCUS = "#DB9B91"
-SELECTION = "#74404A"
+SELECTION = "#523138"
 MISSING_BG = "#401D24"
 MISSING_TEXT = "#FFB5B8"
 MISSING_BORDER = "#F1747E"
@@ -73,25 +74,45 @@ def apply_theme(root):
                     focuscolor=FOCUS,selectbackground=SELECTION,selectforeground=TEXT)
     style.configure("TFrame",background=BG)
     style.configure("Surface.TFrame",background=SURFACE)
+    style.configure("Sidebar.TFrame",background=SIDEBAR)
+    style.configure("Sidebar.TLabel",background=SIDEBAR,foreground=TEXT)
+    style.configure("SidebarMuted.TLabel",background=SIDEBAR,foreground=MUTED)
+    style.configure("Brand.TLabel",background=SIDEBAR,foreground=TEXT,font=("Segoe UI Semibold",12))
     style.configure("TLabel",background=BG,foreground=TEXT)
     style.configure("Muted.TLabel",foreground=MUTED)
     style.configure("Surface.TLabel",background=SURFACE)
     style.configure("SurfaceMuted.TLabel",background=SURFACE,foreground=MUTED)
-    style.configure("Heading.TLabel",font=("Segoe UI",19,"bold"))
+    style.configure("Heading.TLabel",font=("Segoe UI Semibold",20))
+    style.configure("Metric.TLabel",font=("Segoe UI Semibold",24))
+    style.configure("SurfaceHeading.TLabel",background=SURFACE,foreground=TEXT,font=("Segoe UI Semibold",12))
+    style.configure("Shortcut.TLabel",background=FIELD,foreground=TEXT,font=("Segoe UI Semibold",17),padding=(11,6))
     style.configure("Section.TLabel",font=("Segoe UI",11,"bold"))
     style.configure("Column.TLabel",font=("Segoe UI",9,"bold"),foreground=MUTED)
     style.configure("TSeparator",background=LINE)
-    style.configure("TButton",background=FIELD,foreground=TEXT,bordercolor=BORDER,
-                    lightcolor=FIELD,darkcolor=FIELD,padding=(12,7),relief="flat")
+    style.configure("TButton",background=FIELD,foreground=TEXT,bordercolor=FIELD,borderwidth=1,
+                    lightcolor=FIELD,darkcolor=FIELD,padding=(12,7),relief="flat",font=("Segoe UI",10))
     style.map("TButton",background=[("disabled",SURFACE),("pressed",BG),("active","#373A40")],
               foreground=[("disabled","#888B90")],bordercolor=[("focus",FOCUS),("active",MUTED)])
     style.configure("Accent.TButton",background=ACCENT,foreground="#FFFFFF",bordercolor=ACCENT,
-                    lightcolor=ACCENT,darkcolor=ACCENT,padding=(17,9),font=("Segoe UI",10,"bold"))
+                    lightcolor=ACCENT,darkcolor=ACCENT,padding=(12,7),font=("Segoe UI",10))
     style.map("Accent.TButton",background=[("disabled",SURFACE),("pressed",ACCENT_DOWN),("active",ACCENT_HOVER)],
               foreground=[("disabled","#888B90")],bordercolor=[("focus",FOCUS),("active",FOCUS)],
               lightcolor=[("active",ACCENT_HOVER)],darkcolor=[("active",ACCENT_HOVER)])
-    style.configure("Picker.TButton",padding=(5,2),font=("Segoe UI",10))
-    style.configure("Toolbar.TButton",padding=(10,6),font=("Segoe UI",9))
+    style.configure("Picker.TButton",padding=(7,5),font=("Segoe UI",10))
+    style.configure("Toolbar.TButton",padding=(12,7),font=("Segoe UI",10))
+    style.configure("Nav.TButton",background=SIDEBAR,foreground=MUTED,bordercolor=SIDEBAR,borderwidth=1,
+                    lightcolor=SIDEBAR,darkcolor=SIDEBAR,padding=(12,8),anchor="w",font=("Segoe UI",10))
+    style.map("Nav.TButton",background=[("active",FIELD),("pressed",SURFACE)],
+              foreground=[("active",TEXT)],bordercolor=[("focus",FOCUS),("active",FIELD)],
+              lightcolor=[("active",FIELD)],darkcolor=[("active",FIELD)])
+    style.configure("NavActive.TButton",background="#36252B",foreground="#F1B6BB",bordercolor="#36252B",borderwidth=1,
+                    lightcolor="#36252B",darkcolor="#36252B",padding=(12,8),anchor="w",font=("Segoe UI Semibold",10))
+    style.map("NavActive.TButton",background=[("active","#432B32")],bordercolor=[("focus",FOCUS)],
+              lightcolor=[("active","#432B32")],darkcolor=[("active","#432B32")])
+    style.configure("Tab.TButton",background=BG,foreground=MUTED,bordercolor=BG,lightcolor=BG,darkcolor=BG,padding=(12,7))
+    style.map("Tab.TButton",background=[("active",FIELD)],foreground=[("active",TEXT)],bordercolor=[("focus",FOCUS)])
+    style.configure("TabActive.TButton",background=FIELD,foreground=TEXT,bordercolor=FIELD,lightcolor=FIELD,darkcolor=FIELD,padding=(12,7),font=("Segoe UI Semibold",10))
+    style.map("TabActive.TButton",bordercolor=[("focus",FOCUS)],background=[("active",FIELD)])
     style.configure("TEntry",fieldbackground=FIELD,foreground=TEXT,insertcolor=TEXT,
                     padding=(8,5),bordercolor=BORDER,lightcolor=FIELD,darkcolor=FIELD)
     style.map("TEntry",bordercolor=[("focus",FOCUS)],fieldbackground=[("disabled",SURFACE)])
@@ -109,9 +130,9 @@ def apply_theme(root):
                         lightcolor="#54575F",darkcolor="#54575F",arrowcolor=MUTED)
         style.map(name,background=[("active","#777B85")])
     style.configure("Treeview",background=BG,fieldbackground=BG,foreground=TEXT,
-                    rowheight=32,bordercolor=BORDER,lightcolor=BG,darkcolor=BG)
+                    rowheight=34,bordercolor=BG,lightcolor=BG,darkcolor=BG,borderwidth=0)
     style.configure("Treeview.Heading",background=SURFACE,foreground=MUTED,
-                    font=("Segoe UI",10,"bold"),padding=(6,8),bordercolor=LINE,
+                    font=("Segoe UI Semibold",9),padding=(8,8),bordercolor=SURFACE,borderwidth=0,
                     lightcolor=SURFACE,darkcolor=SURFACE)
     style.map("Treeview",background=[("selected",SELECTION)],foreground=[("selected",TEXT)])
     style.map("Treeview.Heading",background=[("active",FIELD)])
@@ -121,5 +142,18 @@ def apply_theme(root):
 def entry_warning(entry, warning):
     background,border,foreground=WARNING.get(warning,(FIELD,BORDER,TEXT))
     entry.configure(background=background,foreground=foreground,insertbackground=foreground,
-                    relief="flat",highlightthickness=2 if warning else 1,
+                    relief="flat",highlightthickness=2,
                     highlightbackground=border,highlightcolor=FOCUS)
+
+def page_window(parent, title, size, minimum, embedded=False):
+    """Use a native child frame in the workspace, a window for independent previews."""
+    import tkinter as tk
+    from tkinter import ttk
+    if embedded:
+        return ttk.Frame(parent)
+    win=tk.Toplevel(parent)
+    win.title(title);win.configure(bg=BG)
+    win.geometry(f"{min(size[0],win.winfo_screenwidth()-40)}x{min(size[1],win.winfo_screenheight()-90)}")
+    win.minsize(min(minimum[0],win.winfo_screenwidth()-60),min(minimum[1],win.winfo_screenheight()-100))
+    dark_titlebar(win)
+    return win

@@ -130,7 +130,7 @@ class HistoryEditorTests(unittest.TestCase):
                 root.update()
                 next(w for w in walk(root) if isinstance(w,ttk.Button) and w.cget("text")=="История матчей").invoke()
                 root.update()
-                history=next(w for w in root.winfo_children() if isinstance(w,tk.Toplevel))
+                history=root._workspace.pages["history"]
                 tree=next(w for w in walk(history) if isinstance(w,ttk.Treeview))
                 self.assertEqual(tree.get_children(),("1",))
                 tree.selection_set("1");root.update()
@@ -147,7 +147,7 @@ class HistoryEditorTests(unittest.TestCase):
                 root.update()
                 self.assertFalse(tree.get_children())
                 self.assertEqual(store.list_matches(),[])
-                next(w for w in walk(history) if isinstance(w,ttk.Button) and w.cget("text")=="Закрыть").invoke()
+                root._workspace.nav["overview"][0].invoke()
                 root.update()
                 self.assertFalse(exceptions,exceptions)
             with patch.object(tracker,"APP_HOME",home),patch.object(tracker,"DATA",home/"csv"),patch.object(tracker,"sync_google") as sync,patch.object(messagebox,"askyesno",return_value=True):

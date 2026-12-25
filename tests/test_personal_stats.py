@@ -111,7 +111,7 @@ class PersonalStatsTests(unittest.TestCase):
                     root.update()
                     next(w for w in walk(root) if isinstance(w,ttk.Button) and w.cget("text")==L("Моя статистика")).invoke()
                     root.update()
-                    dashboard=next(w for w in root.winfo_children() if isinstance(w,tk.Toplevel))
+                    dashboard=root._workspace.pages["statistics"]
                     self.assertEqual(dashboard._statistics.summary.total,2)
                     charts=[w for w in walk(dashboard) if isinstance(w,TrendChart)]
                     self.assertEqual(len(charts),2)
@@ -123,17 +123,17 @@ class PersonalStatsTests(unittest.TestCase):
                     self.assertTrue(charts[1].canvas.find_all())
                     next(w for w in walk(root) if isinstance(w,ttk.Button) and w.cget("text")==L("История матчей")).invoke()
                     root.update()
-                    history=next(w for w in root.winfo_children() if isinstance(w,tk.Toplevel) and w is not dashboard)
+                    history=root._workspace.pages["history"]
                     tree=next(w for w in walk(history) if isinstance(w,ttk.Treeview))
                     tree.selection_set("2");root.update()
                     next(w for w in walk(history) if isinstance(w,ttk.Button) and w.cget("text")==L("Удалить матч")).invoke()
                     root.update()
                     self.assertEqual(dashboard._statistics.summary.total,0)
-                    next(w for w in walk(history) if isinstance(w,ttk.Button) and w.cget("text")==L("Закрыть")).invoke()
+                    root._workspace.nav["statistics"][0].invoke()
                     selector.set(L("За всё время"));selector.event_generate("<<ComboboxSelected>>")
                     root.update()
                     self.assertEqual(dashboard._statistics.summary.total,1)
-                    next(w for w in walk(dashboard) if isinstance(w,ttk.Button) and w.cget("text")==L("Закрыть")).invoke()
+                    root._workspace.nav["overview"][0].invoke()
                     root.update()
                     self.assertFalse(errors,errors)
                 with patch.object(tracker,"APP_HOME",home),patch.object(tracker,"DATA",home/"csv"),patch.object(tracker,"sync_google") as sync,patch.object(messagebox,"askyesno",return_value=True),patch.object(messagebox,"showerror") as show_error:

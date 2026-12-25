@@ -1,0 +1,232 @@
+"""Unified native workspace and keyboard-driven command menu."""
+from dataclasses import dataclass
+import tkinter as tk
+from tkinter import ttk
+import unicodedata
+import desktop_theme as theme
+from PIL import Image,ImageDraw,ImageTk
+from statistics_view import number,percent
+from localization import translate
+from personal_stats import summarize,filter_matches
+from datetime import datetime
+
+
+def search_key(text):
+    return unicodedata.normalize("NFC",text).casefold().strip()
+
+
+@dataclass(frozen=True)
+class Command:
+    key: str
+    title: str
+    action: object
+    aliases: tuple[str,...]=()
+    shortcut: str=""
+
+
+def search_commands(commands,query):
+    terms=search_key(query).split()
+    if not terms:return list(commands)
+    def matches(command):
+        haystack=search_key(" ".join((command.title,command.key,*command.aliases)))
+        return all(t in haystack for t in terms)
+    return [c for c in commands if matches(c)]
+
+
+def navigation_icon(key,color):
+    """Original, restrained 18px monochrome navigation glyphs."""
+    scale=3
+    im=Image.new("RGBA",(18*scale,18*scale))
+    d=ImageDraw.Draw(im)
+    def line(points):
+        d.line([(round(x*scale),round(y*scale)) for x,y in points],fill=color,width=4,joint="curve")
+    def ellipse(box):
+        d.ellipse(tuple(round(x*scale) for x in box),outline=color,width=4)
+    if key=="overview":
+        line([(2.5,8),(9,2.6),(15.5,8),(15.5,15),(11,15),(11,10.5),(7,10.5),(7,15),(2.5,15),(2.5,8)])
+    elif key=="statistics":
+        line([(3,15),(3,4)]);line([(3,15),(16,15)])
+        for x,h in ((6,9),(10,5),(14,2.5)):line([(x,14),(x,h)])
+    elif key=="history":
+        ellipse((2.7,2.7,15.3,15.3));line([(9,5.5),(9,9.3),(12,11)])
+    elif key=="players":
+        ellipse((3.5,3,8,7.5));ellipse((10,4,14,8))
+        line([(2,14.5),(2,12),(4.5,9.5),(7,9.5),(9.5,12),(9.5,14.5)])
+        line([(11,10),(13,10),(16,12),(16,14.5)])
+    elif key=="characters":
+        ellipse((6,2.5,12,8.5));line([(3.5,15),(3.5,13),(6.5,10),(11.5,10),(14.5,13),(14.5,15)])
+    elif key=="perks":
+        line([(9,2),(16,9),(9,16),(2,9),(9,2)]);line([(9,5),(9,13)]);line([(5,9),(13,9)])
+    elif key=="demo":
+        line([(5,3),(14.5,9),(5,15),(5,3)])
+    else:
+        ellipse((5,5,13,13));ellipse((7.5,7.5,10.5,10.5))
+        for a,b in [((9,2.5),(9,5)),((9,13),(9,15.5)),((2.5,9),(5,9)),((13,9),(15.5,9)),
+                    ((4.3,4.3),(6,6)),((12,12),(13.7,13.7)),((4.3,13.7),(6,12)),((12,6),(13.7,4.3))]:line([a,b])
+    return ImageTk.PhotoImage(im.resize((18,18),Image.Resampling.LANCZOS))
+
+
+class Workspace:
+    """The sidebar remains mounted while lazily created pages retain their filters."""
+    def __init__(self,root,L,logo,version,status,ref_status,can_open_commands):
+        self.root=root;self.L=L;self.pages={};self.nav={};self.commands=[];self.icons={}
+        self.active=None;self.palette=None;self.can_open_commands=can_open_commands
+        self.frame=ttk.Frame(root);self.frame.pack(fill="both",expand=True)
+        self.sidebar=ttk.Frame(self.frame,style="Sidebar.TFrame",padding=(12,16,12,10),width=218)
+        self.sidebar.pack(side="left",fill="y");self.sidebar.pack_propagate(False)
+        brand=ttk.Frame(self.sidebar,style="Sidebar.TFrame");brand.pack(fill="x",padx=5,pady=(0,21))
+        # Keep the original DBD Tracker icon; no reference-app assets are used.
+        ttk.Label(brand,image=logo,style="Sidebar.TLabel").pack(side="left",padx=(0,8))
+        ttk.Label(brand,text="DBD Tracker",style="Brand.TLabel").pack(side="left")
+        self.navigation=ttk.Frame(self.sidebar,style="Sidebar.TFrame");self.navigation.pack(fill="x")
+        self.tools=ttk.Frame(self.sidebar,style="Sidebar.TFrame");self.tools.pack(side="bottom",fill="x")
+        self.version=ttk.Label(self.tools,text=f"v{version}",style="SidebarMuted.TLabel")
+        self.version.pack(side="bottom",anchor="w",padx=10,pady=(12,1))
+        separator=tk.Frame(self.frame,bg=theme.LINE,width=1);separator.pack(side="left",fill="y")
+        main=ttk.Frame(self.frame);main.pack(side="left",fill="both",expand=True)
+        header=ttk.Frame(main,padding=(20,10));header.pack(fill="x")
+        self.command_button=ttk.Button(header,text=L("Команды")+"   Ctrl+K",style="Toolbar.TButton",command=self.open_palette)
+        self.command_button.pack(side="right")
+        self.shortcut=ttk.Label(header,text="F9  ·  "+L("Запись матча"),style="Muted.TLabel")
+        self.shortcut.pack(side="left")
+        ttk.Separator(main).pack(fill="x")
+        bottom=ttk.Frame(main,style="Surface.TFrame",padding=(16,8));bottom.pack(side="bottom",fill="x")
+        self.status_label=ttk.Label(bottom,textvariable=status,style="Surface.TLabel",justify="left",wraplength=650)
+        self.status_label.pack(side="left",fill="x",expand=True)
+        self.ref_label=ttk.Label(bottom,textvariable=ref_status,style="SurfaceMuted.TLabel",justify="right",wraplength=255)
+        self.ref_label.pack(side="right",padx=(12,0))
+        main.bind("<Configure>",lambda e:self.status_label.configure(wraplength=max(240,e.width-310)))
+        self.content=ttk.Frame(main);self.content.pack(fill="both",expand=True)
+        root.bind("<Control-k>",lambda _:self.open_palette(),add="+")
+        root.bind("<Control-K>",lambda _:self.open_palette(),add="+")
+
+    def add_nav(self,key,title,action,aliases=(),shortcut=""):
+        self.icons[key]=(navigation_icon(key,theme.MUTED),navigation_icon(key,"#F1B6BB"))
+        b=ttk.Button(self.navigation,text=self.L(title),image=self.icons[key][0],compound="left",command=action,style="Nav.TButton",takefocus=True)
+        b.pack(fill="x",pady=2)
+        self.nav[key]=(b,title)
+        self.commands.append(Command(key,title,action,aliases,shortcut))
+        if shortcut:
+            self.root.bind(f"<Control-Key-{shortcut[-1]}>",lambda _,action=action:self.run_shortcut(action),add="+")
+        return b
+
+    def add_tool(self,key,title,action,aliases=(),visible=True):
+        if visible:
+            self.icons[key]=(navigation_icon(key,theme.MUTED),navigation_icon(key,"#F1B6BB"))
+            b=ttk.Button(self.tools,text=self.L(title),image=self.icons[key][0],compound="left",command=action,style="Nav.TButton",takefocus=True)
+            b.pack(fill="x",pady=2)
+            self.nav[key]=(b,title)
+        self.commands.append(Command(key,title,action,aliases))
+
+    def run_shortcut(self,action):
+        if self.can_open_commands():action()
+        return "break"
+
+    def show(self,key,page):
+        if page is None or not page.winfo_exists():return
+        self.pages[key]=page
+        for active,p in self.pages.items():
+            if p.winfo_exists() and active!=key:p.pack_forget()
+        page.pack(fill="both",expand=True)
+        self.active=key
+        for k,(b,title) in self.nav.items():b.configure(style="NavActive.TButton" if k==key else "Nav.TButton",image=self.icons[k][int(k==key)])
+        page.lift()
+        self.root.update_idletasks()
+
+    def relocalize(self):
+        for b,title in self.nav.values():b.configure(text=self.L(title))
+        self.command_button.configure(text=self.L("Команды")+"   Ctrl+K")
+        self.shortcut.configure(text="F9  ·  "+self.L("Запись матча"))
+
+    def open_palette(self):
+        if self.palette is not None and self.palette.winfo_exists():
+            self.palette.lift();return "break"
+        if not self.can_open_commands():return "break"
+        pop=tk.Toplevel(self.root);self.palette=pop
+        pop.title(self.L("Команды"));pop.configure(bg=theme.BG);pop.transient(self.root)
+        width=min(570,pop.winfo_screenwidth()-50);height=min(360,pop.winfo_screenheight()-80)
+        x=max(0,self.root.winfo_rootx()+(self.root.winfo_width()-width)//2)
+        y=max(0,self.root.winfo_rooty()+min(70,max(0,(self.root.winfo_height()-height)//2)))
+        pop.geometry(f"{width}x{height}+{x}+{y}");pop.resizable(False,False);theme.dark_titlebar(pop)
+        frame=ttk.Frame(pop,padding=16);frame.pack(fill="both",expand=True)
+        q=tk.StringVar();entry=ttk.Entry(frame,textvariable=q,font=("Segoe UI",12))
+        ttk.Label(frame,text=self.L("Найти раздел или действие"),style="Muted.TLabel").pack(anchor="w",pady=(0,6))
+        entry.pack(fill="x",pady=(0,8))
+        hint=ttk.Label(frame,text=self.L("↑ ↓  Выбрать   ·   Enter  Открыть   ·   Esc  Закрыть"),style="Muted.TLabel")
+        hint.pack(side="bottom",anchor="w",pady=(8,0))
+        listbox=ttk.Frame(frame);listbox.pack(fill="both",expand=True)
+        tree=ttk.Treeview(listbox,columns=("command","shortcut"),show="",selectmode="browse")
+        tree.column("command",width=410,anchor="w",stretch=True);tree.column("shortcut",width=80,anchor="e",stretch=False)
+        sc=ttk.Scrollbar(listbox,orient="vertical",command=tree.yview);tree.configure(yscrollcommand=sc.set)
+        sc.pack(side="right",fill="y");tree.pack(fill="both",expand=True)
+        visible=[]
+        def refresh(*_):
+            visible[:]=search_commands([Command(c.key,self.L(c.title),c.action,(c.title,*c.aliases),c.shortcut) for c in self.commands],q.get())
+            tree.delete(*tree.get_children())
+            for i,c in enumerate(visible):tree.insert("","end",iid=str(i),values=(c.title,c.shortcut))
+            if visible:tree.selection_set("0");tree.see("0")
+        def navigate(delta):
+            if visible:
+                sel=tree.selection();i=int(sel[0]) if sel else 0
+                i=max(0,min(len(visible)-1,i+delta));tree.selection_set(str(i));tree.see(str(i))
+            return "break"
+        def dismiss():
+            pop.destroy();self.palette=None
+        def invoke(*_):
+            sel=tree.selection()
+            if not sel:return "break"
+            c=visible[int(sel[0])]
+            dismiss()
+            if self.can_open_commands():c.action()
+            return "break"
+        q.trace_add("write",refresh)
+        pop.bind("<Down>",lambda _:navigate(1));pop.bind("<Up>",lambda _:navigate(-1))
+        pop.bind("<Return>",invoke);pop.bind("<Escape>",lambda _:(dismiss(),"break")[1])
+        tree.bind("<Double-1>",invoke);pop.protocol("WM_DELETE_WINDOW",dismiss)
+        refresh()
+        if not pop.winfo_viewable():pop.wait_visibility()
+        pop.grab_set();entry.focus_set()
+        return "break"
+
+
+def open_overview(parent,fetch_matches,language,display_character,format_date,outcome,open_history,open_match):
+    L=lambda s:translate(language,s)
+    page=ttk.Frame(parent,padding=(20,20))
+    ttk.Label(page,text=L("Обзор"),style="Heading.TLabel").pack(anchor="w")
+    capture=ttk.Frame(page,style="Surface.TFrame",padding=(16,14));capture.pack(fill="x",pady=(14,16))
+    ttk.Label(capture,text="F9",style="Shortcut.TLabel").pack(side="left",padx=(0,14))
+    instructions=ttk.Frame(capture,style="Surface.TFrame");instructions.pack(side="left",fill="x",expand=True)
+    ttk.Label(instructions,text=L("Запись матча"),style="SurfaceHeading.TLabel").pack(anchor="w")
+    ttk.Label(instructions,text=L("Нажми F9 на итоговом экране матча."),style="SurfaceMuted.TLabel",wraplength=550).pack(anchor="w",pady=(4,0))
+    metrics=ttk.Frame(page);metrics.pack(fill="x",pady=(0,22))
+    values=[]
+    for i,label in enumerate(("Всего матчей","За 7 дней","Процент побегов","Процент убийств")):
+        box=ttk.Frame(metrics,padding=(0,2,12,2));box.grid(row=0,column=i,sticky="nsew")
+        metrics.columnconfigure(i,weight=1,uniform="overview")
+        ttk.Label(box,text=L(label),style="Muted.TLabel",wraplength=140).pack(anchor="w")
+        v=tk.StringVar(value="—");values.append(v)
+        ttk.Label(box,textvariable=v,style="Metric.TLabel").pack(anchor="w",pady=(4,0))
+    row=ttk.Frame(page);row.pack(fill="x",pady=(0,8))
+    ttk.Label(row,text=L("Последние матчи"),style="Section.TLabel").pack(side="left")
+    ttk.Button(row,text=L("Вся история"),style="Toolbar.TButton",command=open_history).pack(side="right")
+    tf=ttk.Frame(page);tf.pack(fill="both",expand=True)
+    tree=ttk.Treeview(tf,columns=("date","role","character","result"),show="headings",selectmode="browse",height=6)
+    for c,label,w in (("date","Дата",152),("role","Моя роль",110),("character","Мой персонаж",210),("result","Мой итог",105)):
+        tree.heading(c,text=L(label),anchor="w");tree.column(c,width=w,minwidth=70,anchor="w",stretch=c in ("date","character"))
+    tree.tag_configure("killer",foreground=theme.KILLER);tree.tag_configure("survivor",foreground=theme.SURVIVOR)
+    sc=ttk.Scrollbar(tf,orient="vertical",command=tree.yview);tree.configure(yscrollcommand=sc.set)
+    sc.pack(side="right",fill="y");tree.pack(fill="both",expand=True)
+    def edit(*_):
+        sel=tree.selection()
+        if sel:open_match(int(sel[0]),page)
+    tree.bind("<Double-1>",edit);tree.bind("<Return>",edit)
+    empty=tk.StringVar();ttk.Label(page,textvariable=empty,style="Muted.TLabel").pack(anchor="w",pady=(8,0))
+    def refresh():
+        matches=list(fetch_matches())
+        stats=summarize(matches);recent=filter_matches(matches,7,datetime.now().astimezone())
+        for var,val in zip(values,(number(stats.total),number(len(recent)),percent(stats.survivor.escape_rate,language),percent(stats.killer.kill_rate,language))):var.set(val)
+        tree.delete(*tree.get_children())
+        for m in matches[:8]:
+            tree.insert("","end",iid=str(m.id),values=(format_date(m.date),L({"survivor":"Выживший","killer":"Убийца"}.get(m.role,"Не определена")),display_character(m.character),L(outcome(m))),tags=(m.role,))
+        empty.set("" if matches else L("Матчи не найдены."))
+    page.refresh_overview=refresh;refresh();return page

@@ -103,7 +103,7 @@ class CharacterStatsTests(unittest.TestCase):
                 def driver(root,open_demo,edit_settings):
                     errors=[];root.report_callback_exception=lambda *exc:errors.append(exc)
                     root.update();click(root,"Персонажи");root.update()
-                    win=next(w for w in root.winfo_children() if isinstance(w,tk.Toplevel))
+                    win=root._workspace.pages["characters"]
                     directory,hist,builds=[w for w in walk(win) if isinstance(w,ttk.Treeview)]
                     self.assertEqual(win._character_summary.total,2)
                     self.assertEqual(len(directory.get_children()),1)
@@ -128,11 +128,11 @@ class CharacterStatsTests(unittest.TestCase):
                     self.assertEqual(win._character_summary.total,2)
                     self.assertEqual(directory.item(directory.get_children()[0],"values")[0],tracker.character_display_name("THE SPIRIT",language))
                     click(root,"История матчей");root.update()
-                    history=next(w for w in root.winfo_children() if isinstance(w,tk.Toplevel) and w is not win)
+                    history=root._workspace.pages["history"]
                     htree=next(w for w in walk(history) if isinstance(w,ttk.Treeview))
                     htree.selection_set("2");root.update();click(history,"Удалить матч");root.update()
                     self.assertEqual(win._character_summary.total,1)
-                    click(history,"Закрыть");root.update()
+                    root._workspace.nav["characters"][0].invoke();root.update()
                     self.assertFalse(errors,errors)
                 with patch.object(tracker,"APP_HOME",home),patch.object(tracker,"DATA",home/"csv"),patch.object(tracker,"sync_google") as sync,patch.object(messagebox,"askyesno",return_value=True),patch.object(messagebox,"showerror") as error:
                     tracker.run_gui(cfg,store,preview_driver=driver)

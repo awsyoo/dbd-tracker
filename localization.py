@@ -2,6 +2,13 @@
 from __future__ import annotations
 
 EN = {
+    "Обзор": "Overview",
+    "Команды": "Commands",
+    "Найти раздел или действие": "Find a section or action",
+    "↑ ↓  Выбрать   ·   Enter  Открыть   ·   Esc  Закрыть": "↑ ↓  Select   ·   Enter  Open   ·   Esc  Close",
+    "Эталонов перков: {count}": "Perk references: {count}",
+    "Последние матчи": "Recent matches",
+    "Вся история": "View history",
     "Персонажи": "Characters",
     "DBD Tracker · Персонажи": "DBD Tracker · Characters",
     "Показать без матчей": "Show unplayed",

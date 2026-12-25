@@ -131,18 +131,14 @@ class TrendChart(ttk.Frame):
             self.detail.set(detail)
 
 
-def open_dashboard(parent,fetch_matches,language):
+def open_dashboard(parent,fetch_matches,language,*,embedded=False):
     L=lambda t:translate(language,t)
-    win=tk.Toplevel(parent)
-    win.title(L("DBD Tracker · Моя статистика"));win.configure(bg=theme.BG)
-    win.geometry(f"{min(1180,win.winfo_screenwidth()-40)}x{min(850,win.winfo_screenheight()-90)}")
-    win.minsize(min(760,win.winfo_screenwidth()-50),min(500,win.winfo_screenheight()-100))
-    theme.dark_titlebar(win)
+    win=theme.page_window(parent,L("DBD Tracker · Моя статистика"),(1180, 850),(760, 500),embedded)
     mast=ttk.Frame(win,padding=(20,14,20,8));mast.pack(fill="x")
     ttk.Label(mast,text=L("Моя статистика"),style="Heading.TLabel").pack(side="left")
     periods={None:L("За всё время"),7:L("Последние 7 дней"),30:L("Последние 30 дней"),90:L("Последние 90 дней")}
     selected=tk.StringVar(value=periods[None])
-    ttk.Button(mast,text=L("Закрыть"),command=win.destroy).pack(side="right")
+    if not embedded:ttk.Button(mast,text=L("Закрыть"),command=win.destroy).pack(side="right")
     selector=ttk.Combobox(mast,textvariable=selected,values=list(periods.values()),state="readonly",width=20)
     selector.pack(side="right",padx=(8,12))
     ttk.Label(mast,text=L("Период"),style="Muted.TLabel").pack(side="right")
@@ -161,7 +157,7 @@ def open_dashboard(parent,fetch_matches,language):
         delta=event.delta or (120 if getattr(event,"num",0)==4 else -120)
         canvas.yview_scroll(-1 if delta>0 else 1,"units")
     for event in ("<MouseWheel>","<Button-4>","<Button-5>"):win.bind(event,wheel)
-    win.bind("<Escape>",lambda _:win.destroy())
+    if not embedded:win.bind("<Escape>",lambda _:win.destroy())
 
     # Compact period counts, always visible independently of the chosen filter.
     activity=ttk.Frame(content,style="Surface.TFrame",padding=(12,8));activity.pack(fill="x",pady=(0,12))
@@ -239,6 +235,14 @@ def open_dashboard(parent,fetch_matches,language):
         chart_activity.set_data(stats.trend);chart_performance.set_data(stats.trend)
         notice.set(L("Матчи с некорректной или будущей датой не показаны на графике: {count}.").format(count=stats.undated) if stats.undated else "")
         win._statistics=stats  # Read-only data snapshot; also available for GUI smoke tests.
+    if embedded:
+        # A frame does not receive its children's Toplevel bindtags.
+        def bind_wheel(widget):
+            for child in widget.winfo_children():
+                if not isinstance(child,ttk.Combobox):
+                    for event in ("<MouseWheel>","<Button-4>","<Button-5>"):child.bind(event,wheel,add="+")
+                bind_wheel(child)
+        bind_wheel(body)
     selector.bind("<<ComboboxSelected>>",lambda _:render())
     win.refresh_stats=render
     try:

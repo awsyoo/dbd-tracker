@@ -12,14 +12,9 @@ OUTCOMES = {"escaped":"Побег","dead":"Погиб","left":"Выход","unkn
 
 
 def open_characters(parent, fetch, catalog, language, display_character, search_character,
-                    display_perk, date, open_match):
+                    display_perk, date, open_match, *, embedded=False):
     L=lambda s:translate(language,s)
-    win=tk.Toplevel(parent)
-    win.title(L("DBD Tracker · Персонажи"))
-    win.configure(bg=theme.BG)
-    win.geometry(f"{min(1200,win.winfo_screenwidth()-40)}x{min(750,win.winfo_screenheight()-90)}")
-    win.minsize(min(790,win.winfo_screenwidth()-60),min(500,win.winfo_screenheight()-100))
-    theme.dark_titlebar(win)
+    win=theme.page_window(parent,L("DBD Tracker · Персонажи"),(1200, 750),(790, 500),embedded)
     shell=ttk.Frame(win,padding=20);shell.pack(fill="both",expand=True)
     listing=ttk.Frame(shell);listing.pack(fill="both",expand=True)
     profile=ttk.Frame(shell)
@@ -32,7 +27,8 @@ def open_characters(parent, fetch, catalog, language, display_character, search_
     def on_destroy(event):
         if event.widget is win and state["after"] is not None:
             win.after_cancel(state["after"]);state["after"]=None
-    win.protocol("WM_DELETE_WINDOW",close);win.bind("<Destroy>",on_destroy)
+    if not embedded:win.protocol("WM_DELETE_WINDOW",close)
+    win.bind("<Destroy>",on_destroy)
 
     def name(key):
         return display_character(key) if key else L("Не определён")
@@ -92,7 +88,7 @@ def open_characters(parent, fetch, catalog, language, display_character, search_
     notice=tk.StringVar()
     ttk.Label(listing,textvariable=notice,style="Muted.TLabel",wraplength=1000).pack(anchor="w",pady=(8,0))
     foot=ttk.Frame(listing);foot.pack(fill="x",pady=(10,0))
-    ttk.Button(foot,text=L("Закрыть"),command=close).pack(side="left")
+    if not embedded:ttk.Button(foot,text=L("Закрыть"),command=close).pack(side="left")
     open_button=ttk.Button(foot,text=L("Открыть профиль"),style="Accent.TButton",command=lambda:show_profile())
     open_button.pack(side="right")
 
@@ -168,7 +164,7 @@ def open_characters(parent, fetch, catalog, language, display_character, search_
     detail_label=ttk.Label(profile,textvariable=detail,style="Surface.TLabel",wraplength=1030,justify="left",padding=10)
     detail_label.pack(fill="x",pady=(8,8))
     pf=ttk.Frame(profile);pf.pack(fill="x")
-    ttk.Button(pf,text=L("Закрыть"),command=close).pack(side="left")
+    if not embedded:ttk.Button(pf,text=L("Закрыть"),command=close).pack(side="left")
     match_button=ttk.Button(pf,text=L("Открыть матч"),style="Accent.TButton",command=lambda:edit())
     match_button.pack(side="right")
     def wrap(event):
@@ -230,7 +226,7 @@ def open_characters(parent, fetch, catalog, language, display_character, search_
 
     def switch(key):
         state["profile_tab"]=key;state["profile_page"]=0
-        for k,b in tab_buttons.items():b.configure(style="Accent.TButton" if k==key else "TButton")
+        for k,b in tab_buttons.items():b.configure(style="TabActive.TButton" if k==key else "Tab.TButton")
         render_profile_table()
     def render_profile():
         a=state["summary"]
@@ -253,7 +249,7 @@ def open_characters(parent, fetch, catalog, language, display_character, search_
         if p is None:return
         state["key"]=p.name;state["profile_page"]=0;state["profile_tab"]="history"
         listing.pack_forget();profile.pack(fill="both",expand=True)
-        for k,b in tab_buttons.items():b.configure(style="Accent.TButton" if k=="history" else "TButton")
+        for k,b in tab_buttons.items():b.configure(style="TabActive.TButton" if k=="history" else "Tab.TButton")
         render_profile()
     def back():
         state["key"]=None;state["profile_data"]=None

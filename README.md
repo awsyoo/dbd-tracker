@@ -48,6 +48,10 @@ The desktop interface uses a high-contrast dark theme with keyboard-friendly mat
 4. If upgrading an older installation, close it and run `migrate.bat` **before** starting the new version. Select the old folder to copy your local data and credentials without deleting the originals.
 5. Run `start.bat` and enter your in-game nickname. Google Sheets setup is optional.
 
+### Navigate the desktop app
+
+All six sections now share one window, and filters stay in place when switching between them. Open the searchable command menu with **Ctrl+K** (also available by mouse). **Ctrl+1–6** switch between Overview, My statistics, Match history, Players, Characters, and Perks & builds. F9 still records the scoreboard; the Test match and Settings buttons are in the sidebar. Exports, optional Google Sheets sync and updates are available from the command menu.
+
 ### Personal statistics
 
 Open **My statistics** to see the local dashboard with survivor and killer results, scores, rolling 7/30/90-day filters, and interactive activity and performance charts. Unknown outcomes and disconnects do not count as losses. Kill rates use only matches with all four death/escape outcomes. The dashboard updates after changes to history.

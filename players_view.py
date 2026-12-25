@@ -12,14 +12,9 @@ COLORS = {"ally": theme.OK, "opponent": theme.KILLER, "both": theme.UNCERTAIN_TE
 PAGE = 100
 
 
-def open_players(parent, fetch, language, character, date, perks, open_match):
+def open_players(parent, fetch, language, character, date, perks, open_match, *, embedded=False):
     L = lambda s: translate(language, s)
-    win = tk.Toplevel(parent)
-    win.title(L("DBD Tracker · Игроки"))
-    win.configure(bg=theme.BG)
-    win.geometry(f"{min(1120,win.winfo_screenwidth()-40)}x{min(720,win.winfo_screenheight()-90)}")
-    win.minsize(min(750,win.winfo_screenwidth()-60),min(460,win.winfo_screenheight()-100))
-    theme.dark_titlebar(win)
+    win=theme.page_window(parent,L("DBD Tracker · Игроки"),(1120, 720),(750, 460),embedded)
     shell = ttk.Frame(win, padding=20)
     shell.pack(fill="both", expand=True)
     state = {"players": [], "matches": {}, "key": None, "page": 0, "sort": "matches", "desc": True,
@@ -33,7 +28,7 @@ def open_players(parent, fetch, language, character, date, perks, open_match):
             win.after_cancel(state["after"])
             state["after"] = None
         win.destroy()
-    win.protocol("WM_DELETE_WINDOW",close)
+    if not embedded:win.protocol("WM_DELETE_WINDOW",close)
     def on_destroy(event):
         if event.widget is win and state["after"] is not None:
             win.after_cancel(state["after"])
@@ -84,7 +79,7 @@ def open_players(parent, fetch, language, character, date, perks, open_match):
     nxt = ttk.Button(nav,text=L("Далее ›"),command=lambda:turn(1)); nxt.pack(side="right")
     prev = ttk.Button(nav,text=L("‹ Назад"),command=lambda:turn(-1)); prev.pack(side="right",padx=8)
     footer = ttk.Frame(listing); footer.pack(fill="x",pady=(12,0))
-    ttk.Button(footer,text=L("Закрыть"),command=close).pack(side="left")
+    if not embedded:ttk.Button(footer,text=L("Закрыть"),command=close).pack(side="left")
     open_button = ttk.Button(footer,text=L("Открыть профиль"),style="Accent.TButton",command=lambda:show_profile())
     open_button.pack(side="right")
     notice = tk.StringVar()
@@ -165,7 +160,7 @@ def open_players(parent, fetch, language, character, date, perks, open_match):
         perk_frame.columnconfigure(i,weight=1,uniform="perks")
         ttk.Label(perk_frame,textvariable=var,style="Surface.TLabel",wraplength=170,padding=8).grid(row=0,column=i,sticky="nsew",padx=(0,5))
     action = ttk.Frame(profile); action.pack(fill="x",pady=(12,0))
-    ttk.Button(action,text=L("Закрыть"),command=close).pack(side="left")
+    if not embedded:ttk.Button(action,text=L("Закрыть"),command=close).pack(side="left")
     match_button = ttk.Button(action,text=L("Открыть матч"),style="Accent.TButton",command=lambda:edit_selected())
     match_button.pack(side="right")
     state["profile_visible"] = []
