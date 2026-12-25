@@ -158,6 +158,22 @@ class JournalInteractionTests(unittest.TestCase):
 
 @unittest.skipUnless(sys.platform=="win32" or os.environ.get("DISPLAY"),"Native Tk display required")
 class OverlayUI(unittest.TestCase):
+    def test_icons_use_own_tk_interpreter(self):
+        import tkinter as tk
+        from tkinter import ttk
+        from overlay_workspace import OverlayTabs
+        a=tk.Tk()
+        try:
+            a.withdraw()
+            b=tk.Tk()
+            try:
+                b.withdraw()
+                tabs=OverlayTabs(b,"en",[(n,ttk.Frame) for n in ("maps","timers","streamers")])
+                tabs.buttons["streamers"].invoke()
+                self.assertEqual(tabs.active,"streamers")
+            finally:b.destroy()
+        finally:a.destroy()
+
     def test_tabs_and_journal(self):
         import tkinter as tk
         from tkinter import ttk

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 EN = {
+    "Журнал матча": "Live match log",
     "Оверлеи": "Overlays",
     "F10 недоступна: клавиша занята.": "F10 unavailable: the hotkey is already in use.",
     "Обзор": "Overview",

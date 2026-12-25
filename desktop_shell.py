@@ -33,7 +33,7 @@ def search_commands(commands,query):
     return [c for c in commands if matches(c)]
 
 
-def navigation_icon(key,color):
+def navigation_icon(key,color,master):
     """Original, restrained 18px monochrome navigation glyphs."""
     scale=3
     im=Image.new("RGBA",(18*scale,18*scale))
@@ -47,7 +47,7 @@ def navigation_icon(key,color):
     elif key=="statistics":
         line([(3,15),(3,4)]);line([(3,15),(16,15)])
         for x,h in ((6,9),(10,5),(14,2.5)):line([(x,14),(x,h)])
-    elif key=="history":
+    elif key in ("history","live_timeline"):
         ellipse((2.7,2.7,15.3,15.3));line([(9,5.5),(9,9.3),(12,11)])
     elif key=="players":
         ellipse((3.5,3,8,7.5));ellipse((10,4,14,8))
@@ -68,7 +68,7 @@ def navigation_icon(key,color):
         ellipse((5,5,13,13));ellipse((7.5,7.5,10.5,10.5))
         for a,b in [((9,2.5),(9,5)),((9,13),(9,15.5)),((2.5,9),(5,9)),((13,9),(15.5,9)),
                     ((4.3,4.3),(6,6)),((12,12),(13.7,13.7)),((4.3,13.7),(6,12)),((12,6),(13.7,4.3))]:line([a,b])
-    return ImageTk.PhotoImage(im.resize((18,18),Image.Resampling.LANCZOS))
+    return ImageTk.PhotoImage(im.resize((18,18),Image.Resampling.LANCZOS),master=master)
 
 
 class Workspace:
@@ -106,7 +106,7 @@ class Workspace:
         root.bind("<Control-K>",lambda _:self.open_palette(),add="+")
 
     def add_nav(self,key,title,action,aliases=(),shortcut=""):
-        self.icons[key]=(navigation_icon(key,theme.MUTED),navigation_icon(key,"#F1B6BB"))
+        self.icons[key]=(navigation_icon(key,theme.MUTED,self.root),navigation_icon(key,"#F1B6BB",self.root))
         b=ttk.Button(self.navigation,text=self.L(title),image=self.icons[key][0],compound="left",command=action,style="Nav.TButton",takefocus=True)
         b.pack(fill="x",pady=2)
         self.nav[key]=(b,title)
@@ -117,7 +117,7 @@ class Workspace:
 
     def add_tool(self,key,title,action,aliases=(),visible=True):
         if visible:
-            self.icons[key]=(navigation_icon(key,theme.MUTED),navigation_icon(key,"#F1B6BB"))
+            self.icons[key]=(navigation_icon(key,theme.MUTED,self.root),navigation_icon(key,"#F1B6BB",self.root))
             b=ttk.Button(self.tools,text=self.L(title),image=self.icons[key][0],compound="left",command=action,style="Nav.TButton",takefocus=True)
             b.pack(fill="x",pady=2)
             self.nav[key]=(b,title)
@@ -154,7 +154,7 @@ class Workspace:
         y=max(0,self.root.winfo_rooty()+min(70,max(0,(self.root.winfo_height()-height)//2)))
         pop.geometry(f"{width}x{height}+{x}+{y}");pop.resizable(False,False);theme.dark_titlebar(pop)
         frame=ttk.Frame(pop,padding=16);frame.pack(fill="both",expand=True)
-        q=tk.StringVar();entry=ttk.Entry(frame,textvariable=q,font=("Segoe UI",12))
+        q=tk.StringVar(master=pop);entry=ttk.Entry(frame,textvariable=q,font=("Segoe UI",12))
         ttk.Label(frame,text=self.L("Найти раздел или действие"),style="Muted.TLabel").pack(anchor="w",pady=(0,6))
         entry.pack(fill="x",pady=(0,8))
         hint=ttk.Label(frame,text=self.L("↑ ↓  Выбрать   ·   Enter  Открыть   ·   Esc  Закрыть"),style="Muted.TLabel")

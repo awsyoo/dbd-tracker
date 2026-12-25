@@ -26,7 +26,7 @@ from localization import EN, language_of, translate
 import desktop_theme as theme
 from scripts.update_app import latest_release, validate_checkout
 
-VERSION = "0.9.0"
+VERSION = "0.9.1"
 ROOT = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
 
 def choose_home(root=ROOT):
@@ -2725,7 +2725,7 @@ def run_gui(cfg, store, *, preview_driver=None):
     root=tk.Tk()
     theme.apply_theme(root)
     L=lambda text:translate(language_of(cfg),text)
-    logo=ImageTk.PhotoImage(Image.open(ROOT/"assets"/"logo.png").resize((48,48)))
+    logo=ImageTk.PhotoImage(Image.open(ROOT/"assets"/"logo.png").resize((48,48)),master=root)
     root.iconphoto(True,logo)
     try:root.iconbitmap(default=str(ROOT/"assets"/"logo.ico"))
     except tk.TclError:pass
@@ -2760,7 +2760,7 @@ def run_gui(cfg, store, *, preview_driver=None):
         return L("Эталонов перков: {count}").format(count=PerkReferences().count())
     ref_status=tk.StringVar(value=ref_text())
     from desktop_shell import Workspace,open_overview
-    root._nav_logo=ImageTk.PhotoImage(Image.open(ROOT/"assets"/"logo.png").resize((32,32),Image.Resampling.LANCZOS))
+    root._nav_logo=ImageTk.PhotoImage(Image.open(ROOT/"assets"/"logo.png").resize((32,32),Image.Resampling.LANCZOS),master=root)
     workspace=Workspace(root,L,root._nav_logo,VERSION,status,ref_status,lambda:not busy.is_set() and root.grab_current() is None)
     root._workspace=workspace
     from map_overlay import OverlayController
@@ -2774,6 +2774,13 @@ def run_gui(cfg, store, *, preview_driver=None):
     streamers=StreamerController(root,DATA,lambda:find_game_window(require_foreground=True),busy.is_set,CHARACTERS,lambda:cfg.get("my_nickname",""),store.encounter_counts)
     from timeline_capture import TimelineController
     timeline=TimelineController(root,store.path,DATA/"overlays"/"models",lambda:find_game_window(require_foreground=True),busy.is_set,lambda:cfg.get("timeline_enabled",True),lambda:list(timers.settings.profiles.values()),lambda:overlay.settings.game_language)
+    live_timeline_window=None
+    def open_live_timeline_window():
+        nonlocal live_timeline_window
+        if live_timeline_window is not None and live_timeline_window.winfo_exists():
+            live_timeline_window.deiconify();live_timeline_window.lift();return
+        from live_timeline_view import open_live_timeline
+        live_timeline_window=open_live_timeline(root,timeline,language_of(cfg))
     root._timeline=timeline
     root._streamers=streamers
     root._overlay=overlay
@@ -2830,6 +2837,7 @@ def run_gui(cfg, store, *, preview_driver=None):
             if overview_window is not None and overview_window.winfo_exists():overview_window.destroy()
             if history_window is not None and history_window.winfo_exists():history_window.destroy()
             if overlay_page is not None and overlay_page.winfo_exists():overlay_page.destroy()
+            if live_timeline_window is not None and live_timeline_window.winfo_exists():live_timeline_window.destroy()
             open_overview_page()
             if cfg.get("auto_sync_google",False):manual_sync()
             else:
@@ -3122,7 +3130,7 @@ def run_gui(cfg, store, *, preview_driver=None):
                 fragment.pack_propagate(False)
                 tk.Label(fragment,text=(L(ROLES.get(r.role,"Не определена"))+((" · "+L("Я")) if r.status=="self" else "")),bg=theme.SURFACE,fg=theme.KILLER if r.role=="killer" else theme.SURVIVOR,font=("Segoe UI",9,"bold"),anchor="w",padx=8).pack(fill="both",expand=True)
             else:
-                p=ImageTk.PhotoImage(im.crop((215,y-19,700,y+19)).resize((225 if compact else 280,32)))
+                p=ImageTk.PhotoImage(im.crop((215,y-19,700,y+19)).resize((225 if compact else 280,32)),master=win)
                 photos.append(p);ttk.Label(grid,image=p).grid(row=3*i+1,column=0,pady=(5,2),padx=4)
             c=tk.StringVar(value=character_display_name(r.character,language_of(cfg)));n=tk.StringVar(value=r.nickname);s=tk.StringVar(value="" if optional_score(r.score)<0 else str(r.score));st=tk.StringVar(value=ui_status[r.status])
             outcome=tk.StringVar(value=ui_outcomes.get(r.outcome,ui_outcomes["unknown"]) if r.role=="survivor" else "")
@@ -3202,7 +3210,7 @@ def run_gui(cfg, store, *, preview_driver=None):
                     tk.Label(tile,text=str(j+1),font=("Segoe UI",12,"bold"),bg=theme.FIELD,fg=theme.MUTED).pack(expand=True)
                     ranked=[]
                 else:
-                    icon=ImageTk.PhotoImage(crop.resize((36,36),Image.Resampling.LANCZOS));photos.append(icon)
+                    icon=ImageTk.PhotoImage(crop.resize((36,36),Image.Resampling.LANCZOS),master=win);photos.append(icon)
                     ttk.Label(cell,image=icon).pack(side="left",padx=(0,3))
                     accepted,ranked=refs.suggest(crop,r.role)
                 value=r.perks[j]
@@ -3432,6 +3440,7 @@ def run_gui(cfg, store, *, preview_driver=None):
     workspace.add_nav("characters","Персонажи",open_characters_window,("characters","killer","survivor"),"Ctrl+5")
     workspace.add_nav("perks","Перки и билды",open_perk_window,("perks","builds"),"Ctrl+6")
     workspace.add_nav("overlays","Оверлеи",open_overlay_page,("overlays","maps","карты","час"),"Ctrl+7")
+    workspace.add_nav("live_timeline","Журнал матча",open_live_timeline_window,("live timeline","diagnostics","хронология","журнал"),"Ctrl+8")
     workspace.add_tool("demo","Тестовый матч",open_demo,("demo","test"))
     workspace.add_tool("settings","Настройки",edit_settings,("settings","preferences"))
     workspace.add_tool("csv","Открыть CSV",lambda:os.startfile(str(DATA)),("export","csv"),visible=False)

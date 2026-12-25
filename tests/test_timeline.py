@@ -86,3 +86,16 @@ class TimelineTests(unittest.TestCase):
             self.assertNotIn("3",data["participants"])
             self.assertFalse(store.add(demo_match("Tester"),"Tester",r.id))
             self.assertEqual(len(ts.load(1)["events"]),2)
+
+    def test_live_feedback(self):
+        with tempfile.TemporaryDirectory() as d:
+            store=Store(Path(d)/"db.sqlite");ts=TimelineStore(store.path)
+            r=self.started();ts.flush(r)
+            data=ts.live(r.id);event=data["events"][0]
+            ts.add_feedback(r.id,999,"correct","good",event["id"])
+            ts.add_feedback(r.id,1234,"missing","not captured")
+            data=ts.live(r.id)
+            self.assertEqual(data["feedback"][0]["timestamp_ms"],event["timestamp_ms"])
+            self.assertEqual(data["feedback"][1]["timestamp_ms"],1234)
+            self.assertEqual(len(data["events"]),1)
+            with self.assertRaises(ValueError):ts.add_feedback(r.id,0,"incorrect","bad",99999)

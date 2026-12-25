@@ -23,6 +23,11 @@ CREATE TABLE IF NOT EXISTS timeline_events(
  source TEXT NOT NULL, confidence REAL NOT NULL, payload TEXT NOT NULL, raw_text TEXT
 );
 CREATE INDEX IF NOT EXISTS timeline_events_session ON timeline_events(session_id,timestamp_ms,id);
+CREATE TABLE IF NOT EXISTS timeline_feedback(
+ id INTEGER PRIMARY KEY, session_id TEXT NOT NULL REFERENCES timeline_sessions(id) ON DELETE CASCADE,
+ event_id INTEGER REFERENCES timeline_events(id) ON DELETE CASCADE,
+ timestamp_ms INTEGER NOT NULL, verdict TEXT NOT NULL, note TEXT NOT NULL
+);
 """
 
 def wall_time():
@@ -237,6 +242,34 @@ class TimelineStore:
         if nonempty>=2 and not mapping:return
         db.execute("UPDATE timeline_sessions SET match_id=?,participants=?,names='{}' WHERE id=?",
                    (match_id,json.dumps(mapping,ensure_ascii=False),session_id))
+
+    def live(self,session_id):
+        if not session_id:return None
+        with self.connect() as db:
+            row=db.execute("SELECT duration_ms,status,partial,names,participants FROM timeline_sessions WHERE id=?",(session_id,)).fetchone()
+            if not row:return None
+            duration,status,partial,names,participants=row
+            names=json.loads(names)
+            for slot,participant in json.loads(participants).items():
+                names[slot]=participant.get("nickname","")
+            events=[dict(id=e[0],participant_id=e[1],type=e[2],timestamp_ms=e[3],confidence=e[4],
+                         payload=json.loads(e[5]),raw_text=e[6],source=e[7],detected_at=e[8],duration_ms=e[9])
+                    for e in db.execute("""SELECT id,participant_id,type,timestamp_ms,confidence,payload,
+                         raw_text,source,detected_at,duration_ms FROM timeline_events
+                         WHERE session_id=? ORDER BY id DESC LIMIT 500""",(session_id,))]
+            feedback=[dict(event_id=e[0],timestamp_ms=e[1],verdict=e[2],note=e[3])
+                      for e in db.execute("SELECT event_id,timestamp_ms,verdict,note FROM timeline_feedback WHERE session_id=? ORDER BY id",(session_id,))]
+            return dict(duration_ms=duration,status=status,partial=bool(partial),names=names,events=events,feedback=feedback)
+
+    def add_feedback(self,session_id,timestamp_ms,verdict,note,event_id=None):
+        if verdict not in ("correct","incorrect","missing"):raise ValueError("Invalid feedback")
+        with self.connect() as db:
+            if event_id is not None:
+                row=db.execute("SELECT timestamp_ms FROM timeline_events WHERE id=? AND session_id=?",(event_id,session_id)).fetchone()
+                if not row:raise ValueError("Event is not in this session")
+                timestamp_ms=row[0]
+            db.execute("INSERT INTO timeline_feedback(session_id,event_id,timestamp_ms,verdict,note) VALUES(?,?,?,?,?)",
+                       (session_id,event_id,max(0,int(timestamp_ms)),verdict,note.strip()[:2000]))
 
     def load(self,match_id):
         with self.connect() as db:

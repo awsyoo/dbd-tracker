@@ -158,7 +158,7 @@ def open_overlay(parent, controller, language):
         if image:
             image=image.resize((iw,ih),Image.Resampling.LANCZOS)
             image.putalpha(image.getchannel("A").point(lambda a:round(a*cfg.opacity/100)))
-            canvas.photo=ImageTk.PhotoImage(image)
+            canvas.photo=ImageTk.PhotoImage(image,master=canvas)
             canvas.create_image(x,y,image=canvas.photo,anchor="nw")
         else:
             canvas.create_rectangle(x,y,x+iw,y+ih,fill="#40314D",outline="#9272AB",width=1)

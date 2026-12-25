@@ -22,7 +22,7 @@ class OverlayTabs(ttk.Frame):
         glyphs={"maps":"overlays","timers":"history","streamers":"streamers"}
         for key in labels:
             cell=ttk.Frame(self.bar);cell.pack(side="left",padx=(0,6))
-            self.icons[key]=(navigation_icon(glyphs[key],theme.MUTED),navigation_icon(glyphs[key],theme.KILLER))
+            self.icons[key]=(navigation_icon(glyphs[key],theme.MUTED,self),navigation_icon(glyphs[key],theme.KILLER,self))
             button=ttk.Button(cell,text=labels[key],image=self.icons[key][0],compound="left",
                               style="Tab.TButton",command=lambda k=key:self.show(k),width=14)
             button.pack(fill="x")

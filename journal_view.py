@@ -117,9 +117,9 @@ class JournalPanel(ttk.Frame):
         tr=self.tr
         header=ttk.Frame(self,style="Surface.TFrame");header.pack(fill="x")
         ttk.Label(header,text=tr("Журнал лобби","Lobby activity"),style="SurfaceHeading.TLabel").pack(side="left")
-        self.count=tk.StringVar(value="0/4")
+        self.count=tk.StringVar(master=self,value="0/4")
         ttk.Label(header,textvariable=self.count,style="SurfaceMuted.TLabel").pack(side="right")
-        self.info=tk.StringVar()
+        self.info=tk.StringVar(master=self)
         ttk.Label(self,textvariable=self.info,style="SurfaceMuted.TLabel",wraplength=320,justify="left").pack(anchor="w",fill="x",pady=(5,12))
         self.rows=[]
         self.links=[""]*4
@@ -140,7 +140,7 @@ class JournalPanel(ttk.Frame):
                 target.bind("<Return>",lambda e,index=i:self.open_stream(index),add="+")
                 target.bind("<space>",lambda e,index=i:self.open_stream(index),add="+")
             if i<3:tk.Frame(self,bg=theme.LINE,height=1).pack(fill="x",pady=(0,5))
-        self.footer=tk.StringVar()
+        self.footer=tk.StringVar(master=self)
         ttk.Label(self,textvariable=self.footer,style="SurfaceMuted.TLabel",wraplength=320,justify="left").pack(anchor="w",fill="x",pady=(8,0))
         self.signature=None
 

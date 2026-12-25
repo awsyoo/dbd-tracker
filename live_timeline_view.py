@@ -1,0 +1,110 @@
+"""Live read-only observation view, with local tester feedback."""
+import json
+import sqlite3
+import tkinter as tk
+from tkinter import ttk
+import desktop_theme as theme
+from timeline_view import LABELS,COLORS,clock
+
+def open_live_timeline(parent,controller,language):
+    ru=language=="ru"
+    L=lambda a,b:a if ru else b
+    win=tk.Toplevel(parent);win.title(L("Журнал матча","Live match log"))
+    win.configure(bg=theme.BG);win.geometry("900x620");win.minsize(640,440)
+    theme.dark_titlebar(win)
+    body=ttk.Frame(win,padding=16);body.pack(fill="both",expand=True)
+    header=ttk.Frame(body);header.pack(fill="x")
+    ttk.Label(header,text=L("Журнал матча","Live match log"),style="Heading.TLabel").pack(side="left")
+    current=tk.Label(header,bg=theme.BG,fg=theme.MUTED);current.pack(side="right")
+    status=tk.StringVar(master=win);ttk.Label(body,textvariable=status,style="Muted.TLabel",wraplength=820).pack(anchor="w",pady=(6,8))
+    slots=ttk.Frame(body,style="Surface.TFrame",padding=8);slots.pack(fill="x")
+    portrait=[]
+    for i in range(4):
+        slots.columnconfigure(i,weight=1)
+        label=tk.Label(slots,bg=theme.SURFACE,fg=theme.MUTED,anchor="w",justify="left",wraplength=180)
+        label.grid(row=0,column=i,sticky="ew",padx=5);portrait.append(label)
+    info=tk.StringVar(master=win);ttk.Label(body,textvariable=info,style="Muted.TLabel",wraplength=820).pack(anchor="w",pady=7)
+    table=ttk.Frame(body);table.pack(fill="both",expand=True)
+    tree=ttk.Treeview(table,columns=("time","player","event","confidence","mark"),show="headings",selectmode="browse")
+    for key,title,width in (("time",L("Время","Time"),75),("player",L("Игрок","Player"),110),("event",L("Событие","Event"),290),("confidence",L("Совпадение","Confidence"),85),("mark",L("Оценка","Feedback"),95)):
+        tree.heading(key,text=title);tree.column(key,width=width,stretch=key=="event")
+    for name,color in COLORS.items():tree.tag_configure(name,foreground=color)
+    bar=ttk.Scrollbar(table,orient="vertical",command=tree.yview);tree.configure(yscrollcommand=bar.set)
+    tree.pack(side="left",fill="both",expand=True);bar.pack(side="right",fill="y")
+    foot=ttk.Frame(body);foot.pack(fill="x",pady=(10,0))
+    note=tk.StringVar(master=win);ttk.Entry(foot,textvariable=note).pack(side="left",fill="x",expand=True,padx=(0,6))
+    detail=tk.StringVar(master=win,value=L("Выбери событие или запиши пропуск.","Select an event or report a missed event."))
+    ttk.Label(body,textvariable=detail,style="Muted.TLabel",wraplength=820).pack(anchor="w",pady=(6,0))
+    state={"key":None,"data":None,"snap":None,"timer":None}
+    verdicts={"correct":L("Верно","Correct"),"incorrect":L("Ошибка","Incorrect"),"missing":L("Пропуск","Missing")}
+    labels={"disabled":L("Отключено","Disabled"),"busy":L("Пауза: обработка матча","Paused: processing match"),
+        "unfocused":L("Ожидание активного окна DBD","Waiting for DBD foreground"),"error":L("Ошибка распознавания","Recognition error"),
+        "finished":L("Матч завершён","Match finished"),"interrupted":L("Запись прервана","Interrupted"),
+        "scanning":L("Поиск HUD","Looking for HUD"),"hud_missing":L("HUD не подтверждён","HUD not confirmed"),
+        "confirming":L("Подтверждение начала матча","Confirming match start"),"recording":L("Запись идёт","Recording")}
+    def label_event(e):
+        text=e["raw_text"] or LABELS.get(e["type"],(e["type"],e["type"]))[not ru]
+        if e["type"]=="generator":text+=f" ×{e['payload'].get('count',1)} ({e['payload'].get('remaining','?')})"
+        if e["duration_ms"] is not None:text+=f" · {clock(e['duration_ms'])}"
+        return text
+    def selected():
+        sel=tree.selection()
+        return next((e for e in (state["data"] or {}).get("events",[]) if sel and str(e["id"])==sel[0]),None)
+    def mark(verdict):
+        snap=state["snap"];data=state["data"];event=selected() if verdict!="missing" else None
+        if not snap or not data or (verdict!="missing" and not event):return
+        try:
+            controller.store.add_feedback(snap["session_id"],snap["duration_ms"] if snap["duration_ms"] is not None else data["duration_ms"],verdict,note.get(),event["id"] if event else None)
+            note.set("");state["key"]=None;detail.set(L("Замечание сохранено локально.","Feedback saved locally."))
+        except (sqlite3.Error,ValueError) as exc:detail.set(str(exc))
+    for verdict in ("correct","incorrect","missing"):
+        ttk.Button(foot,text=verdicts[verdict],command=lambda v=verdict:mark(v)).pack(side="left",padx=2)
+    def copy():
+        snap=state["snap"] or {};data=state["data"] or {}
+        # No screenshots or network transmission; copy only on request.
+        export={"status":snap.get("status"),"session":snap.get("session_id"),"error":snap.get("error"),
+                "diagnostics":snap.get("diagnostic"),"states":snap.get("states"),"scans":snap.get("scan_count"),**data}
+        win.clipboard_clear();win.clipboard_append(json.dumps(export,ensure_ascii=False,indent=2,default=str))
+        detail.set(L("Диагностика скопирована (может содержать ники).","Diagnostics copied (may contain names)."))
+    ttk.Button(header,text=L("Копировать диагностику","Copy diagnostics"),command=copy).pack(side="right",padx=10)
+    def selection(_):
+        e=selected()
+        if e:detail.set(f"{clock(e['timestamp_ms'])} · {e['source']} · {e['detected_at']} · {e['payload']}")
+    tree.bind("<<TreeviewSelect>>",selection)
+    def refresh():
+        state["timer"]=None
+        if not win.winfo_exists():return
+        try:
+            snap=controller.live_status();state["snap"]=snap;obs=snap["observation"];mode=snap["status"]
+            current.configure(text=labels.get(mode,mode),fg=theme.OK if mode=="recording" else theme.MISSING_TEXT if mode=="error" else theme.UNCERTAIN_TEXT)
+            age=f"{snap['age']:.1f}s" if snap["age"] is not None else "—"
+            status.set(L("Последняя проверка: ","Last scan: ")+age+f" · {snap['scan_count']} "+L("проверок","scans")+(f" · {snap['error']}" if snap["error"] else ""))
+            for i,widget in enumerate(portrait):
+                raw=obs.states[i] if obs else None;stable=snap["states"][i]
+                rawname=LABELS.get(raw,(L("Не распознано","Unknown"),L("Не распознано","Unknown")))[not ru]
+                name=snap["names"].get(str(i)) or L(f"Выживший {i+1}",f"Survivor {i+1}")
+                confidence=f" {obs.confidence[i]:.0%}" if obs and raw else ""
+                suffix=L(" · подтверждено"," · confirmed") if raw and raw==stable else L(" · не подтверждено"," · unconfirmed") if raw else ""
+                widget.configure(text=f"{name}\n{rawname}{confidence}{suffix}",fg=theme.OK if raw and raw==stable and mode=="recording" else theme.UNCERTAIN_TEXT if raw else theme.MUTED)
+            gen=obs.generators if obs else None
+            info.set(L("Генераторы: ","Generators: ")+str(gen if gen is not None else "—")+L(" · подтверждено: "," · confirmed: ")+str(snap["generators"] if snap["generators"] is not None else "—")+L(" · уведомлений: "," · notifications: ")+str(len(obs.scores) if obs and obs.scores is not None else "—"))
+            key=(snap["session_id"],snap["revision"])
+            if key!=state["key"]:
+                data=controller.store.live(snap["session_id"]);state["data"]=data;state["key"]=key
+                sel=tree.selection();y=tree.yview()[0];tree.delete(*tree.get_children())
+                if data:
+                    marks={f["event_id"]:verdicts[f["verdict"]] for f in data["feedback"] if f["event_id"] is not None}
+                    for e in data["events"]:
+                        slot=e["participant_id"];player=data["names"].get(str(slot)) or (f"#{slot+1}" if slot is not None else "—")
+                        tree.insert("","end",iid=str(e["id"]),values=(clock(e["timestamp_ms"]),player,label_event(e),f"{e['confidence']:.0%}",marks.get(e["id"],"")),tags=(e["type"],))
+                    if sel and tree.exists(sel[0]):tree.selection_set(sel[0])
+                    tree.yview_moveto(y)
+        except (sqlite3.Error,ValueError) as exc:status.set(str(exc))
+        finally:
+            if win.winfo_exists():state["timer"]=win.after(700,refresh)
+    def close(event):
+        if event.widget is win and state["timer"] is not None:
+            try:win.after_cancel(state["timer"])
+            except tk.TclError:pass
+            state["timer"]=None
+    win.bind("<Destroy>",close);refresh();return win

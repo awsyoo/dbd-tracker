@@ -62,7 +62,7 @@ class OverlayWindow:
         x,y,w,h=fit_rect(rect,self.image.size,settings.size,settings.x,settings.y)
         key=(image_key,w,h)
         if key!=self.cache:
-            self.photo=ImageTk.PhotoImage(self.image.resize((w,h),Image.Resampling.LANCZOS))
+            self.photo=ImageTk.PhotoImage(self.image.resize((w,h),Image.Resampling.LANCZOS),master=self.win)
             self.label.configure(image=self.photo);self.cache=key
         if self.opacity!=settings.opacity:
             self.win.attributes("-alpha",settings.opacity/100);self.opacity=settings.opacity

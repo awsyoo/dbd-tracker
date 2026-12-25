@@ -25,7 +25,34 @@ class TimelineController:
         self.recorder=Recorder();self.results=queue.Queue();self.worker=None
         self.timer=None;self.closed=False;self.generation=0;self.last_scan=0.;self.last_flush=0.
         self.ocr=None;self.ocr_key=None;self.error="";self.last_names=0.;self.cooldown=0.
+        self.last_observation=None;self.last_observation_at=0.;self.latest_session_id=None;self.diagnostic={};self.scan_count=0;self.revision=0
         self.last_game=None;self.last_end_scan=0.;self.last_banner=0.;self.reserved=None;self.reserved_at=0.;self.active_profile=None
+
+    def flush(self,recorder):
+        self.store.flush(recorder)
+        if recorder.id:
+            self.latest_session_id=recorder.id
+            self.revision+=1
+
+    def live_status(self,now=None):
+        now=time.monotonic() if now is None else now
+        obs=self.last_observation
+        r=self.recorder
+        if not self.enabled():status="disabled"
+        elif self.blocked():status="busy"
+        elif self.last_game is None:status="unfocused"
+        elif self.error:status="error"
+        elif r.status in ("finished","interrupted"):status=r.status
+        elif now<self.cooldown:status="finished"
+        elif obs is None or now-self.last_observation_at>8:status="scanning"
+        elif not obs.valid:status="hud_missing"
+        elif r.status=="recording":status="recording"
+        else:status="confirming"
+        return dict(status=status,session_id=r.id or self.latest_session_id,revision=self.revision,
+                    observation=obs,age=max(0,now-self.last_observation_at) if obs else None,
+                    states=tuple(r.stable),pending=tuple(r.pending),names=dict(r.names),generators=r.gen,
+                    error=self.error,scan_count=self.scan_count,diagnostic=dict(self.diagnostic),
+                    duration_ms=r.ms(r.last) if r.id else None)
 
     def start(self):
         if not self.closed and self.timer is None:self.timer=self.root.after(250,self.tick)
@@ -34,7 +61,7 @@ class TimelineController:
         self.closed=True;self.generation+=1
         if self.timer is not None:self.root.after_cancel(self.timer);self.timer=None
         self.recorder.finish(time.monotonic())
-        try:self.store.flush(self.recorder)
+        try:self.flush(self.recorder)
         except Exception as exc:self.error=str(exc)[:160]
 
     def freeze(self):
@@ -44,7 +71,7 @@ class TimelineController:
         if not r.id:return self.reserved if now-self.reserved_at<=120 else None
         if now-r.last>120:return None
         if r.status=="recording":r.finish(now,confirmed=True)
-        self.store.flush(r);self.recorder=Recorder()
+        self.flush(r);self.recorder=Recorder()
         self.reserved=r.id;self.reserved_at=now;self.active_profile=None
         return r.id
 
@@ -74,8 +101,10 @@ class TimelineController:
             count=sum(s is not None for s,c in states)
             x,y,d=centers[-1]
             gen=None;intro=None;end=False;names=(None,)*4;scores=None
+            diagnostic={"generator_ocr":None,"score_ocr":None,"recognized_slots":count}
             if count>=3:
-                gen=digit_count(self.ocr.read(capture((x-d*.55,y+d*.65,x+d*1.6,y+d*1.65))))
+                lines=self.ocr.read(capture((x-d*.55,y+d*.65,x+d*1.6,y+d*1.65)))
+                diagnostic["generator_ocr"]=lines;gen=digit_count(lines)
             if read_banner and not recording:
                 intro=detect_map(self.ocr.read(capture(region(rect,"map"))))
             if read_end and (recording or count<3):
@@ -91,11 +120,12 @@ class TimelineController:
                     result.append(candidates[0] if len(candidates)==1 else None)
                 names=tuple(result)
             if valid and recording:
-                scores=parse_scores(self.ocr.read(capture((l+w*.72,t+h*.02,l+w*.995,t+h*.36))))
+                lines=self.ocr.read(capture((l+w*.72,t+h*.02,l+w*.995,t+h*.36)))
+                diagnostic["score_ocr"]=lines;scores=parse_scores(lines)
             if not self.closed and generation==self.generation and not self.blocked() and self.find_window()==game:
-                self.results.put((generation,Observation(now,valid,tuple(s for s,c in states),gen,intro,end,names,scores,tuple(c for s,c in states)),"",profile))
+                self.results.put((generation,Observation(now,valid,tuple(s for s,c in states),gen,intro,end,names,scores,tuple(c for s,c in states)),"",profile,diagnostic))
         except Exception as exc:
-            self.results.put((generation,Observation(now),str(exc)[:160],None))
+            self.results.put((generation,Observation(now),str(exc)[:160],None,{}))
 
     def tick(self):
         self.timer=None
@@ -103,10 +133,11 @@ class TimelineController:
         now=time.monotonic()
         try:
             while True:
-                try:g,o,error,profile=self.results.get_nowait()
+                try:g,o,error,profile,diagnostic=self.results.get_nowait()
                 except queue.Empty:break
                 if g!=self.generation:continue
                 self.error=error
+                self.last_observation=o;self.last_observation_at=now;self.scan_count+=1;self.diagnostic=diagnostic
                 if self.recorder.status in ("finished","interrupted"):
                     # A new confirmed map intro or new gameplay after the end
                     # can start its own draft, never overwrite the previous one.
@@ -114,21 +145,22 @@ class TimelineController:
                         self.recorder=Recorder();self.active_profile=None
                     else:continue
                 if self.recorder.status=="recording" and o.now-self.recorder.last>120:
-                    self.recorder.finish(o.now);self.store.flush(self.recorder);self.recorder=Recorder();self.active_profile=None
+                    self.recorder.finish(o.now);self.flush(self.recorder);self.recorder=Recorder();self.active_profile=None
                 self.recorder.observe(o)
                 if self.recorder.id:
                     self.reserved=None
                     if self.active_profile is None and o.valid:self.active_profile=profile
-                if self.recorder.events:self.store.flush(self.recorder)
+                if self.recorder.events:self.flush(self.recorder)
             if not self.enabled():
+                self.last_game=None
                 if self.recorder.status=="recording":
-                    self.recorder.finish(now);self.store.flush(self.recorder)
+                    self.recorder.finish(now);self.flush(self.recorder)
                 return
             game=self.find_window() if sys.platform=="win32" and not self.blocked() else None
             if game is None or (self.last_game is not None and game!=self.last_game):
                 self.recorder.observe(Observation(now))
                 if self.recorder.status=="recording" and now-self.recorder.last>120:self.recorder.finish(now)
-                if self.recorder.events:self.store.flush(self.recorder)
+                if self.recorder.events:self.flush(self.recorder)
             self.last_game=game
             if not game or now<self.cooldown or (self.worker and self.worker.is_alive()):return
             recording=self.recorder.status=="recording"
@@ -144,7 +176,7 @@ class TimelineController:
             self.worker=threading.Thread(target=self.scan,args=(self.generation,game,profiles,self.language(),recording,read_names,read_end,read_banner),daemon=True)
             self.worker.start()
             if recording and now-self.last_flush>=5:
-                self.store.flush(self.recorder);self.last_flush=now
+                self.flush(self.recorder);self.last_flush=now
         except Exception as exc:
             self.error=str(exc)[:160]
         finally:
