@@ -26,7 +26,7 @@ from localization import EN, language_of, translate
 import desktop_theme as theme
 from scripts.update_app import latest_release, validate_checkout
 
-VERSION = "0.4.9"
+VERSION = "0.4.10"
 ROOT = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
 
 def choose_home(root=ROOT):
@@ -2025,6 +2025,28 @@ class Store:
             matches={m.id:m for m in (MatchData(*r) for r in db.execute(f"SELECT {MATCH_COLUMNS} FROM matches"))}
         return entries,matches
 
+    def perk_observations(self):
+        """Read all participant builds in a single snapshot, including anonymous seats."""
+        from perk_analysis import Observation
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("BEGIN")
+            matches=[MatchData(*r) for r in db.execute(f"SELECT {MATCH_COLUMNS} FROM matches")]
+            history=collections.defaultdict(list)
+            for r in db.execute("""SELECT m.played_at,e.nickname,e.character,e.role,e.relation,m.my_role,m.my_character,e.score,m.id,e.outcome,e.status,e.slot,e.perks
+                FROM encounters e JOIN matches m ON m.id=e.match_id ORDER BY m.id,e.slot"""):
+                e=Encounter(*r);history[e.match_id].append(e)
+        result=[]
+        for m in matches:
+            killer_result=(m.dead or 0)/4 if m.complete else None
+            def outcome(role,value):
+                if role=="survivor":
+                    return 1.0 if value=="escaped" else 0.0 if value=="dead" else None
+                return killer_result if role=="killer" else None
+            result.append(Observation(m.id,m.date,m.role,"self",decode_perks(m.my_perks_json,m.role),outcome(m.role,m.my_outcome)))
+            for e in fill_legacy_participants(m,history[m.id]):
+                result.append(Observation(m.id,e.date,e.role,e.relation,decode_perks(e.perks_json,e.role),outcome(e.role,e.outcome)))
+        return result
+
     @staticmethod
     def _load_match(db, match_id, my_nick):
         item=db.execute(f"SELECT {MATCH_COLUMNS},my_slot FROM matches WHERE id=?",(match_id,)).fetchone()
@@ -2675,6 +2697,7 @@ def run_gui(cfg, store, *, preview_driver=None):
     reader=None
     stats_window=None
     players_window=None
+    perk_window=None
     status=tk.StringVar(value=L("Готов к записи. Распознавание выполняется локально."))
     localized_widgets=[]
     def localized(widget,text):
@@ -2726,6 +2749,7 @@ def run_gui(cfg, store, *, preview_driver=None):
         if old_language!=language_of(cfg):
             if stats_window is not None and stats_window.winfo_exists():stats_window.destroy()
             if players_window is not None and players_window.winfo_exists():players_window.destroy()
+            if perk_window is not None and perk_window.winfo_exists():perk_window.destroy()
             if cfg.get("auto_sync_google",False):manual_sync()
             else:
                 try:store.export(DATA,language_of(cfg))
@@ -2791,7 +2815,7 @@ def run_gui(cfg, store, *, preview_driver=None):
                 status.set(L("CSV не обновлён: ")+str(exc))
             finally:
                 closed()
-                refresh_personal_stats();refresh_players()
+                refresh_personal_stats();refresh_players();refresh_perk_analysis()
         try:
             m,rows=store.load_match(mid,cfg["my_nickname"])
             review(None,rows,history={"window":parent,"id":mid,"date":local_datetime(m.date),"saved":saved,"closed":closed})
@@ -2811,9 +2835,23 @@ def run_gui(cfg, store, *, preview_driver=None):
             players_window=open_players(root,store.player_history,lang,lambda v:character_display_name(v,lang),local_datetime,player_perks,edit_player_match)
         except (sqlite3.Error,tk.TclError) as exc:
             messagebox.showerror("DBD Tracker",L("Не удалось открыть игроков: ")+str(exc),parent=root)
+    def refresh_perk_analysis():
+        if perk_window is not None and perk_window.winfo_exists():
+            try:perk_window.refresh_perks()
+            except (sqlite3.Error,tk.TclError):pass
+    def open_perk_window():
+        nonlocal perk_window
+        if perk_window is not None and perk_window.winfo_exists():
+            refresh_perk_analysis();perk_window.deiconify();perk_window.lift();return
+        from perk_analysis_view import open_perk_analysis
+        lang=language_of(cfg)
+        try:
+            perk_window=open_perk_analysis(root,store.perk_observations,lang,lambda n:perk_display_name(n,lang),perk_search_choices)
+        except (sqlite3.Error,tk.TclError) as exc:
+            messagebox.showerror("DBD Tracker",L("Не удалось открыть перки и билды: ")+str(exc),parent=root)
     def finish(msg, ok=True):
         status.set(msg);busy.clear()
-        refresh_personal_stats();refresh_players()
+        refresh_personal_stats();refresh_players();refresh_perk_analysis()
         beep(ok)
     def sync_worker(prefix=""):
         try:
@@ -3156,7 +3194,8 @@ def run_gui(cfg, store, *, preview_driver=None):
     localized(ttk.Button(task_actions,command=open_personal_stats,style="Accent.TButton"),"Моя статистика").grid(row=0,column=0,sticky="w",padx=(0,8))
     localized(ttk.Button(task_actions,command=lambda:open_history()),"История матчей").grid(row=0,column=1,sticky="w")
     localized(ttk.Button(task_actions,command=open_players_window),"Игроки").grid(row=1,column=0,sticky="w",pady=(7,0),padx=(0,8))
-    localized(ttk.Button(task_actions,command=open_demo,style="Toolbar.TButton"),"Тестовый матч").grid(row=1,column=1,sticky="w",pady=(7,0))
+    localized(ttk.Button(task_actions,command=open_perk_window),"Перки и билды").grid(row=1,column=1,sticky="w",pady=(7,0))
+    localized(ttk.Button(buttons,command=open_demo,style="Toolbar.TButton"),"Тестовый матч").pack(side="left",padx=5)
     def open_history():
         if busy.is_set():
             messagebox.showinfo("DBD Tracker",L("Дождись завершения текущей операции."),parent=root)
@@ -3254,7 +3293,7 @@ def run_gui(cfg, store, *, preview_driver=None):
             try:store.export(DATA,language_of(cfg))
             except (OSError,sqlite3.Error) as exc:notice+=" "+L("CSV не обновлён: ")+str(exc)
             refresh(preferred=mid)
-            refresh_personal_stats();refresh_players()
+            refresh_personal_stats();refresh_players();refresh_perk_analysis()
             message.set(notice)
         def edit(event=None):
             mid=selection()

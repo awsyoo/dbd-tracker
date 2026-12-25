@@ -56,6 +56,10 @@ Open **My statistics** to see the local dashboard with survivor and killer resul
 
 Open **Players** to search by nickname, sort by match count or dates, filter allies/opponents and find repeat encounters. Open a profile to view each match, its result, characters, scores and recorded perks. Open a match directly to correct its data. Profiles refresh after edits or deletions. Matches are counted once per visible nickname; identical nicknames are not proof of the same account. Anonymous players remain in match/perk statistics, not in this directory.
 
+### Perks and builds
+
+Open **Perks & builds** to compare individual perks or exact combinations, independent of slot order. Select survivor or killer, your own builds, other players, allies or opponents, and a time period. Search in either game language and by former perk names. Confirmed picks include readable perks from partial builds; pick rates use only complete builds, including known empty slots. Outcome rates exclude disconnects and unknown outcomes (killer rates require all four survivor outcomes). Small result samples are marked in amber; recorded associations are not proof of a perk's effectiveness. Anonymous players are included.
+
 ### Local match history
 
 Open **Match history** to browse saved matches. Search by player nickname, character (either language), date or number; filter by role. Double-click or select Open and edit to correct the players, scores, outcomes and perks. Delete requires confirmation. The SQLite database is the source of truth; CSVs are refreshed locally. Google Sheets sync is manual by default; enable automatic sync in Settings if needed.
