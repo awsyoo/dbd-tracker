@@ -26,7 +26,7 @@ The desktop interface uses a high-contrast dark theme with keyboard-friendly mat
 
 | Feature | What you get |
 | --- | --- |
-| Match history | Separate survivor and killer histories, scores, escapes and kills |
+| Match history | Local searchable history, role filters, view, edit and delete matches |
 | Player encounters | Repeat encounters, allies and opponents, first and last seen |
 | Perks and builds | Your own and other players' perks, including anonymous participants |
 | Personal statistics | Match totals, character usage, escape and kill rates, plus 7/30-day trends |
@@ -47,6 +47,10 @@ The desktop interface uses a high-contrast dark theme with keyboard-friendly mat
 3. Open the cloned folder and run `install.bat`.
 4. If upgrading an older installation, close it and run `migrate.bat` **before** starting the new version. Select the old folder to copy your local data and credentials without deleting the originals.
 5. Run `start.bat` and enter your in-game nickname. Google Sheets setup is optional.
+
+### Local match history
+
+Open **Match history** to browse saved matches. Search by player nickname, character (either language), date or number; filter by role. Double-click or select Open and edit to correct the players, scores, outcomes and perks. Delete requires confirmation. The SQLite database is the source of truth; CSVs are refreshed locally. Google Sheets sync is manual by default; enable automatic sync in Settings if needed.
 
 ### Try without the game
 

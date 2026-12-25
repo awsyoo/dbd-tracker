@@ -317,6 +317,18 @@ class SheetsTests(unittest.TestCase):
                 calls.clear()
                 with self.assertRaisesRegex(ValueError,"отсутствующие"):tracker.sync_google(s,cfg)
                 self.assertEqual([x[0] for x in calls],["GET","GET","GET"])
+                # An explicitly deleted local ID is recognized only with its
+                # original date; unknown records still block remote writes.
+                alternate_remote=None
+                s.add(rows(10,"killer"),"TestSelf")
+                s.delete_match(1)
+                calls.clear()
+                self.assertIn("обновлена",tracker.sync_google(s,cfg))
+                self.assertEqual(calls[-1][0],"POST")
+                remote["values"][1][1]+=1
+                calls.clear()
+                with self.assertRaisesRegex(ValueError,"отсутствующие"):tracker.sync_google(s,cfg)
+                self.assertTrue(all(x[0]=="GET" for x in calls))
 
 if __name__=="__main__":
     unittest.main()

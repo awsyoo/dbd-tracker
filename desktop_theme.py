@@ -108,6 +108,13 @@ def apply_theme(root):
         style.configure(name,background="#54575F",troughcolor=BG,bordercolor=BG,
                         lightcolor="#54575F",darkcolor="#54575F",arrowcolor=MUTED)
         style.map(name,background=[("active","#777B85")])
+    style.configure("Treeview",background=BG,fieldbackground=BG,foreground=TEXT,
+                    rowheight=32,bordercolor=BORDER,lightcolor=BG,darkcolor=BG)
+    style.configure("Treeview.Heading",background=SURFACE,foreground=MUTED,
+                    font=("Segoe UI",10,"bold"),padding=(6,8),bordercolor=LINE,
+                    lightcolor=SURFACE,darkcolor=SURFACE)
+    style.map("Treeview",background=[("selected",SELECTION)],foreground=[("selected",TEXT)])
+    style.map("Treeview.Heading",background=[("active",FIELD)])
     dark_titlebar(root)
     return style
 

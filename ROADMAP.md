@@ -7,12 +7,12 @@ Ideas agreed for future development. These are planned improvements, not promise
 - [ ] Standalone Windows installer and executable, without installing Python or Git.
 - [x] Modern dark desktop interface matching the project branding (0.4.6).
 - [ ] Improve screenshot, nickname, outcome and perk recognition, with regression tests.
-- [ ] Browse, edit and delete saved matches from inside the application.
+- [x] Browse, edit and delete saved matches from inside the application (0.4.7).
 - [ ] Built-in personal dashboards and charts, without requiring Google Sheets.
 
 ## Next
 
-- [ ] Simplify Google Sheets setup through an optional Google sign-in (OAuth).
+- [ ] Simplify Google Sheets setup through an optional Google sign-in (OAuth), deferred while the app becomes the primary statistics interface.
 - [ ] Player profiles, encounter history and repeat-player search.
 - [ ] Analyze perk and build usage and outcomes, with sample-size caveats.
 - [ ] Import and review historical screenshots in batches.

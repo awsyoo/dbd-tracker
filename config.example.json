@@ -4,5 +4,6 @@
   "service_account_file": "",
   "auto_review_min_confidence": 0.8,
   "language": "en",
-  "auto_check_updates": true
+  "auto_check_updates": true,
+  "auto_sync_google": false
 }
