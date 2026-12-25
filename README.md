@@ -54,7 +54,7 @@ All core sections now share one window, and filters stay in place when switching
 
 ### Twitch streamer badges (experimental)
 
-In **Overlays → Streamers**, connect Twitch and enable the module. It reads floating names above survivors in a killer lobby, skips recognizable anonymous character names, and shows matching public Twitch channel status next to the visible nickname. No gameplay stream is opened. [Setup and limitations](docs/streamers.md).
+In **Overlays → Streamers**, enable the module with the default DecAPI provider (no login), or connect official Twitch. It reads floating names above survivors in a killer lobby, skips recognizable anonymous character names, and shows matching public Twitch channel status next to the visible nickname. No gameplay stream is opened. [Setup and limitations](docs/streamers.md).
 
 ### Unhook timers (experimental)
 

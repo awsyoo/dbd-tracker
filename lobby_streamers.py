@@ -210,15 +210,21 @@ class Settings:
     client_id: str=DEFAULT_CLIENT_ID
     show_offline: bool=True
     language: str="en"
+    provider: str="decapi"
 
     @classmethod
     def load(cls,path):
         try:
             raw=json.loads(path.read_text(encoding="utf-8"))
-            return cls(raw.get("enabled") is True,
-                       raw["client_id"] if CLIENT.fullmatch(str(raw.get("client_id",""))) else DEFAULT_CLIENT_ID,
-                       raw.get("show_offline") is not False,
-                       raw.get("language") if raw.get("language") in ("en","ru") else "en")
+            client=raw["client_id"] if CLIENT.fullmatch(str(raw.get("client_id",""))) else DEFAULT_CLIENT_ID
+            provider=raw.get("provider")
+            legacy=provider not in ("decapi","heatsync","official")
+            if legacy:provider="official" if client else "decapi"
+            # Existing users only opted into official Twitch, not third-party
+            # lookups; require a new enable action if the provider changes.
+            enabled=raw.get("enabled") is True and not (legacy and not client)
+            return cls(enabled,client,raw.get("show_offline") is not False,
+                       raw.get("language") if raw.get("language") in ("en","ru") else "en",provider)
         except (OSError,ValueError,TypeError,KeyError,AttributeError):
             return cls()
 
@@ -247,6 +253,7 @@ class StreamerController:
         self.auth_worker=None
         self.client=None
         self.resolver=None
+        self.public_resolvers={}
         self.cancel=threading.Event()
         self.timer=None
         self.closed=False
@@ -280,6 +287,7 @@ class StreamerController:
 
     def changed(self):
         self.settings.save(self.path)
+        if self.settings.provider!="official":self.cancel.set()
         if self.client and self.client.client_id!=self.settings.client_id:
             self.cancel.set()
             self.client=None
@@ -294,6 +302,37 @@ class StreamerController:
             self.client=TwitchClient(self.settings.client_id)
             self.resolver=Resolver(self.client)
         return self.client
+
+    def _selected_resolver(self):
+        if self.settings.provider=="official":
+            self._client()
+            return self.resolver
+        from public_twitch import PublicResolver
+        provider=self.settings.provider
+        if provider not in self.public_resolvers:
+            self.public_resolvers[provider]=PublicResolver(provider)
+        return self.public_resolvers[provider]
+
+    def probe(self):
+        """Explicit test on a known public Twitch account, not a lobby nickname."""
+        if self.network_worker and self.network_worker.is_alive():return
+        if self.auth_worker and self.auth_worker.is_alive():return
+        try:resolver=self._selected_resolver()
+        except AuthRequired:
+            self.status="client_id";self.notify();return
+        generation=self.generation
+        self.status="testing";self.notify()
+        def worker():
+            try:
+                from public_twitch import PublicResolver
+                args={"cancelled":lambda:self.closed or generation!=self.generation} if isinstance(resolver,PublicResolver) else {}
+                result=resolver.check(["twitchdev"],time.monotonic(),**args)
+                status=getattr(resolver,"status","connected")
+                self.messages.put(("probe",generation,status if "twitchdev" in result else "network_error"))
+            except AuthRequired:self.messages.put(("probe",generation,"connect"))
+            except Exception:self.messages.put(("probe",generation,"network_error"))
+        self.network_worker=threading.Thread(target=worker,daemon=True)
+        self.network_worker.start()
 
     def connect(self, browser):
         if self.auth_worker and self.auth_worker.is_alive():
@@ -361,7 +400,11 @@ class StreamerController:
         except Exception:self.messages.put(("scan_error",generation))
 
     def _lookup(self,generation,names,resolver):
-        try:self.messages.put(("lookup",generation,names,resolver.check(names,time.monotonic())))
+        try:
+            from public_twitch import PublicResolver
+            args={"cancelled":lambda:self.closed or generation!=self.generation or self.blocked()} if isinstance(resolver,PublicResolver) else {}
+            result=resolver.check(names,time.monotonic(),**args)
+            self.messages.put(("lookup",generation,names,result,getattr(resolver,"status","connected")))
         except AuthRequired:self.messages.put(("error",generation,"connect",30))
         except TwitchError as exc:self.messages.put(("error",generation,"network_error",exc.retry))
         except Exception:self.messages.put(("error",generation,"network_error",15))
@@ -395,9 +438,11 @@ class StreamerController:
                     self.presence.update(False,[]);self.statuses={};self.lobby=False
                     self.status="ocr_error"
                 elif kind=="lookup":
-                    _,names,result=args
+                    _,names,result,status=args
                     self.statuses={n:v for n,v in result.items() if n in self.presence.visible}
-                    self.status="connected"
+                    self.status=status
+                elif kind=="probe":
+                    _,self.status=args
                 elif kind=="error":
                     _,status,retry=args
                     self.statuses={};self.status=status;self.retry_at=now+retry
@@ -419,8 +464,8 @@ class StreamerController:
                 if names and not auth_busy and now>=self.retry_at and (names!=self.last_names or now-self.last_request>=10) and (self.network_worker is None or not self.network_worker.is_alive()):
                     self.last_names=names;self.last_request=now
                     try:
-                        self._client()
-                        self.network_worker=threading.Thread(target=self._lookup,args=(self.generation,names,self.resolver),daemon=True)
+                        resolver=self._selected_resolver()
+                        self.network_worker=threading.Thread(target=self._lookup,args=(self.generation,names,resolver),daemon=True)
                         self.network_worker.start()
                     except AuthRequired:self.status="client_id";self.retry_at=now+30;self.notify()
                 if self.statuses:

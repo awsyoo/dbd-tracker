@@ -5,7 +5,32 @@ processed. The private-lobby roster on the right is never used. The program does
 not read game memory, open streams, interact with matchmaking or store lobby
 screenshots. Matching channels are not verified player identities.
 
-## Setup
+## Quick start without an account
+
+1. Open **Overlays → Streamers** and select **DecAPI · no sign-in** (default).
+2. Select **Test connection** to look up the public TwitchDev channel, then
+   enable detection. No Twitch account, tokens or registration required.
+3. Enter a killer lobby. Purple TWITCH denotes a matching channel, red LIVE ~
+   denotes a cached live status. A question mark indicates uncertainty, not a verified identity.
+
+DecAPI caches uptime for up to five minutes, so this mode cannot guarantee an
+instantaneous live/offline transition. Initial network lookups may take several
+seconds; channel existence and statuses are temporarily cached in memory.
+[DecAPI documentation](https://docs.decapi.me/) and
+[cache policy](https://docs.decapi.me/cached-endpoints).
+The optional experimental Heatsync mode attempts the documented public batch
+endpoint and falls back to DecAPI on refusal or outage; access denials are not
+bypassed. A conservative shared local budget of 70 DecAPI requests per minute
+reduces load under its published 100/minute/IP limit. External status may be
+unknown: no negative status is inferred from a network failure.
+
+**Privacy:** Only while the module is enabled in an identified killer lobby, the
+selected external provider receives visible, non-anonymous nickname variants.
+The connection test sends only the fixed public test channel. Switching provider
+disables detection until the user enables it again. No account credentials are
+sent to public providers.
+
+## Optional official Twitch API setup
 
 1. Register a Twitch application at https://dev.twitch.tv/console/apps (Twitch
    account with 2FA, client type **Public**, OAuth redirect URL
@@ -27,12 +52,26 @@ the lookup sends recognized non-anonymous nickname variants to Twitch. No lobby
 identities or stream metadata are persisted. OAuth credentials are kept in
 Windows Credential Manager. Disconnect removes local credentials.
 
-Twitch status is checked about every 10 seconds; new names are checked as soon
+Official Twitch status is checked about every 10 seconds; new names are checked as soon
 as recognition stabilizes. API outages and limits clear status and back off.
 A question mark indicates an unadvertised or ambiguous channel match.
 Channel status may be delayed by the Twitch service itself.
 
-## Настройка
+## Быстрый запуск без аккаунта
+
+1. Открой **Оверлеи → Стримеры**, оставь DecAPI (по умолчанию).
+2. Нажми «Проверить подключение», затем включи определение стримеров.
+3. Войди в лобби убийцы. LIVE ~ означает эфир по кэшированным данным.
+   Статус может запаздывать до пяти минут, а первый сетевой поиск занимает
+   несколько секунд. Знак вопроса обозначает неопределённость.
+
+Heatsync доступен экспериментально, с переходом на DecAPI при ошибках.
+Проверка существования и статус каналов ограничены по частоте; неизвестный
+результат не считается офлайн. Видимые ники отправляются выбранному внешнему
+сервису только после включения модуля. При смене источника нужно включить
+модуль повторно. Никакие токены не отправляются в сторонние сервисы.
+
+## Необязательная настройка официального Twitch API
 
 1. В [консоли Twitch](https://dev.twitch.tv/console/apps) создай приложение с
    типом клиента **Public** и адресом **http://localhost:3000**. Нужна включённая

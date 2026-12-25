@@ -6,7 +6,9 @@ from overlay_window import native_window
 from twitch_api import advertises
 
 LABELS={"live_dbd":("LIVE · DBD","#ad2439"),"live":("LIVE","#ad2439"),
-        "offline":("TWITCH","#6542a6"),"ambiguous":("TWITCH ?","#765a2c")}
+        "offline":("TWITCH","#6542a6"),"ambiguous":("TWITCH ?","#765a2c"),
+        "channel_unknown":("TWITCH ?","#765a2c"),
+        "live_cached":("LIVE ~","#ad2439"),"live_dbd_cached":("LIVE ~ · DBD","#ad2439")}
 
 
 class Badge:
@@ -66,7 +68,7 @@ class StreamerWindow:
             if nick not in self.badges:self.badges[nick]=Badge(self.root)
             box=players[nick].box
             text,color=LABELS[kind]
-            if kind!="ambiguous" and not advertises(nick):text+=" ?"
+            if kind not in ("ambiguous","channel_unknown") and not advertises(nick):text+=" ?"
             # Tiny gap and vertical alignment, no overlay over the nickname.
             self.badges[nick].show(text,color,l+round(box[2]*w)+8,t+round((box[1]+box[3])*h/2),r)
         for nick in set(self.badges)-used:
