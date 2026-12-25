@@ -52,6 +52,10 @@ The desktop interface uses a high-contrast dark theme with keyboard-friendly mat
 
 All core sections now share one window, and filters stay in place when switching between them. Open the searchable command menu with **Ctrl+K** (also available by mouse). **Ctrl+1–6** switch between Overview, My statistics, Match history, Players, Characters, and Perks & builds. F9 still records the scoreboard; the Test match and Settings buttons are in the sidebar. Exports, optional Google Sheets sync and updates are available from the command menu.
 
+### Twitch streamer badges (experimental)
+
+In **Overlays → Streamers**, connect Twitch and enable the module. It reads floating names above survivors in a killer lobby, skips recognizable anonymous character names, and shows matching public Twitch channel status next to the visible nickname. No gameplay stream is opened. [Setup and limitations](docs/streamers.md).
+
 ### Unhook timers (experimental)
 
 In **Overlays → Timers**, align the four circles with your survivor portraits; detection signatures are built in. Enable the independent Will to Live (Decisive Strike) and base Endurance countdowns. This estimates possible duration, not actual equipped perks. No screenshots or game files are stored. See [setup and limitations](docs/hook-timers.md).

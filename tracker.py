@@ -26,7 +26,7 @@ from localization import EN, language_of, translate
 import desktop_theme as theme
 from scripts.update_app import latest_release, validate_checkout
 
-VERSION = "0.7.1"
+VERSION = "0.8.0"
 ROOT = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
 
 def choose_home(root=ROOT):
@@ -2728,6 +2728,10 @@ def run_gui(cfg, store, *, preview_driver=None):
     from hook_timer_view import open_timers
     overlay=OverlayController(root,DATA,lambda:find_game_window(require_foreground=True),busy.is_set)
     timers=TimerController(root,DATA,lambda:find_game_window(require_foreground=True),busy.is_set)
+    from lobby_streamers import StreamerController
+    from streamer_view import open_streamers
+    streamers=StreamerController(root,DATA,lambda:find_game_window(require_foreground=True),busy.is_set,CHARACTERS,lambda:cfg.get("my_nickname",""))
+    root._streamers=streamers
     root._overlay=overlay
     root._hook_timers=timers
     overlay_page=None
@@ -2740,6 +2744,7 @@ def run_gui(cfg, store, *, preview_driver=None):
             lang=language_of(cfg)
             notebook.add(open_overlay(notebook,overlay,lang),text="Карты" if lang=="ru" else "Maps")
             notebook.add(open_timers(notebook,timers,lang),text="Таймеры" if lang=="ru" else "Timers")
+            notebook.add(open_streamers(notebook,streamers,lang),text="Стримеры" if lang=="ru" else "Streamers")
         workspace.show("overlays",overlay_page)
     def open_overview_page():
         nonlocal overview_window
@@ -3420,9 +3425,10 @@ def run_gui(cfg, store, *, preview_driver=None):
                     # Remove our own overlay before grabbing the scoreboard.
                     overlay.finish_match()
                     timers.finish_match()
+                    streamers.finish_match()
                     root.after(120,lambda:threading.Thread(target=capture_worker,daemon=True).start())
                 elif e[0]=="overlay_toggle":
-                    overlay.toggle_visibility();timers.toggle_visibility()
+                    overlay.toggle_visibility();timers.toggle_visibility();streamers.toggle_visibility()
                 elif e[0]=="overlay_key_error":
                     status.set(L("F10 недоступна: клавиша занята."))
                 elif e[0]=="image":
@@ -3450,19 +3456,19 @@ def run_gui(cfg, store, *, preview_driver=None):
             root.update_idletasks()
             preview_driver(root,open_demo,edit_settings)
         finally:
-            overlay.close();timers.close()
+            overlay.close();timers.close();streamers.close()
             try:root.destroy()
             except tk.TclError:pass
         return None
     store.export(DATA,language_of(cfg))
     threading.Thread(target=hotkey_loop,daemon=True).start()
     root.after(100,pump)
-    overlay.start();timers.start()
+    overlay.start();timers.start();streamers.start()
     if cfg.get("spreadsheet_id") and cfg.get("auto_sync_google",False):
         root.after(400,manual_sync)
     if cfg.get("auto_check_updates",True):root.after(1500,check_updates)
     root.mainloop()
-    overlay.close();timers.close()
+    overlay.close();timers.close();streamers.close()
     stop.set()
     return update_tag
 
