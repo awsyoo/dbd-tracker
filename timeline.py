@@ -8,7 +8,7 @@ import sqlite3
 import time
 import unicodedata
 import uuid
-from timeline_catalog import notification_details
+from timeline_catalog import canonical_notification, notification_details, event_group
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS timeline_sessions(
@@ -192,7 +192,7 @@ class Recorder:
             current={}
             # Occurrence index preserves simultaneous identical messages.
             for key,raw,points,maxed,confidence in o.scores:
-                token=(key,points,maxed)
+                token=(canonical_notification(key),points,maxed)
                 index=current.get(token,0);current[token]=index+1
                 identity=(*token,index)
                 if identity not in self.score_visible:
@@ -302,12 +302,13 @@ def metrics(data):
             kind=event["type"]
             totals[kind]=totals.get(kind,0)+event["duration_ms"]
     generators=[e for e in events if e["type"]=="generator"]
-    score_counts={}
+    score_counts={};group_counts={}
     for event in events:
+        group=event_group(event);group_counts[group]=group_counts.get(group,0)+1
         if event["type"]=="score":
-            semantic=event["payload"].get("semantic")
+            semantic=notification_details(event["payload"].get("event","")).get("semantic")
             if semantic:score_counts[semantic]=score_counts.get(semantic,0)+1
     return {"observed_ms":data["duration_ms"],"partial":data["partial"],
             "generators_observed":sum(e["payload"]["count"] for e in generators),
             "confirmed_interval_ms":totals,
-            "score_notifications":sum(e["type"]=="score" for e in events),"recognized_score_events":score_counts}
+            "score_notifications":sum(e["type"]=="score" for e in events),"recognized_score_events":score_counts,"event_groups":group_counts}

@@ -5,12 +5,13 @@ import tkinter as tk
 from tkinter import ttk
 import desktop_theme as theme
 from timeline_view import LABELS,COLORS,clock
+from timeline_catalog import GROUPS,event_group,event_label
 
 def open_live_timeline(parent,controller,language):
     ru=language=="ru"
     L=lambda a,b:a if ru else b
     win=tk.Toplevel(parent);win.title(L("Журнал матча","Live match log"))
-    win.configure(bg=theme.BG);win.geometry("900x620");win.minsize(640,440)
+    win.configure(bg=theme.BG);win.geometry("1040x620");win.minsize(640,440)
     theme.dark_titlebar(win)
     body=ttk.Frame(win,padding=16);body.pack(fill="both",expand=True)
     header=ttk.Frame(body);header.pack(fill="x")
@@ -24,9 +25,13 @@ def open_live_timeline(parent,controller,language):
         label=tk.Label(slots,bg=theme.SURFACE,fg=theme.MUTED,anchor="w",justify="left",wraplength=180)
         label.grid(row=0,column=i,sticky="ew",padx=5);portrait.append(label)
     info=tk.StringVar(master=win);ttk.Label(body,textvariable=info,style="Muted.TLabel",wraplength=820).pack(anchor="w",pady=7)
+    groups={"":L("Все группы","All groups"),**{k:v[not ru] for k,v in GROUPS.items()}}
+    group_filter=tk.StringVar(master=win,value=groups[""])
+    group_combo=ttk.Combobox(body,textvariable=group_filter,values=list(groups.values()),state="readonly",width=28)
+    group_combo.pack(anchor="w",pady=(0,7))
     table=ttk.Frame(body);table.pack(fill="both",expand=True)
-    tree=ttk.Treeview(table,columns=("time","player","event","confidence","mark"),show="headings",selectmode="browse")
-    for key,title,width in (("time",L("Время","Time"),75),("player",L("Игрок","Player"),110),("event",L("Событие","Event"),290),("confidence",L("Совпадение","Confidence"),85),("mark",L("Оценка","Feedback"),95)):
+    tree=ttk.Treeview(table,columns=("time","player","group","event","confidence","mark"),show="headings",selectmode="browse")
+    for key,title,width in (("time",L("Время","Time"),75),("player",L("Игрок","Player"),110),("group",L("Группа","Group"),175),("event",L("Событие","Event"),290),("confidence",L("Совпадение","Confidence"),85),("mark",L("Оценка","Feedback"),95)):
         tree.heading(key,text=title);tree.column(key,width=width,stretch=key=="event")
     for name,color in COLORS.items():tree.tag_configure(name,foreground=color)
     bar=ttk.Scrollbar(table,orient="vertical",command=tree.yview);tree.configure(yscrollcommand=bar.set)
@@ -42,8 +47,9 @@ def open_live_timeline(parent,controller,language):
         "finished":L("Матч завершён","Match finished"),"interrupted":L("Запись прервана","Interrupted"),
         "scanning":L("Поиск HUD","Looking for HUD"),"hud_missing":L("HUD не подтверждён","HUD not confirmed"),
         "confirming":L("Подтверждение начала матча","Confirming match start"),"recording":L("Запись идёт","Recording")}
+    group_combo.bind("<<ComboboxSelected>>",lambda _:state.update(key=None))
     def label_event(e):
-        text=(e["payload"].get("display_ru") if ru else None) or e["raw_text"] or LABELS.get(e["type"],(e["type"],e["type"]))[not ru]
+        text=event_label(e,ru) or e["raw_text"] or LABELS.get(e["type"],(e["type"],e["type"]))[not ru]
         if e["type"]=="generator":text+=f" ×{e['payload'].get('count',1)} ({e['payload'].get('remaining','?')})"
         if e["duration_ms"] is not None:text+=f" · {clock(e['duration_ms'])}"
         return text
@@ -95,8 +101,10 @@ def open_live_timeline(parent,controller,language):
                 if data:
                     marks={f["event_id"]:verdicts[f["verdict"]] for f in data["feedback"] if f["event_id"] is not None}
                     for e in data["events"]:
+                        group=groups[event_group(e)]
+                        if group_filter.get()!=groups[""] and group_filter.get()!=group:continue
                         slot=e["participant_id"];player=data["names"].get(str(slot)) or (f"#{slot+1}" if slot is not None else "—")
-                        tree.insert("","end",iid=str(e["id"]),values=(clock(e["timestamp_ms"]),player,label_event(e),f"{e['confidence']:.0%}",marks.get(e["id"],"")),tags=(e["type"],))
+                        tree.insert("","end",iid=str(e["id"]),values=(clock(e["timestamp_ms"]),player,group,label_event(e),f"{e['confidence']:.0%}",marks.get(e["id"],"")),tags=(e["type"],))
                     if sel and tree.exists(sel[0]):tree.selection_set(sel[0])
                     tree.yview_moveto(y)
         except (sqlite3.Error,ValueError) as exc:status.set(str(exc))

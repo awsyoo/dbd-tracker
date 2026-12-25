@@ -111,6 +111,25 @@ class TimelineTests(unittest.TestCase):
         self.assertEqual(events[1].payload["semantic"],"great_skill_check")
         self.assertNotIn("semantic",events[2].payload)
 
+    def test_diagnostic_groups_and_ocr_variants(self):
+        from timeline_catalog import notification_details,event_group,event_label
+        r=self.started()
+        for t,label in [(13,"SURVIVORFOUND"),(14,"SURVIVOR FOUND")]:
+            self.sample(r,t,scores=parse_scores([(label+" +500",.99)]))
+        scores=[e for e in r.events if e.type=="score"]
+        self.assertEqual(len(scores),1)
+        self.assertEqual(scores[0].payload["semantic"],"survivor_found")
+        self.assertEqual(scores[0].raw_text,"SURVIVORFOUND +500")
+        for label,group in [("caught!","hooks"),("catch","combat"),("entity summoned","hooks"),
+                            ("caffeinatedcombo","power"),("deepcut","power"),("frenzied","power"),
+                            ("damagegenerator","objectives"),("gate open","endgame"),("bleeding","combat"),
+                            ("unrecognized","unknown")]:
+            self.assertEqual(notification_details(label)["group"],group)
+        self.assertEqual(event_group({"type":"hooked_interval","payload":{}}),"hooks")
+        old={"type":"score","payload":{"event":"damagegenerator","points":100},"raw_text":"DAMAGEGENERATOR +100"}
+        self.assertEqual(event_group(old),"objectives")
+        self.assertEqual(event_label(old,False),"DAMAGE GENERATOR +100")
+
     def test_injury_and_bot_observations(self):
         r=self.started()
         self.sample(r,13,("injured","free","free","free"),bot_slots=(2,))

@@ -26,10 +26,82 @@ CATALOG={
     "killer blind":("killer_blind","boldness","Ослепление убийцы"),
     "hatch closed":("hatch_closed_score",None,"Закрытие люка (уведомление)"),
     "escape":("escape_score","survival","Очки за побег"),
+    "caught!":("first_hook_score","sacrifice","Очки за первый крюк"),
+    "entity summoned":("struggle_score","sacrifice","Очки за вторую стадию крюка"),
+    "bleeding":("bleeding_score","deviousness","Очки за кровопотерю"),
+    "gate open":("gate_open_score","deviousness","Открытие ворот"),
+    "death":("bleedout_score","deviousness","Очки за смерть от кровопотери"),
+    "quitter bonus":("disconnect_score",None,"Очки за отключение игрока"),
+    "deep cut":("deep_cut","deviousness","Глубокая рана (Легион)"),
+    "caffeinated combo":("caffeinated_combo","deviousness","Серия ударов (Легион)"),
+    "frenzied":("frenzied","deviousness","Ярость (Легион)"),
     "totem cleansing":("totem_cleansing",None,"Очищение тотема"),
 }
 
+# Gameplay groups are independent of the game's bloodpoint categories.
+GROUPS={
+    "combat":("Бой и состояния","Combat & health"),
+    "chase":("Погони","Chases"),
+    "hooks":("Крюки и спасения","Hooks & rescues"),
+    "objectives":("Генераторы и взаимодействия","Objectives & interactions"),
+    "support":("Лечение и помощь","Healing & support"),
+    "endgame":("Исходы и конец матча","Outcomes & endgame"),
+    "power":("Способности убийц","Killer powers"),
+    "players":("Игроки и боты","Players & bots"),
+    "technical":("Запись и диагностика","Recording & diagnostics"),
+    "unknown":("Прочие уведомления","Other notifications"),
+}
+SEMANTIC_GROUPS={
+    "combat":("hit","catch","bleeding_score","killer_stun","killer_blind"),
+    "chase":("survivor_found","chase_score","escaped_score"),
+    "hooks":("hook_score","first_hook_score","struggle_score","hook_rescue","safe_hook_rescue"),
+    "objectives":("damage_generator","destruction","repair","great_skill_check","good_skill_check","totem_cleansing"),
+    "support":("healing",),
+    "endgame":("gate_open_score","hatch_closed_score","escape_score","sacrifice_score","kill_score","bleedout_score"),
+    "power":("deep_cut","caffeinated_combo","frenzied"),
+    "players":("disconnect_score",),
+}
+STATE_GROUPS={
+    "combat":("injured","downed","carried","released","free"),
+    "hooks":("hooked","unhook"),
+    "support":("healed","recovered"),
+    "objectives":("generator","generators_complete"),
+    "endgame":("dead","escaped","sacrificed"),
+    "players":("bot_present","disconnect"),
+    "technical":("start","end","interrupted","gap","resume"),
+}
+def _reverse(groups):
+    return {key:group for group,keys in groups.items() for key in keys}
+_SEMANTIC_GROUP=_reverse(SEMANTIC_GROUPS)
+_STATE_GROUP=_reverse(STATE_GROUPS)
+# Only exact known compact aliases, no fuzzy matching on unknown events.
+_COMPACT={key.replace(" ",""):key for key in CATALOG}
+
+def canonical_notification(key):
+    key=" ".join(key.strip().casefold().split())
+    return _COMPACT.get(key.replace(" ",""),key)
+
 def notification_details(key):
-    found=CATALOG.get(" ".join(key.strip().casefold().split()))
-    if not found:return {"event":key,"score_category":None}
-    return {"event":key,"semantic":found[0],"score_category":found[1],"display_ru":found[2]}
+    canonical=canonical_notification(key)
+    found=CATALOG.get(canonical)
+    if not found:return {"event":key,"score_category":None,"group":"unknown"}
+    semantic,category,ru=found
+    result={"event":key,"canonical_event":canonical,"semantic":semantic,"score_category":category,
+            "display_ru":ru,"group":_SEMANTIC_GROUP.get(semantic,"unknown")}
+    if semantic in ("first_hook_score","struggle_score","bleeding_score","caffeinated_combo","frenzied","chase_score"):
+        result["supplementary"]=True
+    if result["group"]=="power":result["killer"]="THE LEGION"
+    return result
+
+def event_group(event):
+    if event["type"]=="score":
+        return notification_details(event["payload"].get("event",""))["group"]
+    return _STATE_GROUP.get(event["type"].removesuffix("_interval"),"unknown")
+
+def event_label(event,ru):
+    """Score labels for current and older recordings; original OCR remains in raw_text."""
+    if event["type"]!="score":return None
+    p=event["payload"];details=notification_details(p.get("event",""))
+    if "semantic" not in details:return event.get("raw_text") or p.get("event")
+    name=details["display_ru"] if ru else details["canonical_event"].upper()
+    return name+(" MAX" if p.get("max") else f" +{p['points']}" if p.get("points") is not None else "")

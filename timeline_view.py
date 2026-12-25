@@ -2,6 +2,7 @@
 import tkinter as tk
 from tkinter import ttk
 import desktop_theme as theme
+from timeline_catalog import GROUPS,event_group,event_label
 
 LABELS={
  "bot_present":("Обнаружена плашка BOT","BOT badge detected"),
@@ -43,7 +44,7 @@ def open_timeline(parent,match_id,data,language):
     summary=metrics(data)
     ttk.Label(panel,text=f"{text}  ·  {clock(duration)}  ·  {len(events)} "+L("событий","events")+f"  ·  {summary['generators_observed']} "+L("генераторов зафиксировано","generators observed"),style="Muted.TLabel").pack(anchor="w",pady=(4,12))
     controls=ttk.Frame(panel);controls.pack(fill="x")
-    query=tk.StringVar(master=win);lane=tk.StringVar(master=win);category=tk.StringVar(master=win)
+    query=tk.StringVar(master=win);lane=tk.StringVar(master=win);category=tk.StringVar(master=win);group_filter=tk.StringVar(master=win)
     lanes=[L("Все дорожки","All lanes"),L("Матч","Match")]
     for slot in range(4):
         player=data["participants"].get(str(slot),{})
@@ -51,16 +52,19 @@ def open_timeline(parent,match_id,data,language):
     lanes.append(L("Мои очки","My score"))
     cats={"":L("Все события","All events"),"match":L("Жизненный цикл","Lifecycle"),"global":L("Глобальные","Global"),"state":L("Состояния","States"),"score":L("Очки","Score")}
     lane.set(lanes[0]);category.set(cats[""])
+    groups={"":L("Все группы","All groups"),**{k:v[not ru] for k,v in GROUPS.items()}}
+    group_filter.set(groups[""])
     ttk.Entry(controls,textvariable=query,width=25).pack(side="left")
     ttk.Combobox(controls,textvariable=lane,values=lanes,state="readonly",width=20).pack(side="left",padx=7)
     ttk.Combobox(controls,textvariable=category,values=list(cats.values()),state="readonly",width=20).pack(side="left")
+    ttk.Combobox(controls,textvariable=group_filter,values=list(groups.values()),state="readonly",width=25).pack(side="left",padx=7)
     info=tk.StringVar(master=win,value=L("Колесо: масштаб · перетаскивание: перемещение","Wheel: zoom · drag: pan"))
     canvas=tk.Canvas(panel,height=255,bg=theme.SURFACE,highlightthickness=1,highlightbackground=theme.BORDER)
     canvas.pack(fill="x",pady=(10,4))
     ttk.Label(panel,textvariable=info,style="Muted.TLabel").pack(anchor="w",pady=(0,8))
     table=ttk.Frame(panel);table.pack(fill="both",expand=True)
-    tree=ttk.Treeview(table,columns=("time","lane","event","duration"),show="headings",selectmode="browse")
-    for key,label,width in [("time",L("Время","Time"),90),("lane",L("Дорожка","Lane"),150),("event",L("Событие","Event"),380),("duration",L("Длительность","Duration"),110)]:
+    tree=ttk.Treeview(table,columns=("time","lane","group","event","duration"),show="headings",selectmode="browse")
+    for key,label,width in [("time",L("Время","Time"),90),("lane",L("Дорожка","Lane"),150),("group",L("Группа","Group"),175),("event",L("Событие","Event"),290),("duration",L("Длительность","Duration"),110)]:
         tree.heading(key,text=label);tree.column(key,width=width,stretch=key=="event")
     bar=ttk.Scrollbar(table,orient="vertical",command=tree.yview);tree.configure(yscrollcommand=bar.set)
     tree.pack(side="left",fill="both",expand=True);bar.pack(side="right",fill="y")
@@ -69,7 +73,7 @@ def open_timeline(parent,match_id,data,language):
     def lane_index(e):
         return e["participant_id"]+1 if e["participant_id"] is not None else 5 if e["category"]=="score" else 0
     def label(e):
-        s=(e["payload"].get("display_ru") if ru else None) or e["raw_text"] or LABELS.get(e["type"],(e["type"],e["type"]))[not ru]
+        s=event_label(e,ru) or e["raw_text"] or LABELS.get(e["type"],(e["type"],e["type"]))[not ru]
         if e["type"]=="generator":s+=f" ×{e['payload']['count']} ({e['payload']['remaining']})"
         if e["payload"].get("initial"):s+=" · "+L("наблюдалось","observed")
         return s
@@ -78,7 +82,9 @@ def open_timeline(parent,match_id,data,language):
     def filtered():
         q=query.get().strip().casefold()
         return [e for e in events if (lane.get()==lanes[0] or lanes[lane_index(e)+1]==lane.get()) and
-                (category.get()==cats[""] or cats.get(e["category"])==category.get()) and (not q or q in label(e).casefold())]
+                (category.get()==cats[""] or cats.get(e["category"])==category.get()) and
+                (group_filter.get()==groups[""] or groups[event_group(e)]==group_filter.get()) and
+                (not q or q in (label(e)+" "+(e["raw_text"] or "")).casefold())]
     def draw(*_):
         canvas.delete("all");state["marks"]=[]
         w=max(150,canvas.winfo_width()-left-14);span=state["span"];offset=state["left"]
@@ -111,7 +117,7 @@ def open_timeline(parent,match_id,data,language):
     def refresh(*_):
         state["visible"]=filtered();tree.delete(*tree.get_children())
         for e in state["visible"]:
-            tree.insert("","end",iid=str(e["id"]),values=(clock(e["timestamp_ms"]),lanes[lane_index(e)+1],label(e),
+            tree.insert("","end",iid=str(e["id"]),values=(clock(e["timestamp_ms"]),lanes[lane_index(e)+1],groups[event_group(e)],label(e),
                 clock(e["duration_ms"]) if e["duration_ms"] is not None else ""))
         draw()
     def reset():
@@ -156,7 +162,7 @@ def open_timeline(parent,match_id,data,language):
         if not state["left"]<=t<=state["left"]+state["span"]:
             state["left"]=clamp(t-state["span"]/2,state["span"])
         info.set(detail(e));draw()
-    for var in (query,lane,category):var.trace_add("write",refresh)
+    for var in (query,lane,category,group_filter):var.trace_add("write",refresh)
     canvas.bind("<Configure>",draw);canvas.bind("<MouseWheel>",zoom);canvas.bind("<Motion>",motion)
     canvas.bind("<Leave>",lambda _:canvas.delete("cursor"));canvas.bind("<ButtonPress-1>",press)
     canvas.bind("<B1-Motion>",drag);canvas.bind("<ButtonRelease-1>",release)
