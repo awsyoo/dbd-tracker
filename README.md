@@ -29,7 +29,7 @@ The desktop interface uses a high-contrast dark theme with keyboard-friendly mat
 | Match history | Local searchable history, role filters, view, edit and delete matches |
 | Player encounters | Repeat encounters, allies and opponents, first and last seen |
 | Perks and builds | Your own and other players' perks, including anonymous participants |
-| Personal statistics | Match totals, character usage, escape and kill rates, plus 7/30-day trends |
+| Personal statistics | In-app survivor/killer totals, rates and charts with 7/30/90-day filters; character usage in exports |
 | Your data | Local SQLite database, CSV exports and optional Google Sheets sync |
 
 **Local by default.** Screenshot recognition runs on your PC. No cloud OCR, Ollama, game-memory reading or gameplay automation. Google Sheets is an optional export destination; no Google account is needed for local tracking. Hidden nicknames are not retained.
@@ -47,6 +47,10 @@ The desktop interface uses a high-contrast dark theme with keyboard-friendly mat
 3. Open the cloned folder and run `install.bat`.
 4. If upgrading an older installation, close it and run `migrate.bat` **before** starting the new version. Select the old folder to copy your local data and credentials without deleting the originals.
 5. Run `start.bat` and enter your in-game nickname. Google Sheets setup is optional.
+
+### Personal statistics
+
+Open **My statistics** to see the local dashboard with survivor and killer results, scores, rolling 7/30/90-day filters, and interactive activity and performance charts. Unknown outcomes and disconnects do not count as losses. Kill rates use only matches with all four death/escape outcomes. The dashboard updates after changes to history.
 
 ### Local match history
 

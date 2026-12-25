@@ -26,7 +26,7 @@ from localization import EN, language_of, translate
 import desktop_theme as theme
 from scripts.update_app import latest_release, validate_checkout
 
-VERSION = "0.4.7"
+VERSION = "0.4.8"
 ROOT = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
 
 def choose_home(root=ROOT):
@@ -2663,6 +2663,7 @@ def run_gui(cfg, store, *, preview_driver=None):
     busy=threading.Event()
     stop=threading.Event()
     reader=None
+    stats_window=None
     status=tk.StringVar(value=L("Готов к записи. Распознавание выполняется локально."))
     localized_widgets=[]
     def localized(widget,text):
@@ -2712,6 +2713,7 @@ def run_gui(cfg, store, *, preview_driver=None):
         finally:
             busy.clear()
         if old_language!=language_of(cfg):
+            if stats_window is not None and stats_window.winfo_exists():stats_window.destroy()
             if cfg.get("auto_sync_google",False):manual_sync()
             else:
                 try:store.export(DATA,language_of(cfg))
@@ -2746,8 +2748,22 @@ def run_gui(cfg, store, *, preview_driver=None):
             winsound.MessageBeep(winsound.MB_OK if success else winsound.MB_ICONEXCLAMATION)
         except Exception:
             pass
+    def refresh_personal_stats():
+        if stats_window is not None and stats_window.winfo_exists():
+            try:stats_window.refresh_stats()
+            except (sqlite3.Error,tk.TclError):pass
+    def open_personal_stats():
+        nonlocal stats_window
+        if stats_window is not None and stats_window.winfo_exists():
+            refresh_personal_stats();stats_window.deiconify();stats_window.lift();return
+        from statistics_view import open_dashboard
+        try:
+            stats_window=open_dashboard(root,store.list_matches,language_of(cfg))
+        except (sqlite3.Error,tk.TclError) as exc:
+            messagebox.showerror("DBD Tracker",L("Не удалось открыть статистику: ")+str(exc),parent=root)
     def finish(msg, ok=True):
         status.set(msg);busy.clear()
+        refresh_personal_stats()
         beep(ok)
     def sync_worker(prefix=""):
         try:
@@ -3087,8 +3103,9 @@ def run_gui(cfg, store, *, preview_driver=None):
             finish(L("Ошибка открытия тестового матча: ")+str(exc),False)
     # Local history is the main destination; the demo remains a secondary action.
     task_actions=ttk.Frame(task);task_actions.pack(anchor="w",pady=(3,0))
-    localized(ttk.Button(task_actions,command=lambda:open_history(),style="Accent.TButton"),"История матчей").pack(side="left",padx=(0,8))
-    localized(ttk.Button(task_actions,command=open_demo),"Тестовый матч").pack(side="left")
+    localized(ttk.Button(task_actions,command=open_personal_stats,style="Accent.TButton"),"Моя статистика").grid(row=0,column=0,sticky="w",padx=(0,8))
+    localized(ttk.Button(task_actions,command=lambda:open_history()),"История матчей").grid(row=0,column=1,sticky="w")
+    localized(ttk.Button(task_actions,command=open_demo,style="Toolbar.TButton"),"Тестовый матч").grid(row=1,column=0,sticky="w",pady=(7,0))
     def open_history():
         if busy.is_set():
             messagebox.showinfo("DBD Tracker",L("Дождись завершения текущей операции."),parent=root)
@@ -3186,6 +3203,7 @@ def run_gui(cfg, store, *, preview_driver=None):
             try:store.export(DATA,language_of(cfg))
             except (OSError,sqlite3.Error) as exc:notice+=" "+L("CSV не обновлён: ")+str(exc)
             refresh(preferred=mid)
+            refresh_personal_stats()
             message.set(notice)
         def edit(event=None):
             mid=selection()

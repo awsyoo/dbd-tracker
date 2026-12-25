@@ -8,7 +8,8 @@ Ideas agreed for future development. These are planned improvements, not promise
 - [x] Modern dark desktop interface matching the project branding (0.4.6).
 - [ ] Improve screenshot, nickname, outcome and perk recognition, with regression tests.
 - [x] Browse, edit and delete saved matches from inside the application (0.4.7).
-- [ ] Built-in personal dashboards and charts, without requiring Google Sheets.
+- [x] Built-in personal dashboards and charts, without requiring Google Sheets (0.4.8).
+- [ ] Character-specific performance and selection history in the desktop app.
 
 ## Next
 
