@@ -26,7 +26,7 @@ from localization import EN, language_of, translate
 import desktop_theme as theme
 from scripts.update_app import latest_release, validate_checkout
 
-VERSION = "0.8.1"
+VERSION = "0.8.2"
 ROOT = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
 
 def choose_home(root=ROOT):
@@ -2738,13 +2738,13 @@ def run_gui(cfg, store, *, preview_driver=None):
     def open_overlay_page():
         nonlocal overlay_page
         if overlay_page is None or not overlay_page.winfo_exists():
-            overlay_page=ttk.Frame(workspace.content)
-            notebook=ttk.Notebook(overlay_page)
-            notebook.pack(fill="both",expand=True)
+            from overlay_workspace import OverlayTabs
             lang=language_of(cfg)
-            notebook.add(open_overlay(notebook,overlay,lang),text="Карты" if lang=="ru" else "Maps")
-            notebook.add(open_timers(notebook,timers,lang),text="Таймеры" if lang=="ru" else "Timers")
-            notebook.add(open_streamers(notebook,streamers,lang),text="Стримеры" if lang=="ru" else "Streamers")
+            overlay_page=OverlayTabs(workspace.content,lang,(
+                ("maps",lambda parent:open_overlay(parent,overlay,lang)),
+                ("timers",lambda parent:open_timers(parent,timers,lang)),
+                ("streamers",lambda parent:open_streamers(parent,streamers,lang)),
+            ))
         workspace.show("overlays",overlay_page)
     def open_overview_page():
         nonlocal overview_window

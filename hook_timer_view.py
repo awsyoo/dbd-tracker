@@ -97,7 +97,7 @@ def calibrate_dialog(parent,controller,role,shot,language,on_saved):
 def open_timers(parent,controller,language):
     tr=lambda ru,en:ru if language=="ru" else en
     page=ttk.Frame(parent,padding=(16,12));cfg=controller.settings
-    ttk.Label(page,text=tr("Таймеры после снятия с крюка","Unhook timers"),style="Section.TLabel").pack(anchor="w")
+    ttk.Label(page,text=tr("Таймеры после снятия с крюка","Unhook timers"),style="Heading.TLabel").pack(anchor="w")
     row=ttk.Frame(page);row.pack(fill="x",pady=(8,10))
     ds=tk.BooleanVar(value=cfg.ds);endurance=tk.BooleanVar(value=cfg.endurance)
     def save(reset=False):

@@ -11,6 +11,7 @@ import time
 import unicodedata
 
 from map_overlay import atomic_bytes
+from streamer_journal import LobbyJournal, Observation
 from twitch_api import DEFAULT_CLIENT_ID, TwitchClient, Resolver, AuthRequired, TwitchError, CLIENT, candidates
 
 
@@ -22,11 +23,14 @@ def key(text):
 class Characters:
     def __init__(self, catalog):
         self.names = {}
+        self.killers = set()
         for base, data in catalog.items():
             if data["role"] == "survivor":
                 for name in (base, data.get("en", base), data.get("ru", ""), *data.get("aliases", [])):
                     if name:
                         self.names[key(name)] = base
+            elif data["role"]=="killer":
+                self.killers.update(key(name) for name in (base,data.get("en",base),data.get("ru",""),*data.get("aliases",[])) if name)
 
     def match(self, text):
         normalized = key(text)
@@ -67,11 +71,12 @@ class Player:
     box: tuple
 
 
-def pair_labels(lines, catalog, my_nick=""):
+def pair_labels(lines, catalog, my_nick="", audit=None):
     """Recognize known character headers and the smaller line immediately below."""
     headers = [(line, catalog.match(line.text)) for line in lines if line.confidence >= .72]
     headers = [(line, char) for line, char in headers if char]
     found = []
+    observations=[]
     for head, char in headers:
         h = head.box[3]-head.box[1]
         if not .005 <= h <= .034 or not .12 <= head.center <= .82:
@@ -94,13 +99,25 @@ def pair_labels(lines, catalog, my_nick=""):
             continue
         nick = choices[0][1]
         name = nick.text.strip()
-        if name.casefold() == my_nick.strip().casefold() or catalog.anonymous(name, char):
-            continue
-        if not candidates(name):
-            continue
-        found.append(Player(char, name, nick.box))
+        if name.casefold() == my_nick.strip().casefold():state="self"
+        elif catalog.anonymous(name, char):state="anonymous"
+        elif not candidates(name):state="unsupported"
+        else:state="candidate"
+        observations.append(Observation(name,char,state,min(head.confidence,nick.confidence),nick.box))
+        if state=="candidate":found.append(Player(char,name,nick.box))
     # Same OCR line cannot belong to two characters. Keep no ambiguous duplicates.
-    return [p for p in found if sum(q.nickname.casefold()==p.nickname.casefold() for q in found)==1][:4]
+    unique=[p for p in found if sum(q.nickname.casefold()==p.nickname.casefold() for q in found)==1][:4]
+    if audit is not None:
+        seen=set()
+        for item in observations:
+            ident=(item.nickname,item.character)
+            if ident in seen:continue
+            seen.add(ident)
+            if item.state=="candidate" and not any(p.nickname==item.nickname and p.character==item.character for p in unique):
+                item=Observation(item.nickname,item.character,"ambiguous_ocr",item.confidence,item.box)
+            audit.append(item)
+            if len(audit)>=4:break
+    return unique
 
 
 def lobby_controls(lines):
@@ -170,16 +187,24 @@ class LobbyOCR:
         result,_=self.reader(arr,use_det=False,use_cls=False)
         return str(result[0][0]) if result and float(result[0][1])>=.65 else ""
 
-    def scan(self, image, catalog, my_nick):
+    def scan(self, image, catalog, my_nick, audit=None):
+        self.gate_reason="killer_emblem"
         if not killer_button(image):
-            return False,[]
+            # Public matchmaking uses a gray emblem when the countdown is
+            # active. The visible killer name under Ready is an independent,
+            # stronger role signal than the colour of the emblem.
+            role=self.read_control(image,(.75,.95,.865,.99))
+            if key(role) not in catalog.killers:
+                return False,[]
         # Controls are independently sampled. No search outside an identified lobby.
         quick=[self.read_control(image,(.045,.928,.115,.965)),
                self.read_control(image,(.74,.88,.91,.97))]
         if not lobby_controls(quick):
             controls=self.read_zone(image,(.0,.90,.17,.99),scale=1.5)+self.read_zone(image,(.74,.88,.91,.97),scale=1.5)
             if not lobby_controls([line.text for line in controls if line.confidence>=.65]):
+                self.gate_reason="lobby_controls"
                 return False,[]
+        self.gate_reason="lobby"
         zone=(.24,.28,.65,.67)
         lines=self.read_zone(image,zone,mask=True,scale=1.7)
         if sum(bool(catalog.match(line.text)) for line in lines if line.confidence>=.72)<4:
@@ -188,7 +213,7 @@ class LobbyOCR:
             for line in expanded:
                 if not any(abs(line.center-old.center)<.008 and abs(line.box[1]-old.box[1])<.006 for old in lines):
                     lines.append(line)
-        return True,pair_labels(lines,catalog,my_nick)
+        return True,pair_labels(lines,catalog,my_nick,audit)
 
 
 class Presence:
@@ -244,6 +269,8 @@ class StreamerController:
         self.find_window=find_window
         self.blocked=blocked
         self.presence=Presence()
+        self.journal=LobbyJournal()
+        self.positions={}
         self.generation=0
         self.messages=queue.Queue()
         self.ocr=None
@@ -275,7 +302,9 @@ class StreamerController:
             try:listener()
             except Exception:self.listeners.remove(listener)
 
-    def clear(self):
+    def clear(self,reason="paused"):
+        self.journal.freeze(reason)
+        self.positions={}
         self.generation+=1
         self.presence=Presence()
         self.statuses={}
@@ -395,8 +424,9 @@ class StreamerController:
             if self.closed or self.blocked() or self.find_window()!=game or generation!=self.generation:return
             image=ImageGrab.grab(bbox=game.bbox,all_screens=True)
             if self.closed or self.blocked() or self.find_window()!=game or generation!=self.generation:return
-            lobby,players=self.ocr.scan(image,self.catalog,self.my_nick())
-            self.messages.put(("scan",generation,lobby,players))
+            audit=[]
+            lobby,players=self.ocr.scan(image,self.catalog,self.my_nick(),audit)
+            self.messages.put(("scan",generation,lobby,players,audit,self.ocr.gate_reason))
         except Exception:self.messages.put(("scan_error",generation))
 
     def _lookup(self,generation,names,resolver):
@@ -404,7 +434,8 @@ class StreamerController:
             from public_twitch import PublicResolver
             args={"cancelled":lambda:self.closed or generation!=self.generation or self.blocked()} if isinstance(resolver,PublicResolver) else {}
             result=resolver.check(names,time.monotonic(),**args)
-            self.messages.put(("lookup",generation,names,result,getattr(resolver,"status","connected")))
+            diagnostics=dict(getattr(resolver,"diagnostics",{}))
+            self.messages.put(("lookup",generation,names,result,getattr(resolver,"status","connected"),diagnostics))
         except AuthRequired:self.messages.put(("error",generation,"connect",30))
         except TwitchError as exc:self.messages.put(("error",generation,"network_error",exc.retry))
         except Exception:self.messages.put(("error",generation,"network_error",15))
@@ -425,35 +456,47 @@ class StreamerController:
                     continue
                 if args[0]!=self.generation:continue
                 if kind=="scan":
-                    _,lobby,players=args
+                    _,lobby,players,audit,reason=args
                     if self.lobby and not lobby:
-                        self.clear()
+                        self.clear(reason)
                     self.lobby=lobby
                     self.last_frame=now
                     self.presence.update(self.lobby,players)
+                    if lobby:
+                        self.journal.scan(audit,self.presence.visible)
+                        self.positions={o.nickname:Player(o.character,o.nickname,o.box) for o in audit if o.box}
+                    else:
+                        self.journal.freeze(reason,observed=True);self.positions={}
                     self.statuses={n:v for n,v in self.statuses.items() if n in self.presence.visible}
                     if not self.lobby:
                         self.status="waiting"
+                    elif self.status in ("waiting","ocr_error","disabled"):
+                        self.status="lobby"
                 elif kind=="scan_error":
                     self.presence.update(False,[]);self.statuses={};self.lobby=False
+                    self.journal.freeze("ocr_error",observed=True);self.positions={}
                     self.status="ocr_error"
                 elif kind=="lookup":
-                    _,names,result,status=args
+                    _,names,result,status,diagnostics=args
                     self.statuses={n:v for n,v in result.items() if n in self.presence.visible}
+                    current=set(names)&set(self.presence.visible)
+                    self.journal.finished(current,diagnostics)
                     self.status=status
                 elif kind=="probe":
                     _,self.status=args
                 elif kind=="error":
                     _,status,retry=args
                     self.statuses={};self.status=status;self.retry_at=now+retry
+                    names=set(self.last_names)&set(self.presence.visible)
+                    self.journal.finished(names,{n:("error","") for n in names})
                 self.notify()
             active=self.settings.enabled and not self.suspended and not self.blocked() and sys.platform=="win32"
             game=self.find_window() if active else None
             if game!=self.game:
-                self.clear();self.game=game
+                self.clear("paused" if not game else "waiting");self.game=game;self.notify()
             if game:
                 if now-self.last_frame>6:
-                    if self.presence.previous or self.statuses:self.clear()
+                    if self.presence.previous or self.statuses:self.clear("stale");self.notify()
                 if now-self.last_scan>=1.0 and (self.scan_worker is None or not self.scan_worker.is_alive()):
                     self.last_scan=now
                     self.scan_worker=threading.Thread(target=self._scan,args=(self.generation,game,self.settings.language),daemon=True)
@@ -465,13 +508,18 @@ class StreamerController:
                     self.last_names=names;self.last_request=now
                     try:
                         resolver=self._selected_resolver()
+                        self.journal.started(names);self.notify()
                         self.network_worker=threading.Thread(target=self._lookup,args=(self.generation,names,resolver),daemon=True)
                         self.network_worker.start()
-                    except AuthRequired:self.status="client_id";self.retry_at=now+30;self.notify()
-                if self.statuses:
+                    except AuthRequired:
+                        self.status="client_id";self.retry_at=now+30
+                        self.journal.started(names)
+                        self.journal.finished(names,{n:("error","") for n in names});self.notify()
+                if self.journal.active and self.positions:
                     from streamer_window import StreamerWindow
                     if self.window is None:self.window=StreamerWindow(self.root)
-                    self.window.show(game.bbox,self.presence.visible,self.statuses,self.settings.show_offline)
+                    indicators={row.nickname:(row.state,row.channel) for row in self.journal.rows}
+                    self.window.show(game.bbox,self.positions,indicators,self.settings.show_offline)
                 elif self.window:self.window.hide()
             elif self.window:self.window.hide()
         except Exception:

@@ -10,8 +10,8 @@ screenshots. Matching channels are not verified player identities.
 1. Open **Overlays → Streamers** and select **DecAPI · no sign-in** (default).
 2. Select **Test connection** to look up the public TwitchDev channel, then
    enable detection. No Twitch account, tokens or registration required.
-3. Enter a killer lobby. Purple TWITCH denotes a matching channel, red LIVE ~
-   denotes a cached live status. A question mark indicates uncertainty, not a verified identity.
+3. Enter a killer lobby. A spinner denotes a pending check, × no channel found, gray TV offline,
+   red TV live and red TV~ cached live. A question mark indicates uncertainty, not a verified identity.
 
 DecAPI caches uptime for up to five minutes, so this mode cannot guarantee an
 instantaneous live/offline transition. Initial network lookups may take several
@@ -43,8 +43,8 @@ sent to public providers.
 4. Enter a killer lobby in borderless/windowed mode. F10 hides all overlays.
    Badges follow recognized names, with two agreeing reads required before a lookup.
 
-The current build uses an experimental visual gate for the killer lobby button
-and the visible Ready/Back controls. A different HUD scale or game update may
+The visual gate accepts the killer lobby emblem or a recognized killer name beneath
+Ready, and requires visible Ready/Back controls. A different HUD scale or game update may
 prevent recognition; it intentionally does not guess when these indicators are
 missing. Russian OCR needs the local Cyrillic model already used by the map
 module. Capture is local and only takes place in the foreground game window;
@@ -61,7 +61,9 @@ Channel status may be delayed by the Twitch service itself.
 
 1. Открой **Оверлеи → Стримеры**, оставь DecAPI (по умолчанию).
 2. Нажми «Проверить подключение», затем включи определение стримеров.
-3. Войди в лобби убийцы. LIVE ~ означает эфир по кэшированным данным.
+3. Войди в лобби убийцы. Индикатор ожидания появляется сразу после распознавания.
+   × означает, что канал не найден; серый TV — офлайн, красный TV — эфир,
+   красный TV~ — эфир по кэшированным данным. Анонимы помечаются отдельно.
    Статус может запаздывать до пяти минут, а первый сетевой поиск занимает
    несколько секунд. Знак вопроса обозначает неопределённость.
 
@@ -92,3 +94,11 @@ Windows. «Отключить» удаляет локальные токены.
 смене оформления игры и перекрытии подписей. Для русского языка требуется
 локальная кириллическая OCR-модель из модуля карт. Нет гарантии точного
 сопоставления игровых ников с Twitch и мгновенности данных API.
+
+The Lobby activity panel shows recognized names, status icons, hover details, the
+latest scan time and the reason detection is waiting. It retains the last snapshot
+in memory when switching away from the game; no lobby logs are saved to disk.
+
+Журнал лобби показывает распознанные ники, этап проверки, подсказки, время кадра
+и причину ожидания. При переключении из игры последний снимок журнала остаётся
+в памяти, на диск данные не записываются.

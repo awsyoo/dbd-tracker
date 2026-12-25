@@ -87,6 +87,7 @@ class PublicResolver:
         self.heat_until=0
         self.dec_until=0
         self.status="public_decapi"
+        self.diagnostics={}
 
     def _dec(self, endpoint, login, cancelled, params=None):
         if cancelled():raise TwitchError("Cancelled",1)
@@ -177,6 +178,7 @@ class PublicResolver:
             return False
 
     def check(self,nicknames,now,cancelled=lambda:False):
+        self.diagnostics={}
         if cancelled():return {}
         variants={name:candidates(name) for name in nicknames}
         logins=list(dict.fromkeys(login for values in variants.values() for login in values))
@@ -187,7 +189,19 @@ class PublicResolver:
         for login in heat_live:self.accounts[login]=(now,True)
         failed=False;retry=0
         if now>=self.dec_until and not cancelled():
-            error,delay=self._batch(logins,self.accounts,now,lambda exists:1800 if exists else 300,self._account,cancelled)
+            # Small lobbies can verify channel existence and uptime concurrently.
+            # An OFFLINE reply by itself never proves that a channel exists.
+            # Do not prefetch more than four uncertain variants, to protect the rate budget.
+            prefetch=[v for v in logins if v not in self.accounts and v not in heat_live] if not heat_ok and len(logins)<=4 else []
+            if prefetch:
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    ids_future=pool.submit(self._batch,logins,self.accounts,now,lambda exists:1800 if exists else 300,self._account,cancelled)
+                    uptime_future=pool.submit(self._batch,prefetch,self.streams,now,lambda _:60,self._stream,cancelled)
+                    error,delay=ids_future.result()
+                    uptime_error,uptime_delay=uptime_future.result()
+                    failed|=uptime_error;retry=max(retry,uptime_delay)
+            else:
+                error,delay=self._batch(logins,self.accounts,now,lambda exists:1800 if exists else 300,self._account,cancelled)
             failed|=error;retry=max(retry,delay)
             if not error or any(self.accounts.get(login,(0,False))[1] for login in logins):
                 existing=[v for v in logins if self.accounts.get(v,(0,False))[1]]
@@ -213,7 +227,7 @@ class PublicResolver:
                 login=matches[0]
                 # If another possible identity hasn't been resolved, do not attribute it.
                 if len(known)!=len(values):
-                    out[name]=("ambiguous","");continue
+                    out[name]=("ambiguous","");self.diagnostics[name]=("unknown","");continue
                 fresh=self.heat.get(login,(0,None))[1] if heat_ok else None
                 cached=self.streams.get(login,(0,None))
                 game=self.games.get(login,(0,False))
@@ -224,6 +238,8 @@ class PublicResolver:
                 elif now-cached[0]<60 and cached[1] is False:kind="offline"
                 else:kind="channel_unknown"
                 out[name]=(kind,login)
+            if name in out:self.diagnostics[name]=out[name]
+            else:self.diagnostics[name]=("no_channel" if len(known)==len(values) else "unknown","")
         self.status=("public_partial" if failed else "public_heatsync" if heat_ok else "public_decapi")
         # Prune expired values; no persistent lobby data.
         self.accounts={k:v for k,v in self.accounts.items() if now-v[0]<1800}

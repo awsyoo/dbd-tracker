@@ -25,6 +25,8 @@ def candidates(nickname):
     if explicit:
         return (explicit[1],) if LOGIN.fullmatch(explicit[1]) else ()
     variants = [name]
+    trimmed=re.sub(r"^[^a-z0-9_]+|[^a-z0-9_]+$", "", name)
+    if trimmed and trimmed!=name and LOGIN.fullmatch(trimmed):variants.append(trimmed)
     # Strip markers only at a delimiter or name boundary. Keep the original too.
     marker = r"(?:twitch(?:\s*\.\s*tv)?|ttv|tv)"
     stripped = re.sub(rf"^(?:{marker})[\s_:.|/-]+|[\s_:.|/-]+(?:{marker})$", "", name).strip()
@@ -217,8 +219,10 @@ class Resolver:
         self.accounts = {}
         self.streams = {}
         self.rate_until = 0
+        self.diagnostics = {}
 
     def check(self, nicknames, now):
+        self.diagnostics = {}
         if now < self.rate_until:
             raise TwitchError("Twitch retry pending", self.rate_until - now)
         variants = {name: candidates(name) for name in nicknames}
@@ -256,6 +260,7 @@ class Resolver:
                     else:
                         kind = "offline"
                     output[name] = (kind, user["login"])
+            self.diagnostics={name:output.get(name,("no_channel","")) for name in nicknames}
             # Bound cache, keep active values and recent entries only.
             self.accounts = {k: v for k, v in self.accounts.items() if now-v[0] <= 300}
             self.streams = {k: v for k, v in self.streams.items() if now-v[0] <= 60}

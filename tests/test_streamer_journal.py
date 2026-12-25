@@ -1,0 +1,112 @@
+import json
+import unittest
+import os
+import sys
+from pathlib import Path
+from unittest.mock import Mock, patch
+from lobby_streamers import Characters, LobbyOCR, Line
+from streamer_journal import LobbyJournal, Observation
+from twitch_api import candidates
+
+CAT=Characters(json.loads((Path(__file__).resolve().parents[1]/"assets"/"characters.json").read_text(encoding="utf-8")))
+
+def labels(character,nickname,x=.4,y=.42):
+    return [Line(character,.97,(x-.04,y,x+.04,y+.01)),
+            Line(nickname,.95,(x-.038,y+.014,x+.038,y+.024))]
+
+
+class PublicLobbyTests(unittest.TestCase):
+    def test_gray_killer_emblem_with_visible_killer_name(self):
+        ocr=LobbyOCR.__new__(LobbyOCR)
+        ocr.read_control=Mock(side_effect=["THE SPIRIT","BACK","READY"])
+        ocr.read_zone=Mock(return_value=labels("DWIGHT FAIRFIELD","Dwight Fairfield",.39,.36)+
+             labels("YUI KIMURA","PlayerTTV",.36,.45)+
+             labels("RENATO LYRA","25*",.47,.38)+
+             labels("TAURIE CAIN","Taurie Cain",.44,.47))
+        audit=[]
+        with patch("lobby_streamers.killer_button",return_value=False):
+            lobby,players=ocr.scan(None,CAT,"",audit)
+        self.assertTrue(lobby)
+        self.assertEqual({p.nickname for p in players},{"PlayerTTV","25*"})
+        self.assertEqual([p.state for p in audit],["anonymous","candidate","candidate","anonymous"])
+        self.assertEqual(candidates("25*"),("25",))
+        ocr.read_zone.assert_called_once()
+
+    def test_role_gate_does_not_scan_names_in_survivor_lobby(self):
+        ocr=LobbyOCR.__new__(LobbyOCR)
+        ocr.read_control=Mock(return_value="YUI KIMURA")
+        ocr.read_zone=Mock()
+        with patch("lobby_streamers.killer_button",return_value=False):
+            self.assertEqual(ocr.scan(None,CAT,""),(False,[]))
+        ocr.read_zone.assert_not_called()
+
+
+class JournalTests(unittest.TestCase):
+    def setUp(self):
+        self.j=LobbyJournal()
+        self.player=Observation("PlayerTTV","YUI KIMURA","candidate",.95)
+        self.anon=Observation("Dwight Fairfield","DWIGHT FAIRFIELD","anonymous",.94)
+
+    def test_pending_to_result_and_pause(self):
+        self.j.scan([self.player,self.anon],{},1)
+        self.assertEqual([r.state for r in self.j.rows],["recognizing","anonymous"])
+        self.j.scan([self.player,self.anon],{"PlayerTTV"},2)
+        self.assertEqual(self.j.rows[0].state,"queued")
+        self.j.started(["PlayerTTV"])
+        self.assertEqual(self.j.rows[0].state,"checking")
+        self.j.finished(["PlayerTTV"],{"PlayerTTV":("offline","player")},3)
+        self.assertEqual(self.j.rows[0].channel,"player")
+        self.j.started(["PlayerTTV"])
+        self.assertTrue(self.j.rows[0].refreshing)
+        self.j.freeze("paused")
+        self.assertFalse(self.j.active)
+        self.assertFalse(self.j.rows[0].refreshing)
+        self.assertEqual(self.j.rows[0].state,"offline")
+        self.j.scan([self.player],{},4)
+        self.assertEqual(self.j.rows[0].state,"recognizing")
+
+    def test_replacement_and_late_result(self):
+        self.j.scan([self.player],{"PlayerTTV"},1)
+        self.j.started(["PlayerTTV"])
+        other=Observation("Other","RENATO LYRA","candidate",.98)
+        self.j.scan([other],{"Other"},2)
+        self.j.finished(["PlayerTTV"],{"PlayerTTV":("live","player")},3)
+        self.assertEqual(self.j.rows[0].nickname,"Other")
+        self.assertEqual(self.j.rows[0].state,"queued")
+
+    def test_unknown_and_no_channel_are_distinct(self):
+        for state in ("no_channel","unknown","error"):
+            self.j.scan([self.player],{"PlayerTTV"},1)
+            self.j.started(["PlayerTTV"])
+            self.j.finished(["PlayerTTV"],{"PlayerTTV":(state,"")},2)
+            self.assertEqual(self.j.rows[0].state,state)
+            self.j.freeze()
+
+
+@unittest.skipUnless(sys.platform=="win32" or os.environ.get("DISPLAY"),"Native Tk display required")
+class OverlayUI(unittest.TestCase):
+    def test_tabs_and_journal(self):
+        import tkinter as tk
+        from tkinter import ttk
+        import desktop_theme
+        from overlay_workspace import OverlayTabs
+        from journal_view import JournalPanel
+        root=tk.Tk()
+        try:
+            root.withdraw();desktop_theme.apply_theme(root)
+            tabs=OverlayTabs(root,"en",[(n,ttk.Frame) for n in ("maps","timers","streamers")])
+            tabs.buttons["streamers"].invoke()
+            self.assertEqual(tabs.active,"streamers")
+            self.assertEqual(tabs.buttons["streamers"].cget("style"),"TabActive.TButton")
+            panel=JournalPanel(tabs.pages["streamers"],"en")
+            journal=LobbyJournal()
+            journal.scan([Observation("PlayerTTV","YUI KIMURA","candidate",.95)],{"PlayerTTV"},1)
+            journal.started(["PlayerTTV"])
+            journal.finished(["PlayerTTV"],{"PlayerTTV":("live","player")},2)
+            panel.render(journal)
+            self.assertEqual(panel.rows[0][0].cget("text"),"TV")
+            self.assertIn("@player",panel.rows[0][3].text)
+            self.assertEqual(panel.count.get(),"1/4")
+            tabs.show("maps");tabs.show("streamers")
+            self.assertIs(panel.master,tabs.pages["streamers"])
+        finally:root.destroy()

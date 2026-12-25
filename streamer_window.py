@@ -2,13 +2,19 @@
 import ctypes
 import sys
 import tkinter as tk
+import time
 from overlay_window import native_window
 from twitch_api import advertises
 
-LABELS={"live_dbd":("LIVE · DBD","#ad2439"),"live":("LIVE","#ad2439"),
-        "offline":("TWITCH","#6542a6"),"ambiguous":("TWITCH ?","#765a2c"),
-        "channel_unknown":("TWITCH ?","#765a2c"),
-        "live_cached":("LIVE ~","#ad2439"),"live_dbd_cached":("LIVE ~ · DBD","#ad2439")}
+LABELS={"live_dbd":("TV","#ad2439"),"live":("TV","#ad2439"),
+        "offline":("TV","#4a4a50"),"ambiguous":("?","#765a2c"),
+        "channel_unknown":("?","#765a2c"),
+        "live_cached":("TV~","#ad2439"),"live_dbd_cached":("TV~","#ad2439"),
+        "no_channel":("×","#38383d"),"unknown":("?","#765a2c"),"error":("!","#765a2c"),
+        "anonymous":("–","#38383d"),"self":("–","#38383d"),"unsupported":("?","#38383d"),
+        "ambiguous_ocr":("?","#765a2c"),"interrupted":("?","#765a2c")}
+PENDING={"recognizing","queued","checking"}
+
 
 
 class Badge:
@@ -63,12 +69,14 @@ class StreamerWindow:
         used=set()
         for nick,(kind,login) in statuses.items():
             if nick not in players or (kind=="offline" and not offline):continue
-            if kind not in LABELS:continue
+            if kind not in LABELS and kind not in PENDING:continue
             used.add(nick)
             if nick not in self.badges:self.badges[nick]=Badge(self.root)
             box=players[nick].box
-            text,color=LABELS[kind]
-            if kind not in ("ambiguous","channel_unknown") and not advertises(nick):text+=" ?"
+            if kind in PENDING:
+                text="◴◷◶◵"[int(time.monotonic()*5)%4];color="#38383d"
+            else:text,color=LABELS[kind]
+            if kind in ("offline","live","live_dbd","live_cached","live_dbd_cached") and not advertises(nick):text+="?"
             # Tiny gap and vertical alignment, no overlay over the nickname.
             self.badges[nick].show(text,color,l+round(box[2]*w)+8,t+round((box[1]+box[3])*h/2),r)
         for nick in set(self.badges)-used:

@@ -14,7 +14,7 @@ def open_overlay(parent, controller, language):
     tr=lambda ru,en:ru if language=="ru" else en
     page=ttk.Frame(parent,padding=(20,18))
     cfg=controller.settings;library=controller.library
-    ttk.Label(page,text=tr("Оверлеи","Overlays"),style="Heading.TLabel").pack(anchor="w")
+    ttk.Label(page,text=tr("Карты координации","Clock maps"),style="Heading.TLabel").pack(anchor="w")
     ttk.Label(page,text=tr("Часы для координации по карте · Hens Classic","Clock callouts · Hens Classic"),style="Muted.TLabel").pack(anchor="w",pady=(2,12))
     header=ttk.Frame(page);header.pack(fill="x",pady=(0,12))
     enabled=tk.BooleanVar(value=cfg.enabled);auto=tk.BooleanVar(value=cfg.automatic)
