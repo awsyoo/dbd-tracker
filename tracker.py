@@ -26,7 +26,7 @@ from localization import EN, language_of, translate
 import desktop_theme as theme
 from scripts.update_app import latest_release, validate_checkout
 
-VERSION = "0.9.1"
+VERSION = "0.9.2"
 ROOT = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
 
 def choose_home(root=ROOT):
@@ -512,9 +512,9 @@ def settings_dialog(parent,cfg):
     if parent.winfo_viewable():win.transient(parent)
     frame=ttk.Frame(win,padding=24);frame.grid(sticky="nsew")
     ttk.Label(frame,text=L("Настройки"),style="Heading.TLabel").grid(row=0,column=0,columnspan=2,sticky="w",pady=(0,17))
-    nickname=tk.StringVar(value=cfg.get("my_nickname",""))
-    sheet=tk.StringVar(value=cfg.get("spreadsheet_id",""))
-    key=tk.StringVar(value=cfg.get("service_account_file",""))
+    nickname=tk.StringVar(master=win,value=cfg.get("my_nickname",""))
+    sheet=tk.StringVar(master=win,value=cfg.get("spreadsheet_id",""))
+    key=tk.StringVar(master=win,value=cfg.get("service_account_file",""))
     ttk.Label(frame,text=L("Твой ник в игре / Your in-game nickname"),style="Section.TLabel").grid(row=1,column=0,columnspan=2,sticky="w")
     entry=ttk.Entry(frame,textvariable=nickname,width=54);entry.grid(row=2,column=0,columnspan=2,sticky="ew",pady=(4,12))
     ttk.Separator(frame).grid(row=3,column=0,columnspan=2,sticky="ew",pady=8)
@@ -528,14 +528,14 @@ def settings_dialog(parent,cfg):
         if path:key.set(path)
     ttk.Button(frame,text=L("Выбрать / Browse"),command=browse).grid(row=8,column=1,padx=(6,0))
     ttk.Label(frame,text=L("Оставь Google Sheets пустым для локального режима.\nLeave Google Sheets empty for local-only use."),justify="left",style="Muted.TLabel",wraplength=520).grid(row=9,column=0,columnspan=2,sticky="w",pady=10)
-    lang=tk.StringVar(value="Русский" if language_of(cfg)=="ru" else "English")
-    auto_update=tk.BooleanVar(value=cfg.get("auto_check_updates",True))
-    auto_sync=tk.BooleanVar(value=cfg.get("auto_sync_google",False))
+    lang=tk.StringVar(master=win,value="Русский" if language_of(cfg)=="ru" else "English")
+    auto_update=tk.BooleanVar(master=win,value=cfg.get("auto_check_updates",True))
+    auto_sync=tk.BooleanVar(master=win,value=cfg.get("auto_sync_google",False))
     ttk.Label(frame,text="Language / Язык").grid(row=10,column=0,sticky="w",pady=(4,2))
     ttk.Combobox(frame,textvariable=lang,values=("English","Русский"),state="readonly",width=16).grid(row=10,column=1,sticky="e")
     ttk.Checkbutton(frame,text=L("Автоматически проверять обновления"),variable=auto_update).grid(row=11,column=0,columnspan=2,sticky="w",pady=6)
     ttk.Checkbutton(frame,text=L("Автоматически синхронизировать Google Sheets"),variable=auto_sync).grid(row=12,column=0,columnspan=2,sticky="w",pady=3)
-    timeline_enabled=tk.BooleanVar(value=cfg.get("timeline_enabled",True))
+    timeline_enabled=tk.BooleanVar(master=win,value=cfg.get("timeline_enabled",True))
     ttk.Checkbutton(frame,text="Записывать хронологию матча (экспериментально)" if language_of(cfg)=="ru" else "Record match timeline (experimental)",variable=timeline_enabled).grid(row=13,column=0,columnspan=2,sticky="w",pady=3)
     answer=[]
     def commit(event=None):
@@ -2752,13 +2752,13 @@ def run_gui(cfg, store, *, preview_driver=None):
     characters_window=None
     overview_window=None
     history_window=None
-    status=tk.StringVar(value=L("Готов к записи. Распознавание выполняется локально."))
+    status=tk.StringVar(master=root,value=L("Готов к записи. Распознавание выполняется локально."))
     update_tag=None
     update_checking=False
     pending_update=None
     def ref_text():
         return L("Эталонов перков: {count}").format(count=PerkReferences().count())
-    ref_status=tk.StringVar(value=ref_text())
+    ref_status=tk.StringVar(master=root,value=ref_text())
     from desktop_shell import Workspace,open_overview
     root._nav_logo=ImageTk.PhotoImage(Image.open(ROOT/"assets"/"logo.png").resize((32,32),Image.Resampling.LANCZOS),master=root)
     workspace=Workspace(root,L,root._nav_logo,VERSION,status,ref_status,lambda:not busy.is_set() and root.grab_current() is None)
@@ -2773,7 +2773,11 @@ def run_gui(cfg, store, *, preview_driver=None):
     from streamer_view import open_streamers
     streamers=StreamerController(root,DATA,lambda:find_game_window(require_foreground=True),busy.is_set,CHARACTERS,lambda:cfg.get("my_nickname",""),store.encounter_counts)
     from timeline_capture import TimelineController
-    timeline=TimelineController(root,store.path,DATA/"overlays"/"models",lambda:find_game_window(require_foreground=True),busy.is_set,lambda:cfg.get("timeline_enabled",True),lambda:list(timers.settings.profiles.values()),lambda:overlay.settings.game_language)
+    try:
+        timeline=TimelineController(root,store.path,DATA/"overlays"/"models",lambda:find_game_window(require_foreground=True),busy.is_set,lambda:cfg.get("timeline_enabled",True),lambda:list(timers.settings.profiles.values()),lambda:overlay.settings.game_language)
+    except Exception:
+        shutdown_gui(root,stop,(overlay,timers,streamers))
+        raise
     live_timeline_window=None
     def open_live_timeline_window():
         nonlocal live_timeline_window
@@ -3132,8 +3136,8 @@ def run_gui(cfg, store, *, preview_driver=None):
             else:
                 p=ImageTk.PhotoImage(im.crop((215,y-19,700,y+19)).resize((225 if compact else 280,32)),master=win)
                 photos.append(p);ttk.Label(grid,image=p).grid(row=3*i+1,column=0,pady=(5,2),padx=4)
-            c=tk.StringVar(value=character_display_name(r.character,language_of(cfg)));n=tk.StringVar(value=r.nickname);s=tk.StringVar(value="" if optional_score(r.score)<0 else str(r.score));st=tk.StringVar(value=ui_status[r.status])
-            outcome=tk.StringVar(value=ui_outcomes.get(r.outcome,ui_outcomes["unknown"]) if r.role=="survivor" else "")
+            c=tk.StringVar(master=win,value=character_display_name(r.character,language_of(cfg)));n=tk.StringVar(master=win,value=r.nickname);s=tk.StringVar(master=win,value="" if optional_score(r.score)<0 else str(r.score));st=tk.StringVar(master=win,value=ui_status[r.status])
+            outcome=tk.StringVar(master=win,value=ui_outcomes.get(r.outcome,ui_outcomes["unknown"]) if r.role=="survivor" else "")
             vals.append((c,n,s,st,outcome,r))
             fields={}
             edited=set()
@@ -3214,7 +3218,7 @@ def run_gui(cfg, store, *, preview_driver=None):
                     ttk.Label(cell,image=icon).pack(side="left",padx=(0,3))
                     accepted,ranked=refs.suggest(crop,r.role)
                 value=r.perks[j]
-                var=tk.StringVar(value=L(PERK_UNKNOWN) if value is None else L(PERK_EMPTY) if value=="" else perk_display_name(value,language_of(cfg)))
+                var=tk.StringVar(master=win,value=L(PERK_UNKNOWN) if value is None else L(PERK_EMPTY) if value=="" else perk_display_name(value,language_of(cfg)))
                 preferred=[perk_display_name(name,language_of(cfg)) for name,score in ranked]
                 choices=list(dict.fromkeys(preferred+[L(PERK_UNKNOWN),L(PERK_EMPTY)]+sorted({perk_display_name(unified_perk_name(p),language_of(cfg)) for p in PERK_NAMES.get(r.role,[])},key=str.casefold)))
                 field,entry=make_perk_picker(cell,var,choices,13 if compact else 19,tk,ttk,L("Нет совпадений"),r.role)
@@ -3307,24 +3311,24 @@ def run_gui(cfg, store, *, preview_driver=None):
         layout=ttk.Frame(win,padding=20);layout.pack(fill="both",expand=True)
         header=ttk.Frame(layout);header.pack(fill="x")
         ttk.Label(header,text=L("История матчей"),style="Heading.TLabel").pack(side="left")
-        count=tk.StringVar()
+        count=tk.StringVar(master=win)
         ttk.Label(header,textvariable=count,style="Muted.TLabel").pack(side="right")
         toolbar=ttk.Frame(layout);toolbar.pack(fill="x",pady=(14,10))
         role_options={"":L("Все роли"),"survivor":L(ROLES["survivor"]),"killer":L(ROLES["killer"]),"unknown":L(ROLES["unknown"])}
-        chosen_role=tk.StringVar(value=role_options[""])
+        chosen_role=tk.StringVar(master=win,value=role_options[""])
         role_select=ttk.Combobox(toolbar,values=list(role_options.values()),textvariable=chosen_role,state="readonly",width=17)
         role_select.pack(side="left",padx=(0,12))
         ttk.Label(toolbar,text=L("Поиск"),style="Muted.TLabel").pack(side="left",padx=(0,8))
-        query=tk.StringVar()
+        query=tk.StringVar(master=win)
         search=ttk.Entry(toolbar,textvariable=query,width=30)
         search.pack(side="left",fill="x",expand=True)
         ttk.Button(toolbar,text=L("Очистить"),command=lambda:query.set(""),style="Toolbar.TButton").pack(side="left",padx=(8,0))
         ttk.Label(layout,text=L("По номеру, дате, нику или персонажу"),style="Muted.TLabel").pack(anchor="w",pady=(0,8))
         foot=ttk.Frame(layout);foot.pack(side="bottom",fill="x",pady=(12,0))
-        message=tk.StringVar(value=L("Выбери матч, чтобы открыть его участников и перки."))
+        message=tk.StringVar(master=win,value=L("Выбери матч, чтобы открыть его участников и перки."))
         ttk.Label(layout,textvariable=message,style="Muted.TLabel",wraplength=880).pack(side="bottom",anchor="w",fill="x",pady=(8,0))
         nav=ttk.Frame(layout);nav.pack(side="bottom",fill="x",pady=(8,0))
-        page_text=tk.StringVar()
+        page_text=tk.StringVar(master=win)
         ttk.Label(nav,textvariable=page_text,style="Muted.TLabel").pack(side="left")
         table=ttk.Frame(layout);table.pack(fill="both",expand=True)
         columns=("id","date","role","character","score","result","outcomes")

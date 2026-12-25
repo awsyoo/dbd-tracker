@@ -4,6 +4,9 @@ from tkinter import ttk
 import desktop_theme as theme
 
 LABELS={
+ "bot_present":("Обнаружена плашка BOT","BOT badge detected"),
+ "injured":("Ранение","Injured"),"injured_interval":("Ранен","Injured"),"healed":("Исцеление","Healed"),
+ "escaped":("Побег","Escaped"),"sacrificed":("Жертвоприношение","Sacrificed"),"generators_complete":("Все генераторы починены","All generators completed"),
  "start":("Начало наблюдения","Observation started"),"end":("Итоговый экран","End screen"),
  "interrupted":("Конец наблюдения","Observation ended"),"gap":("Потеря HUD","HUD unavailable"),
  "resume":("Возобновление","Resumed"),"hooked":("Крюк","Hooked"),"unhook":("Снятие с крюка","Unhooked"),
@@ -13,7 +16,7 @@ LABELS={
  "hooked_interval":("На крюке","On hook"),"downed_interval":("На земле","Dying"),
  "carried_interval":("Переноска","Carried"),
 }
-COLORS={"hooked":"#A886DB","hooked_interval":"#A886DB","unhook":theme.OK,
+COLORS={"injured":theme.UNCERTAIN_TEXT,"injured_interval":theme.UNCERTAIN_TEXT,"healed":theme.OK,"escaped":theme.OK,"sacrificed":theme.KILLER,"generators_complete":theme.OK,"hooked":"#A886DB","hooked_interval":"#A886DB","unhook":theme.OK,
         "generator":theme.OK,"downed":theme.KILLER,"downed_interval":theme.KILLER,
         "dead":"#E16A70","carried":"#D9A34B","carried_interval":"#D9A34B","score":"#E3BC78",
         "gap":"#E3BC78","recovered":theme.OK,"released":theme.OK}
@@ -40,7 +43,7 @@ def open_timeline(parent,match_id,data,language):
     summary=metrics(data)
     ttk.Label(panel,text=f"{text}  ·  {clock(duration)}  ·  {len(events)} "+L("событий","events")+f"  ·  {summary['generators_observed']} "+L("генераторов зафиксировано","generators observed"),style="Muted.TLabel").pack(anchor="w",pady=(4,12))
     controls=ttk.Frame(panel);controls.pack(fill="x")
-    query=tk.StringVar();lane=tk.StringVar();category=tk.StringVar()
+    query=tk.StringVar(master=win);lane=tk.StringVar(master=win);category=tk.StringVar(master=win)
     lanes=[L("Все дорожки","All lanes"),L("Матч","Match")]
     for slot in range(4):
         player=data["participants"].get(str(slot),{})
@@ -51,7 +54,7 @@ def open_timeline(parent,match_id,data,language):
     ttk.Entry(controls,textvariable=query,width=25).pack(side="left")
     ttk.Combobox(controls,textvariable=lane,values=lanes,state="readonly",width=20).pack(side="left",padx=7)
     ttk.Combobox(controls,textvariable=category,values=list(cats.values()),state="readonly",width=20).pack(side="left")
-    info=tk.StringVar(value=L("Колесо: масштаб · перетаскивание: перемещение","Wheel: zoom · drag: pan"))
+    info=tk.StringVar(master=win,value=L("Колесо: масштаб · перетаскивание: перемещение","Wheel: zoom · drag: pan"))
     canvas=tk.Canvas(panel,height=255,bg=theme.SURFACE,highlightthickness=1,highlightbackground=theme.BORDER)
     canvas.pack(fill="x",pady=(10,4))
     ttk.Label(panel,textvariable=info,style="Muted.TLabel").pack(anchor="w",pady=(0,8))
@@ -66,7 +69,7 @@ def open_timeline(parent,match_id,data,language):
     def lane_index(e):
         return e["participant_id"]+1 if e["participant_id"] is not None else 5 if e["category"]=="score" else 0
     def label(e):
-        s=e["raw_text"] or LABELS.get(e["type"],(e["type"],e["type"]))[not ru]
+        s=(e["payload"].get("display_ru") if ru else None) or e["raw_text"] or LABELS.get(e["type"],(e["type"],e["type"]))[not ru]
         if e["type"]=="generator":s+=f" ×{e['payload']['count']} ({e['payload']['remaining']})"
         if e["payload"].get("initial"):s+=" · "+L("наблюдалось","observed")
         return s

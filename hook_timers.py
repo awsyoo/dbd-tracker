@@ -13,7 +13,7 @@ from PIL import Image
 from map_overlay import atomic_bytes
 
 ROLES=("killer","survivor")
-STATES=("free","hooked","downed","carried","dead")
+STATES=("free","hooked","downed","carried","dead","injured","escaped","sacrificed")
 DS_SECONDS=60
 ENDURANCE_SECONDS=10
 SAMPLE_INTERVAL=.15
@@ -269,9 +269,9 @@ class Slot:
         self.stable=name
         if name=="hooked":
             self.armed=True;self.ds_start=self.end_start=0.;self.candidate=None
-        elif name=="free" and self.armed and now-self.last_hook<=4:
+        elif name in ("free","injured") and self.armed and now-self.last_hook<=4:
             self.armed=False;self.ds_start=self.end_start=now+delay;return True
-        elif name in ("carried","dead"):
+        elif name in ("carried","dead","escaped","sacrificed"):
             self.armed=False;self.ds_start=self.end_start=0.
         elif name=="downed":
             self.armed=False;self.end_start=0.

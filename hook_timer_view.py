@@ -27,7 +27,7 @@ def calibrate_dialog(parent,controller,role,shot,language,on_saved):
     drag={}
     labels={"hooked":tr("Крюк","Hooked"),"free":tr("Портрет","Portrait"),
             "downed":tr("На земле","Downed"),"carried":tr("На плече","Carried"),"dead":tr("Выбыл","Out")}
-    alignment=tk.StringVar()
+    alignment=tk.StringVar(master=top)
     def hit_handle(px,py):
         x0,y0,x1,y1=[v*ratio for v in bounds]
         e=7
@@ -99,7 +99,7 @@ def open_timers(parent,controller,language):
     page=ttk.Frame(parent,padding=(16,12));cfg=controller.settings
     ttk.Label(page,text=tr("Таймеры после снятия с крюка","Unhook timers"),style="Heading.TLabel").pack(anchor="w")
     row=ttk.Frame(page);row.pack(fill="x",pady=(8,10))
-    ds=tk.BooleanVar(value=cfg.ds);endurance=tk.BooleanVar(value=cfg.endurance)
+    ds=tk.BooleanVar(master=page,value=cfg.ds);endurance=tk.BooleanVar(master=page,value=cfg.endurance)
     def save(reset=False):
         cfg.ds=ds.get();cfg.endurance=endurance.get();controller.save(reset)
     ttk.Checkbutton(row,text=tr("Воля к жизни (Решающий удар) · 60 с","Will to Live (Decisive Strike) · 60s"),variable=ds,command=lambda:save(True)).pack(side="left")
@@ -118,9 +118,9 @@ def open_timers(parent,controller,language):
     left_canvas.bind("<Configure>",lambda e:left_canvas.itemconfigure(left_id,width=e.width))
     ttk.Label(left,text=tr("Калибровка HUD","HUD calibration"),style="Section.TLabel").pack(anchor="w")
     role_names=[tr("Убийца","Killer"),tr("Выживший","Survivor")]
-    role=tk.StringVar(value=role_names[0])
+    role=tk.StringVar(master=page,value=role_names[0])
     combo=ttk.Combobox(left,textvariable=role,values=role_names,state="readonly");combo.pack(fill="x",pady=(6,4));combo.current(0)
-    info=tk.StringVar();progress=tk.StringVar()
+    info=tk.StringVar(master=page);progress=tk.StringVar(master=page)
     def current_role():return ROLES[max(0,combo.current())]
     def refresh():
         p=cfg.profiles.get(current_role())
@@ -180,7 +180,7 @@ def open_timers(parent,controller,language):
             n=round(float(v),1) if prop=="delay" else round(float(v));setattr(cfg,prop,n);value.configure(text=str(n))
         slider=ttk.Scale(left,from_=lo,to=hi,command=change);slider.set(getattr(cfg,prop));slider.pack(fill="x")
         slider.bind("<ButtonRelease-1>",lambda _:save());slider.bind("<KeyRelease>",lambda _:save())
-    status=tk.StringVar()
+    status=tk.StringVar(master=page)
     ttk.Label(left,textvariable=status,style="Muted.TLabel",wraplength=400).pack(anchor="w",pady=(6,0))
     ttk.Label(right,text=tr("Предпросмотр","Preview"),style="Section.TLabel").pack(anchor="w")
     canvas=tk.Canvas(right,bg="#101013",height=225,highlightthickness=1,highlightbackground=theme.LINE)
@@ -211,7 +211,7 @@ def open_timers(parent,controller,language):
         labels={"disabled":tr("Таймеры выключены","Timers disabled"),"calibrate":tr("Настрой расположение HUD","Calibrate HUD placement"),
                 "missing_signatures":tr("Не найдена база распознавания","Missing detection signatures"),"tracking":tr("HUD отслеживается","Tracking HUD"),"waiting":tr("Ожидание окна DBD","Waiting for DBD")}
         live=controller.last_states.get(controller.active or current_role(),())
-        active_labels={"free":tr("портрет","portrait"),"hooked":tr("крюк","hook"),"downed":tr("на земле","downed"),"carried":tr("на плече","carried"),"dead":tr("выбыл","out")}
+        active_labels={"free":tr("портрет","portrait"),"hooked":tr("крюк","hook"),"downed":tr("на земле","downed"),"carried":tr("на плече","carried"),"dead":tr("выбыл","out"),"injured":tr("ранен","injured"),"escaped":tr("сбежал","escaped"),"sacrificed":tr("жертва","sacrificed")}
         details=" · ".join(f"{i+1}: {active_labels.get(name,'?')}" for i,name in enumerate(live))
         status.set(controller.error or (labels.get(controller.status,"")+(("\n"+details) if controller.status=="tracking" else "")))
         preview_job[0]=page.after(80,render)

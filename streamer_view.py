@@ -35,14 +35,14 @@ def open_streamers(parent,controller,language):
     canvas.bind("<MouseWheel>",wheel)
 
     settings=controller.settings
-    enabled=tk.BooleanVar(value=settings.enabled)
-    offline=tk.BooleanVar(value=settings.show_offline)
-    client_id=tk.StringVar(value=settings.client_id)
-    lang=tk.StringVar(value=settings.language)
+    enabled=tk.BooleanVar(master=page,value=settings.enabled)
+    offline=tk.BooleanVar(master=page,value=settings.show_offline)
+    client_id=tk.StringVar(master=page,value=settings.client_id)
+    lang=tk.StringVar(master=page,value=settings.language)
     providers={"decapi":tr("DecAPI · без авторизации","DecAPI · no sign-in"),
                "heatsync":tr("Heatsync + DecAPI · эксперимент","Heatsync + DecAPI · experimental"),
                "official":tr("Официальный Twitch API","Official Twitch API")}
-    provider=tk.StringVar(value=providers[settings.provider])
+    provider=tk.StringVar(master=page,value=providers[settings.provider])
     def mode():
         return next((key for key,value in providers.items() if value==provider.get()),"decapi")
     def save():
@@ -68,7 +68,7 @@ def open_streamers(parent,controller,language):
     ttk.Label(settings_panel,text=tr("Источник данных","Data source"),style="Section.TLabel").pack(anchor="w",pady=(10,4))
     select=ttk.Combobox(settings_panel,textvariable=provider,state="readonly",values=tuple(providers.values()),width=18)
     select.pack(fill="x")
-    description=tk.StringVar()
+    description=tk.StringVar(master=page)
     label=ttk.Label(settings_panel,textvariable=description,style="Muted.TLabel",wraplength=320,justify="left")
     label.pack(anchor="w",fill="x",pady=(6,10));wraps.append(label)
     official=ttk.Frame(settings_panel)
@@ -85,7 +85,7 @@ def open_streamers(parent,controller,language):
     ttk.Button(row,text=tr("Отключить","Disconnect"),command=controller.disconnect).pack(side="left",padx=6)
     actions=ttk.Frame(settings_panel);actions.pack(fill="x",pady=(4,0))
     ttk.Button(actions,text=tr("Проверить подключение","Test connection"),command=lambda:save() and controller.probe()).pack(side="left")
-    status=tk.StringVar()
+    status=tk.StringVar(master=page)
     status_label=ttk.Label(settings_panel,textvariable=status,style="Muted.TLabel",wraplength=320)
     status_label.pack(anchor="w",fill="x",pady=(8,10));wraps.append(status_label)
     statuses={

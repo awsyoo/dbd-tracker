@@ -43,7 +43,7 @@ def open_live_timeline(parent,controller,language):
         "scanning":L("Поиск HUD","Looking for HUD"),"hud_missing":L("HUD не подтверждён","HUD not confirmed"),
         "confirming":L("Подтверждение начала матча","Confirming match start"),"recording":L("Запись идёт","Recording")}
     def label_event(e):
-        text=e["raw_text"] or LABELS.get(e["type"],(e["type"],e["type"]))[not ru]
+        text=(e["payload"].get("display_ru") if ru else None) or e["raw_text"] or LABELS.get(e["type"],(e["type"],e["type"]))[not ru]
         if e["type"]=="generator":text+=f" ×{e['payload'].get('count',1)} ({e['payload'].get('remaining','?')})"
         if e["duration_ms"] is not None:text+=f" · {clock(e['duration_ms'])}"
         return text

@@ -209,7 +209,7 @@ def open_overview(parent,fetch_matches,language,display_character,format_date,ou
         box=ttk.Frame(metrics,padding=(0,2,12,2));box.grid(row=0,column=i,sticky="nsew")
         metrics.columnconfigure(i,weight=1,uniform="overview")
         ttk.Label(box,text=L(label),style="Muted.TLabel",wraplength=140).pack(anchor="w")
-        v=tk.StringVar(value="—");values.append(v)
+        v=tk.StringVar(master=page,value="—");values.append(v)
         ttk.Label(box,textvariable=v,style="Metric.TLabel").pack(anchor="w",pady=(4,0))
     row=ttk.Frame(page);row.pack(fill="x",pady=(0,8))
     ttk.Label(row,text=L("Последние матчи"),style="Section.TLabel").pack(side="left")
@@ -225,7 +225,7 @@ def open_overview(parent,fetch_matches,language,display_character,format_date,ou
         sel=tree.selection()
         if sel:open_match(int(sel[0]),page)
     tree.bind("<Double-1>",edit);tree.bind("<Return>",edit)
-    empty=tk.StringVar();ttk.Label(page,textvariable=empty,style="Muted.TLabel").pack(anchor="w",pady=(8,0))
+    empty=tk.StringVar(master=page);ttk.Label(page,textvariable=empty,style="Muted.TLabel").pack(anchor="w",pady=(8,0))
     def refresh():
         matches=list(fetch_matches())
         stats=summarize(matches);recent=filter_matches(matches,7,datetime.now().astimezone())

@@ -17,6 +17,47 @@ def bounded(rect,box):
     l,t,r,b=rect
     return max(l,round(box[0])),max(t,round(box[1])),min(r,round(box[2])),min(b,round(box[3]))
 
+def read_observation(now,rect,capture,ocr,profiles,recording=False,read_names=False,read_end=True,read_banner=True):
+    """Shared screen-region recognition; capture() can read a saved frame."""
+    l,t,r,b=rect;w=r-l;h=b-t
+    choices=[]
+    refs=builtin_references()
+    for p in profiles:
+        centers=p.centres(rect)
+        boxes=[core_box(c) for c in centers]
+        group=(min(a[0] for a in boxes),min(a[1] for a in boxes),max(a[2] for a in boxes),max(a[3] for a in boxes))
+        shot=capture(group)
+        states=[classify_observation(observe_icon(shot.crop((x-group[0],y-group[1],u-group[0],v-group[1]))),refs)
+                for x,y,u,v in boxes]
+        choices.append((sum(s is not None for s,c in states),sum(c for s,c in states if s is not None),centers,states,p))
+    _,_,centers,states,profile=max(choices,key=lambda c:c[:2])
+    count=sum(s is not None for s,c in states)
+    x,y,d=centers[-1]
+    gen=None;intro=None;end=False;names=(None,)*4;scores=None;bot_slots=None
+    diagnostic={"generator_ocr":None,"score_ocr":None,"recognized_slots":count}
+    if count>=3 or (recording and count>=2):
+        lines=ocr.read(capture((x-d*.55,y+d*.65,x+d*1.6,y+d*1.65)))
+        diagnostic["generator_ocr"]=lines;gen=digit_count(lines)
+    if read_banner and not recording:
+        intro=detect_map(ocr.read(capture(region(rect,"map"))))
+    if read_end and (recording or count<3):
+        end=detect_end(ocr.read(capture(region(rect,"end"))))
+    # Require both independent HUD and generator evidence before joining.
+    # While recording, gate/hatch states may replace the numeric counter.
+    valid=((count>=3 and (gen is not None or recording or intro is not None)) or (recording and count>=2 and gen is not None)) and not end
+    if valid and read_names:
+        result=[];bots=[]
+        for index,(x,y,d) in enumerate(centers):
+            lines=ocr.read(capture((x+d*.6,y-d*.12,x+d*3.8,y+d*.43)))
+            candidates=[text for text,c in lines if c>=.88 and len(text.strip())>=2 and text.upper()!="BOT"]
+            result.append(candidates[0] if len(candidates)==1 else None)
+            if candidates and any(text.strip().upper()=="BOT" and c>=.88 for text,c in lines):bots.append(index)
+        names=tuple(result);bot_slots=tuple(bots)
+    if valid and recording:
+        lines=ocr.read(capture((l+w*.72,t+h*.02,l+w*.995,t+h*.36)))
+        diagnostic["score_ocr"]=lines;scores=parse_scores(lines)
+    return Observation(now,valid,tuple(s for s,c in states),gen,intro,end,names,scores,tuple(c for s,c in states),bot_slots),profile,diagnostic
+
 class TimelineController:
     def __init__(self,root,path,models,find_window,blocked,enabled,profiles,language):
         self.root=root;self.store=TimelineStore(path);self.store.recover()
@@ -87,43 +128,9 @@ class TimelineController:
                 if self.closed or generation!=self.generation or self.blocked() or self.find_window()!=game:
                     raise RuntimeError("Foreground changed")
                 return ImageGrab.grab(bbox=bounded(rect,box),all_screens=True)
-            choices=[]
-            refs=builtin_references()
-            for p in profiles:
-                centers=p.centres(rect)
-                boxes=[core_box(c) for c in centers]
-                group=(min(a[0] for a in boxes),min(a[1] for a in boxes),max(a[2] for a in boxes),max(a[3] for a in boxes))
-                shot=capture(group)
-                states=[classify_observation(observe_icon(shot.crop((x-group[0],y-group[1],u-group[0],v-group[1]))),refs)
-                        for x,y,u,v in boxes]
-                choices.append((sum(s is not None for s,c in states),sum(c for s,c in states if s is not None),centers,states,p))
-            _,_,centers,states,profile=max(choices,key=lambda c:c[:2])
-            count=sum(s is not None for s,c in states)
-            x,y,d=centers[-1]
-            gen=None;intro=None;end=False;names=(None,)*4;scores=None
-            diagnostic={"generator_ocr":None,"score_ocr":None,"recognized_slots":count}
-            if count>=3:
-                lines=self.ocr.read(capture((x-d*.55,y+d*.65,x+d*1.6,y+d*1.65)))
-                diagnostic["generator_ocr"]=lines;gen=digit_count(lines)
-            if read_banner and not recording:
-                intro=detect_map(self.ocr.read(capture(region(rect,"map"))))
-            if read_end and (recording or count<3):
-                end=detect_end(self.ocr.read(capture(region(rect,"end"))))
-            # Require both independent HUD and generator evidence before joining.
-            # While recording, gate/hatch states may replace the numeric counter.
-            valid=count>=3 and (gen is not None or recording or intro is not None) and not end
-            if valid and read_names:
-                result=[]
-                for x,y,d in centers:
-                    lines=self.ocr.read(capture((x+d*.6,y-d*.12,x+d*3.8,y+d*.43)))
-                    candidates=[text for text,c in lines if c>=.88 and len(text.strip())>=2 and text.upper()!="BOT"]
-                    result.append(candidates[0] if len(candidates)==1 else None)
-                names=tuple(result)
-            if valid and recording:
-                lines=self.ocr.read(capture((l+w*.72,t+h*.02,l+w*.995,t+h*.36)))
-                diagnostic["score_ocr"]=lines;scores=parse_scores(lines)
+            observation,profile,diagnostic=read_observation(now,rect,capture,self.ocr,profiles,recording,read_names,read_end,read_banner)
             if not self.closed and generation==self.generation and not self.blocked() and self.find_window()==game:
-                self.results.put((generation,Observation(now,valid,tuple(s for s,c in states),gen,intro,end,names,scores,tuple(c for s,c in states)),"",profile,diagnostic))
+                self.results.put((generation,observation,"",profile,diagnostic))
         except Exception as exc:
             self.results.put((generation,Observation(now),str(exc)[:160],None,{}))
 

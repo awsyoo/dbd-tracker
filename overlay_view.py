@@ -17,14 +17,14 @@ def open_overlay(parent, controller, language):
     ttk.Label(page,text=tr("Карты координации","Clock maps"),style="Heading.TLabel").pack(anchor="w")
     ttk.Label(page,text=tr("Часы для координации по карте · Hens Classic","Clock callouts · Hens Classic"),style="Muted.TLabel").pack(anchor="w",pady=(2,12))
     header=ttk.Frame(page);header.pack(fill="x",pady=(0,12))
-    enabled=tk.BooleanVar(value=cfg.enabled);auto=tk.BooleanVar(value=cfg.automatic)
+    enabled=tk.BooleanVar(master=page,value=cfg.enabled);auto=tk.BooleanVar(master=page,value=cfg.automatic)
     def change_mode():
         cfg.enabled=enabled.get();cfg.automatic=auto.get()
         save(True)
     ttk.Checkbutton(header,text=tr("Включить оверлей","Enable overlay"),variable=enabled,command=change_mode).pack(side="left")
     ttk.Checkbutton(header,text=tr("Автоопределение","Auto detection"),variable=auto,command=change_mode).pack(side="left",padx=18)
     ttk.Button(header,text=tr("Открыть карты Hens","Open Hens maps"),command=lambda:webbrowser.open(SOURCE)).pack(side="right")
-    info=tk.StringVar()
+    info=tk.StringVar(master=page)
     ttk.Label(page,textvariable=info,style="Muted.TLabel",wraplength=820).pack(anchor="w",pady=(0,10))
     body=ttk.Frame(page);body.pack(fill="both",expand=True)
     left=ttk.Frame(body);left.pack(side="left",fill="both",expand=True,padx=(0,12))
@@ -36,8 +36,8 @@ def open_overlay(parent, controller, language):
     right.bind("<Configure>",lambda _:side_canvas.configure(scrollregion=side_canvas.bbox("all")))
     side_canvas.bind("<Configure>",lambda e:side_canvas.itemconfigure(window,width=e.width))
     ttk.Label(left,text=tr("Каталог карт","Map catalog"),style="Section.TLabel").pack(anchor="w")
-    query=tk.StringVar();search=ttk.Entry(left,textvariable=query);search.pack(fill="x",pady=(6,5))
-    old=tk.BooleanVar(value=False)
+    query=tk.StringVar(master=page);search=ttk.Entry(left,textvariable=query);search.pack(fill="x",pady=(6,5))
+    old=tk.BooleanVar(master=page,value=False)
     ttk.Checkbutton(left,text=tr("Старые варианты карт","Old map variants"),variable=old,command=lambda:refresh_tree()).pack(anchor="w",pady=(0,5))
     frame=ttk.Frame(left);frame.pack(fill="both",expand=True)
     tree=ttk.Treeview(frame,columns=("name","image"),show="headings",selectmode="browse")
@@ -74,7 +74,7 @@ def open_overlay(parent, controller, language):
     ttk.Button(buttons,text=tr("Импорт карты","Import map"),command=import_single).pack(side="left")
     ttk.Button(buttons,text=tr("Импорт папки","Import folder"),command=import_folder).pack(side="left",padx=(6,0))
     ttk.Button(more,text=tr("Выбрать для игры","Use in game"),command=lambda:controller.set_manual(current_selection())).pack(side="right")
-    progress=tk.StringVar(value="")
+    progress=tk.StringVar(master=page,value="")
     cancel=threading.Event();messages=queue.Queue()
     def download():
         if not messagebox.askyesno("Hens Classic",tr(
@@ -111,7 +111,7 @@ def open_overlay(parent, controller, language):
     canvas=tk.Canvas(right,bg="#101013",highlightthickness=1,highlightbackground=theme.LINE,height=188)
     canvas.pack(fill="x",pady=(8,5))
     ttk.Label(right,text=tr("Перетащи карту в области предпросмотра.","Drag the map in the preview area."),style="Muted.TLabel").pack(anchor="w",pady=(0,8))
-    opacity=tk.IntVar(value=cfg.opacity);size=tk.IntVar(value=cfg.size)
+    opacity=tk.IntVar(master=page,value=cfg.opacity);size=tk.IntVar(master=page,value=cfg.size)
     def slider(label,var,low,high,prop):
         row=ttk.Frame(right);row.pack(fill="x",pady=(4,0))
         ttk.Label(row,text=label).pack(side="left")
@@ -123,14 +123,14 @@ def open_overlay(parent, controller, language):
     slider(tr("Непрозрачность","Opacity"),opacity,15,100,"opacity")
     slider(tr("Размер","Size"),size,10,65,"size")
     monitors=[tr("Экран игры","Game display"),tr("Другой монитор","Other display")]
-    monitor=tk.StringVar(value=monitors[cfg.monitor=="other"])
+    monitor=tk.StringVar(master=page,value=monitors[cfg.monitor=="other"])
     ttk.Label(right,text=tr("Монитор","Display")).pack(anchor="w",pady=(5,2))
     combo=ttk.Combobox(right,textvariable=monitor,values=monitors,state="readonly");combo.pack(fill="x")
     def change_monitor(_):
         cfg.monitor="other" if combo.current()==1 else "game";save()
     combo.bind("<<ComboboxSelected>>",change_monitor)
     langs=["English","Русский (local model)"]
-    lang=tk.StringVar(value=langs[cfg.game_language=="ru"])
+    lang=tk.StringVar(master=page,value=langs[cfg.game_language=="ru"])
     ttk.Label(right,text=tr("Язык игры (OCR)","Game language (OCR)")).pack(anchor="w",pady=(8,2))
     lang_combo=ttk.Combobox(right,textvariable=lang,values=langs,state="readonly");lang_combo.pack(fill="x")
     def change_lang(_):

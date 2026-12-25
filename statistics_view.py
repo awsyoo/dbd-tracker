@@ -41,7 +41,7 @@ class TrendChart(ttk.Frame):
             tk.Label(head,text="● "+self.L(name),fg=color,bg=theme.BG,font=("Segoe UI",9)).pack(side="right",padx=(8,0))
         self.canvas=tk.Canvas(self,height=175,bg=theme.SURFACE,bd=0,highlightthickness=0,takefocus=True)
         self.canvas.pack(fill="x")
-        self.detail=tk.StringVar(value="")
+        self.detail=tk.StringVar(master=self,value="")
         ttk.Label(self,textvariable=self.detail,style="Muted.TLabel",wraplength=900).pack(anchor="w",pady=(3,0))
         self.canvas.bind("<Configure>",lambda _:self.draw())
         self.canvas.bind("<Motion>",self.hover)
@@ -137,7 +137,7 @@ def open_dashboard(parent,fetch_matches,language,*,embedded=False):
     mast=ttk.Frame(win,padding=(20,14,20,8));mast.pack(fill="x")
     ttk.Label(mast,text=L("Моя статистика"),style="Heading.TLabel").pack(side="left")
     periods={None:L("За всё время"),7:L("Последние 7 дней"),30:L("Последние 30 дней"),90:L("Последние 90 дней")}
-    selected=tk.StringVar(value=periods[None])
+    selected=tk.StringVar(master=win,value=periods[None])
     if not embedded:ttk.Button(mast,text=L("Закрыть"),command=win.destroy).pack(side="right")
     selector=ttk.Combobox(mast,textvariable=selected,values=list(periods.values()),state="readonly",width=20)
     selector.pack(side="right",padx=(8,12))
@@ -170,12 +170,12 @@ def open_dashboard(parent,fetch_matches,language,*,embedded=False):
         row_label.grid(row=row,column=0,sticky="w",padx=6,pady=1)
         if key=="unknown":unknown_widgets.append(row_label)
         for col in range(1,4):
-            var=tk.StringVar();values[(key,col)]=var
+            var=tk.StringVar(master=win);values[(key,col)]=var
             value_label=tk.Label(activity,textvariable=var,fg=color,bg=theme.SURFACE,font=("Segoe UI",10,"bold" if key=="total" else "normal"))
             value_label.grid(row=row,column=col,sticky="e",padx=6,pady=1)
             if key=="unknown":unknown_widgets.append(value_label)
 
-    panel_title=tk.StringVar()
+    panel_title=tk.StringVar(master=win)
     ttk.Label(content,textvariable=panel_title,style="Muted.TLabel").pack(anchor="w",pady=(0,6))
     roles=ttk.Frame(content);roles.pack(fill="x")
     roles.columnconfigure(0,weight=1,uniform="role");roles.columnconfigure(1,weight=1,uniform="role")
@@ -186,20 +186,20 @@ def open_dashboard(parent,fetch_matches,language,*,embedded=False):
         panel.grid(row=0,column=column,sticky="nsew",padx=(0,6) if column==0 else (6,0))
         panel.columnconfigure(0,weight=1);panel.columnconfigure(1,weight=0)
         tk.Label(panel,text=L("Выживший" if role=="survivor" else "Убийца"),bg=theme.SURFACE,fg=accent,font=("Segoe UI",13,"bold")).grid(row=0,column=0,sticky="w",columnspan=2)
-        rate=tk.StringVar();metrics[(role,"rate")]=rate
+        rate=tk.StringVar(master=win);metrics[(role,"rate")]=rate
         tk.Label(panel,textvariable=rate,bg=theme.SURFACE,fg=theme.TEXT,font=("Segoe UI",29,"bold")).grid(row=1,column=0,sticky="w",pady=(2,0))
         ttk.Label(panel,text=L("Процент побегов" if role=="survivor" else "Процент убийств"),style="SurfaceMuted.TLabel").grid(row=2,column=0,columnspan=2,sticky="w",pady=(0,8))
         rows=(("matches","Матчей"),("known","С известным итогом"),("wins","Побеги"),("deaths","Смерти"),("disconnects","Выходы"),("score","Средние очки")) if role=="survivor" else (
               ("matches","Матчей"),("known","С полным итогом"),("kills","Убийств (полные матчи)"),("average","Среднее убийств"),("three_four","3–4 убийства, %"),("score","Средние очки"))
         for i,(key,label) in enumerate(rows,3):
             ttk.Label(panel,text=L(label),style="SurfaceMuted.TLabel").grid(row=i,column=0,sticky="w",pady=1)
-            var=tk.StringVar();metrics[(role,key)]=var
+            var=tk.StringVar(master=win);metrics[(role,key)]=var
             ttk.Label(panel,textvariable=var,style="Surface.TLabel",font=("Segoe UI",10,"bold")).grid(row=i,column=1,sticky="e",padx=(10,0),pady=1)
         if role=="killer":
             strip=ttk.Frame(panel,style="Surface.TFrame");strip.grid(row=10,column=0,columnspan=2,sticky="ew",pady=(7,0))
             for i in range(5):
                 strip.columnconfigure(i,weight=1,uniform="kills")
-                value=tk.StringVar();distribution.append(value)
+                value=tk.StringVar(master=win);distribution.append(value)
                 ttk.Label(strip,text=f"{i}K",style="SurfaceMuted.TLabel").grid(row=0,column=i,pady=(0,2))
                 ttk.Label(strip,textvariable=value,style="Surface.TLabel",font=("Segoe UI",10,"bold")).grid(row=1,column=i)
         else:
@@ -210,7 +210,7 @@ def open_dashboard(parent,fetch_matches,language,*,embedded=False):
     chart_activity.pack(fill="x",pady=(2,12))
     chart_performance=TrendChart(content,language,performance=True)
     chart_performance.pack(fill="x",pady=(2,8))
-    notice=tk.StringVar()
+    notice=tk.StringVar(master=win)
     ttk.Label(content,textvariable=notice,style="Muted.TLabel",wraplength=900).pack(anchor="w")
     def render():
         days=next((d for d,name in periods.items() if name==selected.get()),None)

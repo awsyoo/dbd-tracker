@@ -8,6 +8,7 @@ import sqlite3
 import time
 import unicodedata
 import uuid
+from timeline_catalog import notification_details
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS timeline_sessions(
@@ -47,6 +48,7 @@ class Observation:
     names: tuple = (None,)*4
     scores: tuple | None = None
     confidence: tuple = (0.,)*4
+    bot_slots: tuple | None = None
 
 @dataclass
 class Event:
@@ -65,10 +67,10 @@ def parse_scores(lines):
     """Only explicit +points/MAX notifications; retain original OCR, not guesses."""
     result=[]
     for i,(raw, confidence) in enumerate(lines):
-        if i+1<len(lines) and re.fullmatch(r"(?:\+\s*[0-9]{1,5}|MAX|МАКС\.?)",lines[i+1][0].strip(),re.I):
+        if not re.search(r"(?:\+\s*\d+|\bMAX|\bМАКС\.?)$",raw.strip(),re.I) and i+1<len(lines) and re.fullmatch(r"(?:\+\s*[0-9]{1,5}|MAX|МАКС\.?)",lines[i+1][0].strip(),re.I):
             raw=raw+" "+lines[i+1][0];confidence=min(confidence,lines[i+1][1])
         if confidence < .80: continue
-        match=re.fullmatch(r"(.+?)\s+(?:\+\s*([0-9]{1,5})|(MAX|МАКС\.?))",raw.strip(),re.I)
+        match=re.fullmatch(r"(.+?)(?:\s*\+\s*([0-9]{1,5})|\s+(MAX|МАКС\.?))",raw.strip(),re.I)
         if match and any(c.isalpha() for c in match[1]):
             label=match[1].strip()
             result.append((name_key(label), raw, int(match[2]) if match[2] else None, bool(match[3]), confidence))
@@ -83,6 +85,7 @@ class Recorder:
         self.gen=None; self.gen_pending=None; self.gap=False
         self.names={}; self.score_visible={}; self.events=[]; self.status="idle"
         self.started_at=None; self.slot_seen=[None]*4
+        self.bot_seen=set();self.bot_pending=set()
 
     def ms(self,now):
         return max(0,round((now-self.started)*1000))
@@ -108,7 +111,7 @@ class Recorder:
         for slot in list(self.intervals):self.close_interval(slot,self.last,False)
         self.emit("gap","match",self.last,payload={"reason":"HUD unavailable"})
         self.stable=[None]*4;self.pending=[None]*4;self.slot_seen=[None]*4
-        self.gen=None;self.gen_pending=None;self.score_visible={}
+        self.gen=None;self.gen_pending=None;self.score_visible={};self.bot_pending.clear()
 
     def finish(self,now,confirmed=False):
         if not self.id or self.status!="recording":return
@@ -142,8 +145,14 @@ class Recorder:
                 prev=self.names.get(str(i))
                 if prev is None:self.names[str(i)]=nick
                 elif name_key(prev)!=name_key(nick):self.names[str(i)]=""  # ambiguous, never remap
+        if o.bot_slots is not None:
+            visible=set(o.bot_slots)
+            for slot in visible & self.bot_pending - self.bot_seen:
+                self.emit("bot_present","state",o.now,slot,source="nickname_badge",confidence=.88)
+                self.bot_seen.add(slot)
+            self.bot_pending=visible
         for i,state in enumerate(o.states):
-            if state not in ("free","hooked","downed","carried","dead"):
+            if state not in ("free","injured","hooked","downed","carried","dead","escaped","sacrificed"):
                 self.pending[i]=None
                 if self.slot_seen[i] is not None and o.now-self.slot_seen[i]>=3:
                     self.close_interval(i,self.slot_seen[i],False);self.stable[i]=None;self.slot_seen[i]=None;self.partial=True
@@ -159,12 +168,13 @@ class Recorder:
             # A missing intermediate is not a reason to fabricate it.
             self.close_interval(i,at)
             kind=state
-            if old=="hooked" and state=="free":kind="unhook"
-            elif old=="downed" and state=="free":kind="recovered"
-            elif old=="carried" and state=="free":kind="released"
+            if old=="hooked" and state in ("free","injured"):kind="unhook"
+            elif old=="downed" and state in ("free","injured"):kind="recovered"
+            elif old=="carried" and state in ("free","injured"):kind="released"
+            elif old=="injured" and state=="free":kind="healed"
             if state!="free" or old is not None:
                 self.emit(kind,"state",at,i,confidence=o.confidence[i],payload={"previous":old,"initial":old is None})
-            if state in ("hooked","downed","carried"):
+            if state in ("hooked","downed","carried","injured"):
                 self.intervals[i]=(state,at,o.confidence[i],old is not None)
         n=o.generators
         if isinstance(n,int) and 0<=n<=5:
@@ -173,6 +183,7 @@ class Recorder:
                 _,at=self.gen_pending
                 if self.gen is not None and n<self.gen:
                     self.emit("generator","global",at,payload={"remaining":n,"count":self.gen-n},source="counter",confidence=.85)
+                    if n==0:self.emit("generators_complete","global",at,source="counter",confidence=.85)
                 if self.gen is None or n<self.gen:self.gen=n
                 self.gen_pending=None
             else:self.gen_pending=(n,o.now)
@@ -186,7 +197,7 @@ class Recorder:
                 identity=(*token,index)
                 if identity not in self.score_visible:
                     self.emit("score","score",o.now,source="notification",confidence=confidence,
-                              raw_text=raw,payload={"event":key,"points":points,"max":maxed,"score_category":None})
+                              raw_text=raw,payload={**notification_details(key),"points":points,"max":maxed})
                 self.score_visible[identity]=0
             for identity in list(self.score_visible):
                 if identity[-1]>=current.get(identity[:-1],0):
@@ -291,7 +302,12 @@ def metrics(data):
             kind=event["type"]
             totals[kind]=totals.get(kind,0)+event["duration_ms"]
     generators=[e for e in events if e["type"]=="generator"]
+    score_counts={}
+    for event in events:
+        if event["type"]=="score":
+            semantic=event["payload"].get("semantic")
+            if semantic:score_counts[semantic]=score_counts.get(semantic,0)+1
     return {"observed_ms":data["duration_ms"],"partial":data["partial"],
             "generators_observed":sum(e["payload"]["count"] for e in generators),
             "confirmed_interval_ms":totals,
-            "score_notifications":sum(e["type"]=="score" for e in events)}
+            "score_notifications":sum(e["type"]=="score" for e in events),"recognized_score_events":score_counts}

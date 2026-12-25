@@ -99,3 +99,29 @@ class TimelineTests(unittest.TestCase):
             self.assertEqual(data["feedback"][1]["timestamp_ms"],1234)
             self.assertEqual(len(data["events"]),1)
             with self.assertRaises(ValueError):ts.add_feedback(r.id,0,"incorrect","bad",99999)
+
+    def test_score_catalog_and_compact_points(self):
+        r=self.started()
+        scores=parse_scores([("HIT+300",.95),("GREAT SKILL CHECK",.95),("+150",.94),
+                             ("Future event +42",.99)])
+        self.assertEqual(len(scores),3)
+        self.sample(r,13,scores=scores)
+        events=[e for e in r.events if e.type=="score"]
+        self.assertEqual(events[0].payload["score_category"],"brutality")
+        self.assertEqual(events[1].payload["semantic"],"great_skill_check")
+        self.assertNotIn("semantic",events[2].payload)
+
+    def test_injury_and_bot_observations(self):
+        r=self.started()
+        self.sample(r,13,("injured","free","free","free"),bot_slots=(2,))
+        self.sample(r,14,("injured","free","free","free"),bot_slots=(2,))
+        self.sample(r,15);self.sample(r,16,bot_slots=(2,))
+        self.assertEqual(sum(e.type=="bot_present" for e in r.events),1)
+        self.assertIn("healed",[e.type for e in r.events])
+        self.assertNotIn("disconnect",[e.type for e in r.events])
+
+    def test_zero_count_does_not_invent_gate(self):
+        r=self.started()
+        self.sample(r,13,gen=0);self.sample(r,14,gen=0)
+        self.assertIn("generators_complete",[e.type for e in r.events])
+        self.assertNotIn("gate_open",[e.type for e in r.events])
