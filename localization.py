@@ -2,6 +2,18 @@
 from __future__ import annotations
 
 EN = {
+    "Персонажи": "Characters",
+    "DBD Tracker · Персонажи": "DBD Tracker · Characters",
+    "Показать без матчей": "Show unplayed",
+    "Матчей: {matches} · Выборов: {picks} · Персонажей: {used}/{total} · Не определено: {unknown}": "Matches: {matches} · Picks: {picks} · Characters: {used}/{total} · Unknown: {unknown}",
+    "Частота по всем выборам, включая неизвестных персонажей. Жёлтый: 1–9 известных исходов.": "Pick rate includes unknown characters. Yellow: 1–9 known outcomes.",
+    "Назад к персонажам": "Back to characters",
+    "Популярные билды": "Popular builds",
+    "Матчей: {matches} · Выборов: {picks} · Исходов: {known}/{picks} · Средние очки: {score}": "Matches: {matches} · Picks: {picks} · Outcomes: {known}/{picks} · Average score: {score}",
+    "Побеги: {escaped} · Смерти: {dead} · Выходы: {left}": "Escapes: {escaped} · Deaths: {dead} · Disconnects: {left}",
+    "Среднее убийств: {average}": "Average kills: {average}",
+    "Полностью прочитано билдов: {complete}/{total}": "Complete builds: {complete}/{total}",
+    "Не удалось открыть персонажей: ": "Could not open characters: ",
     "Перки и билды": "Perks & builds",
     "DBD Tracker · Перки и билды": "DBD Tracker · Perks & builds",
     "Мои": "Mine",

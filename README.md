@@ -60,6 +60,10 @@ Open **Players** to search by nickname, sort by match count or dates, filter all
 
 Open **Perks & builds** to compare individual perks or exact combinations, independent of slot order. Select survivor or killer, your own builds, other players, allies or opponents, and a time period. Search in either game language and by former perk names. Confirmed picks include readable perks from partial builds; pick rates use only complete builds, including known empty slots. Outcome rates exclude disconnects and unknown outcomes (killer rates require all four survivor outcomes). Small result samples are marked in amber; recorded associations are not proof of a perk's effectiveness. Anonymous players are included.
 
+### Characters
+
+Open **Characters** to compare survivor and killer selection frequency, encounters, average scores and known-outcome rates. Filter your own matches or other participants and select a time period. Search either game language or legendary outfit aliases. Character profiles show the filtered match history and exact builds; open a match directly to edit it. Multiple survivors using the same character in one match count as separate picks but one match. Anonymous participants are included; unknown characters remain a separate group. Unplayed catalog characters can be shown with a checkbox.
+
 ### Local match history
 
 Open **Match history** to browse saved matches. Search by player nickname, character (either language), date or number; filter by role. Double-click or select Open and edit to correct the players, scores, outcomes and perks. Delete requires confirmation. The SQLite database is the source of truth; CSVs are refreshed locally. Google Sheets sync is manual by default; enable automatic sync in Settings if needed.

@@ -13,6 +13,9 @@ class Observation:
     relation: str
     perks: tuple
     result: float | None
+    character: str = ""
+    score: int = -1
+    outcome: str = "unknown"
 
     @property
     def complete(self):
@@ -54,7 +57,7 @@ class Analysis:
         return self.result_sum / self.known if self.known else None
 
 
-def build_analysis(observations, role="survivor", source="self", days=None, now=None):
+def select_observations(observations, role="survivor", source="self", days=None, now=None):
     if role not in ("survivor", "killer"):
         raise ValueError("Unsupported role")
     if source not in ("self", "ally", "opponent", "others", "all", "unknown"):
@@ -64,11 +67,14 @@ def build_analysis(observations, role="survivor", source="self", days=None, now=
     now = now or datetime.now().astimezone()
     if now.tzinfo is None:
         now = now.astimezone()
-    selected = filter_matches(
+    return filter_matches(
         (o for o in observations if o.role == role and
          (source == "all" or o.relation == source or
           (source == "others" and o.relation != "self"))),
         days, now)
+
+def build_analysis(observations, role="survivor", source="self", days=None, now=None):
+    selected = select_observations(observations, role, source, days, now)
     complete = sum(o.complete for o in selected)
     known = [o.result for o in selected if o.result is not None]
     perk_groups = defaultdict(list)

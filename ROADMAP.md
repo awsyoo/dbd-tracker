@@ -9,7 +9,7 @@ Ideas agreed for future development. These are planned improvements, not promise
 - [ ] Improve screenshot, nickname, outcome and perk recognition, with regression tests.
 - [x] Browse, edit and delete saved matches from inside the application (0.4.7).
 - [x] Built-in personal dashboards and charts, without requiring Google Sheets (0.4.8).
-- [ ] Character-specific performance and selection history in the desktop app.
+- [x] Character-specific performance and selection history in the desktop app (0.4.11).
 
 ## Next
 
