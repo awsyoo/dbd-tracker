@@ -1,6 +1,7 @@
 """Private, opt-in HUD timers driven exclusively by visible screen pixels."""
 from dataclasses import dataclass, asdict, field
 from pathlib import Path
+from functools import lru_cache
 import json
 import math
 import queue
@@ -16,6 +17,7 @@ STATES=("free","hooked","downed","carried","dead")
 DS_SECONDS=60
 ENDURANCE_SECONDS=10
 SAMPLE_INTERVAL=.15
+PRESET_PATH=Path(__file__).resolve().parent/"assets"/"hud-state-signatures.json"
 
 @dataclass(frozen=True)
 class HudProfile:
@@ -55,6 +57,33 @@ class HudProfile:
             return p
         except (TypeError,ValueError,KeyError):return None
 
+def suggested_profile():
+    # Normalized placement from a standard 16:9 killer HUD; adjust once per role.
+    return HudProfile(.05859375,.48090278,.06597222,.07291667)
+
+def adjust_box(box,handle,dx,dy,width,height):
+    """Move the existing frame or resize any of its eight handles."""
+    x0,y0,x1,y1=box
+    if handle=="move":
+        dx=max(-x0,min(dx,width-x1));dy=max(-y0,min(dy,height-y1))
+        return x0+dx,y0+dy,x1+dx,y1+dy
+    if not handle:return tuple(box)
+    if "w" in handle:x0=max(0,min(x1-16,x0+dx))
+    if "e" in handle:x1=min(width,max(x0+16,x1+dx))
+    if "n" in handle:y0=max(0,min(y1-52,y0+dy))
+    if "s" in handle:y1=min(height,max(y0+52,y1+dy))
+    # Portrait circles cannot exceed four evenly spaced rows.
+    if y1-y0<(x1-x0)*3.25:
+        if "n" in handle or "s" in handle:
+            if "n" in handle:y0=max(0,y1-(x1-x0)*3.25)
+            else:y1=min(height,y0+(x1-x0)*3.25)
+        else:
+            if "w" in handle:x0=x1-(y1-y0)/3.25
+            else:x1=x0+(y1-y0)/3.25
+    try:HudProfile.from_box((x0,y0,x1,y1),width,height)
+    except ValueError:return tuple(box)
+    return x0,y0,x1,y1
+
 def core_box(centre):
     x,y,d=centre
     # Keep our ring, bottom badge and left endurance indicator out of detection.
@@ -81,6 +110,65 @@ def descriptor(image):
 
 def similarity(a,b):
     return float(np.dot(a,b)) if a is not None and b is not None else -1.
+
+@lru_cache(maxsize=1)
+def builtin_references():
+    """Coarse numerical features derived from the user's provided HUD example."""
+    try:
+        data=json.loads(PRESET_PATH.read_text(encoding="utf-8"))
+        if data.get("version")!=1:return {}
+        result={}
+        for state,rows in data.get("references",{}).items():
+            if state not in STATES:continue
+            values=np.asarray(rows,dtype=np.float32)
+            if values.ndim==2 and values.shape[1]==128 and len(values) and np.isfinite(values).all():
+                result[state]=values/np.maximum(np.linalg.norm(values,axis=1,keepdims=True),1e-6)
+        return result
+    except (OSError,ValueError,TypeError):return {}
+
+@dataclass(frozen=True)
+class HudObservation:
+    vector:object
+    portrait:bool=False
+    symbol:bool=False
+
+def observe_icon(image):
+    vec=descriptor(image)
+    if vec is None:return HudObservation(None)
+    rgb=np.asarray(image.convert("RGB").resize((36,36),Image.Resampling.BILINEAR),dtype=np.float32)
+    yy,xx=np.ogrid[:36,:36];rgb=rgb[(xx-17.5)**2+(yy-17.5)**2<=16**2]
+    r,g,b=rgb.T;light=rgb.mean(1);sat=rgb.max(1)-rgb.min(1)
+    white=float(((light>max(110,float(np.median(light))+38))&(sat<35)).mean())
+    warm=float(((r>g*1.10)&(g>b*1.025)&(g>50)&(r<g*2.4)&(sat>13)&(sat<120)).mean())
+    # A portrait is usually textured and chromatic. A bright, pale status
+    # glyph is not a positive portrait observation, even when the hook vanished.
+    portrait=white<.045 and warm>.09 and light.std()>12
+    return HudObservation(vec,bool(portrait),bool(white>=.055))
+
+def score_bank(vec,rows):
+    if vec is None or len(rows)==0:return -1.
+    return float(np.max(np.asarray(rows,dtype=np.float32)@vec))
+
+def classify_observation(observation,refs,baseline=()):
+    if not isinstance(observation,HudObservation):
+        return classify(observation,refs,baseline)
+    vec=observation.vector
+    if vec is None:return None,0.
+    scores={name:score_bank(vec,refs.get(name,())) for name in STATES}
+    scores["free"]=max(scores["free"],score_bank(vec,baseline))
+    # Hook identification is explicit and wins over the generic portrait heuristic.
+    h=scores["hooked"]
+    if h>=.75 and h-max(v for k,v in scores.items() if k!="hooked")>=.045:
+        return "hooked",h
+    ranked=sorted(scores,key=scores.get,reverse=True)
+    best,runner=ranked[:2]
+    if best!="hooked" and scores[best]>=.81 and scores[best]-scores[runner]>=.045:
+        # An unfamiliar status glyph must not masquerade as a portrait.
+        if best!="free" or not observation.symbol or scores[best]>=.90:
+            return best,scores[best]
+    if observation.portrait and not observation.symbol and h<.72:
+        return "free",max(.72,scores["free"])
+    return None,max(scores.values())
 
 @dataclass
 class TimerSettings:
@@ -140,8 +228,8 @@ class TimerSettings:
 
 def classify(vec,refs,baseline=()):
     if vec is None:return None,0.
-    scores={name:max((similarity(vec,r) for r in refs.get(name,())),default=-1.) for name in STATES}
-    scores["free"]=max(scores["free"],max((similarity(vec,r) for r in baseline),default=-1.))
+    scores={name:score_bank(vec,refs.get(name,())) for name in STATES}
+    scores["free"]=max(scores["free"],score_bank(vec,baseline))
     ranked=sorted(scores,key=scores.get,reverse=True)
     best,runner=ranked[:2];score=scores[best]
     if score>=.84 and score-scores[runner]>=.045:return best,score
@@ -171,11 +259,6 @@ class Slot:
         if name is None:
             self.pending=None;self.hits=0
             if self.armed and now-self.last_hook>4:self.armed=False
-            if not self.armed and self.stable not in ("hooked","downed","carried","dead") and vec is not None:
-                if self.candidate is None or similarity(vec,self.candidate)<.92:
-                    self.candidate=vec;self.candidate_since=now
-                elif now-self.candidate_since>=1.5 and len(self.baseline)<3:
-                    self.baseline.append(vec);self.candidate=None
             return False
         if name!=self.pending:self.pending=name;self.hits=1
         else:self.hits=min(3,self.hits+1)
@@ -211,6 +294,7 @@ class TimerController:
         self.results=queue.Queue();self.window=None;self.last_game=None;self.last_seen=0.
         self.preview_slot=None;self.preview_until=0.;self.calibrating=False
         self.status="waiting" if self.settings.enabled else "disabled"
+        self.last_states={role:[None]*4 for role in ROLES}
 
     def save(self,reset=False):
         self.settings.save(self.path)
@@ -219,6 +303,7 @@ class TimerController:
 
     def finish_match(self):
         self.generation+=1;self.active=None;self.preview_until=0.;self.last_game=None
+        self.last_states={role:[None]*4 for role in ROLES}
         for slots in self.slots.values():
             for slot in slots:slot.reset()
         if self.window:self.window.hide()
@@ -266,18 +351,28 @@ class TimerController:
             if region[0]>=region[2] or region[1]>=region[3]:return
             shot=ImageGrab.grab(bbox=region,all_screens=True)
             if generation!=self.generation or self.blocked() or self.find_window()!=game:return
-            result={role:[descriptor(shot.crop((x-region[0],y-region[1],u-region[0],v-region[1])))
+            result={role:[observe_icon(shot.crop((x-region[0],y-region[1],u-region[0],v-region[1])))
                           for x,y,u,v in group] for role,group in boxes.items()}
             self.results.put((generation,result,""))
         except Exception as exc:self.results.put((generation,{},str(exc)[:150]))
 
     def _observe(self,result,now):
-        refs={k:[np.asarray(v,dtype=np.float32) for v in rows] for k,rows in self.settings.references.items()}
+        refs={}
+        preset=builtin_references()
+        for name in STATES:
+            local=self.settings.references.get(name,())
+            stock=preset.get(name)
+            # Preserve legacy annotations but do not require them.
+            rows=[np.asarray(v,dtype=np.float32) for v in local]
+            if stock is not None:rows.extend(stock)
+            refs[name]=np.asarray(rows,dtype=np.float32)
         choices=[]
         for role,vecs in result.items():
             slots=self.slots[role];score=0.
-            for slot,vec in zip(slots,vecs):
-                name,confidence=classify(vec,refs,slot.baseline)
+            for i,(slot,observation) in enumerate(zip(slots,vecs)):
+                name,confidence=classify_observation(observation,refs,slot.baseline)
+                self.last_states[role][i]=name
+                vec=observation.vector if isinstance(observation,HudObservation) else observation
                 slot.observe(name,now,self.settings.delay,vec)
                 if name=="hooked" and slot.stable=="hooked":score=max(score,confidence)
             if score:choices.append((score,role))
@@ -314,10 +409,10 @@ class TimerController:
             elif self.last_game is not None and now-self.last_seen>2:
                 self.finish_match()
             profiles=self._profiles(now)
-            ready=bool(self.settings.references["hooked"])
+            ready="hooked" in builtin_references() or bool(self.settings.references["hooked"])
             if not self.settings.enabled:self.status="disabled"
             elif not profiles:self.status="calibrate"
-            elif not ready:self.status="sample"
+            elif not ready:self.status="missing_signatures"
             elif game:self.status="tracking"
             else:self.status="waiting"
             interval=1. if self.error else SAMPLE_INTERVAL

@@ -4,7 +4,7 @@ import time
 import tkinter as tk
 from tkinter import ttk,filedialog,messagebox
 from PIL import Image,ImageTk
-from hook_timers import HudProfile,STATES,ROLES,core_box
+from hook_timers import HudProfile,ROLES,core_box,suggested_profile,adjust_box,builtin_references,observe_icon,classify_observation
 from hook_timer_window import draw_slot
 import desktop_theme as theme
 
@@ -15,49 +15,68 @@ def calibrate_dialog(parent,controller,role,shot,language,on_saved):
     ratio=min(900/w, max(180,parent.winfo_screenheight()*.53)/h,1)
     dw,dh=max(1,round(w*ratio)),max(1,round(h*ratio))
     ttk.Label(top,padding=(12,8),text=tr(
-        "Обведи четыре портрета одним прямоугольником: от верхнего края первого до нижнего края четвёртого. Не захватывай ники.",
-        "Drag a rectangle around all four portraits, from the first top edge to the last bottom edge. Exclude names."),
+        "Перетащи рамку за середину, растяни за края или углы. Четыре круга должны точно совпадать с портретами.",
+        "Drag the frame from its centre; resize using the edges or corners. Align all four circles with the portraits."),
         wraplength=dw).pack(anchor="w")
     canvas=tk.Canvas(top,bg=theme.BG,width=dw,height=dh,highlightthickness=0)
     canvas.pack(padx=12)
     canvas.photo=ImageTk.PhotoImage(shot.resize((dw,dh),Image.Resampling.LANCZOS),master=top)
     canvas.create_image(0,0,image=canvas.photo,anchor="nw")
-    role_profile=controller.settings.profiles.get(role)
-    if role_profile:bounds=list(role_profile.box((0,0,w,h)))
-    else:
-        diameter=h*.045;x=w*.035;y=h*.34;pitch=h*.075
-        bounds=[x,y,x+diameter,y+diameter+3*pitch]
+    role_profile=controller.settings.profiles.get(role) or suggested_profile()
+    bounds=list(role_profile.box((0,0,w,h)))
     drag={}
+    labels={"hooked":tr("Крюк","Hooked"),"free":tr("Портрет","Portrait"),
+            "downed":tr("На земле","Downed"),"carried":tr("На плече","Carried"),"dead":tr("Выбыл","Out")}
+    alignment=tk.StringVar()
+    def hit_handle(px,py):
+        x0,y0,x1,y1=[v*ratio for v in bounds]
+        e=7
+        horizontal="w" if abs(px-x0)<=e else "e" if abs(px-x1)<=e else ""
+        vertical="n" if abs(py-y0)<=e else "s" if abs(py-y1)<=e else ""
+        if x0-e<=px<=x1+e and y0-e<=py<=y1+e:
+            return vertical+horizontal or "move"
+        return ""
+    cursors={"move":"fleur","w":"sb_h_double_arrow","e":"sb_h_double_arrow",
+             "n":"sb_v_double_arrow","s":"sb_v_double_arrow","nw":"sizing","ne":"sizing","sw":"sizing","se":"sizing"}
+    def hover(e):
+        if not drag:
+            try:canvas.configure(cursor=cursors.get(hit_handle(e.x,e.y),""))
+            except tk.TclError:canvas.configure(cursor="")
     def redraw():
         canvas.delete("guide")
         x0,y0,x1,y1=[v*ratio for v in bounds]
         canvas.create_rectangle(x0,y0,x1,y1,outline="#ddaafa",width=2,tags="guide")
         try:p=HudProfile.from_box(bounds,w,h)
         except ValueError:return
+        states=[]
+        refs=builtin_references()
         for i,(x,y,d) in enumerate(p.centres((0,0,w,h)),1):
+            name,_=classify_observation(observe_icon(shot.crop(core_box((x,y,d)))),refs)
+            states.append(str(i)+": "+labels.get(name,tr("Неясно","Unknown")))
             x*=ratio;y*=ratio;d*=ratio
-            canvas.create_oval(x-d/2,y-d/2,x+d/2,y+d/2,outline="#ddaafa",width=2,tags="guide")
+            color="#f4c84d" if name=="hooked" else "#ddaafa"
+            canvas.create_oval(x-d/2,y-d/2,x+d/2,y+d/2,outline=color,width=2,tags="guide")
             canvas.create_text(x+d*.72,y,text=str(i),fill="#ffffff",font=("Segoe UI",11,"bold"),tags="guide")
+        for x,y in ((x0,y0),((x0+x1)/2,y0),(x1,y0),(x0,(y0+y1)/2),(x1,(y0+y1)/2),
+                    (x0,y1),((x0+x1)/2,y1),(x1,y1)):
+            canvas.create_rectangle(x-4,y-4,x+4,y+4,fill="#ddaafa",outline="#342144",tags="guide")
+        alignment.set("  ·  ".join(states))
     def press(e):
-        drag["start"]=(e.x,e.y)
+        handle=hit_handle(e.x,e.y)
+        if handle:drag.update(start=(e.x,e.y),box=tuple(bounds),handle=handle)
     def move(e):
         if "start" not in drag:return
-        x,y=drag["start"];bounds[:]=[max(0,min(x,e.x))/ratio,max(0,min(y,e.y))/ratio,
-                                   min(dw,max(x,e.x))/ratio,min(dh,max(y,e.y))/ratio]
+        x,y=drag["start"]
+        bounds[:]=adjust_box(drag["box"],drag["handle"],(e.x-x)/ratio,(e.y-y)/ratio,w,h)
         redraw()
     def release(e):
-        move(e);drag.clear()
+        move(e);drag.clear();hover(e)
+    canvas.bind("<Motion>",hover)
     canvas.bind("<Button-1>",press);canvas.bind("<B1-Motion>",move);canvas.bind("<ButtonRelease-1>",release)
     redraw()
-    ttk.Label(top,padding=(12,8),text=tr("Отметь достоверные состояния для обучения. Неясные оставь пропущенными. Образец «На крюке» обязателен для автоопределения.",
-        "Label only certain states to teach detection. Skip uncertain rows. A Hooked sample is required for automatic detection."),wraplength=dw).pack(anchor="w")
-    row=ttk.Frame(top,padding=(12,0));row.pack(fill="x")
-    choices=[tr("Пропустить","Skip"),tr("Свободен","Free / portrait"),tr("На крюке","Hooked"),tr("На земле","Downed"),tr("На плече","Carried"),tr("Погиб / выбыл","Dead / out")]
-    combos=[]
-    for i in range(4):
-        col=ttk.Frame(row);col.pack(side="left",fill="x",expand=True,padx=(0,5))
-        ttk.Label(col,text=str(i+1)).pack(anchor="w")
-        combo=ttk.Combobox(col,state="readonly",values=choices,width=14);combo.pack(fill="x");combo.current(0);combos.append(combo)
+    ttk.Label(top,padding=(12,8),textvariable=alignment,wraplength=dw).pack(anchor="w")
+    ttk.Label(top,padding=(12,0),text=tr("Состояния определяются автоматически. Выбирать или обучать их не нужно.",
+        "States are recognized automatically. No labeling or training is needed."),wraplength=dw,style="Muted.TLabel").pack(anchor="w")
     footer=ttk.Frame(top,padding=12);footer.pack(fill="x")
     def close():
         controller.calibrating=False
@@ -67,10 +86,6 @@ def calibrate_dialog(parent,controller,role,shot,language,on_saved):
     def save():
         try:
             profile=HudProfile.from_box(bounds,w,h)
-            for index,combo in enumerate(combos):
-                value=combo.current()
-                if value>0:
-                    controller.settings.add_sample(STATES[value-1],shot.crop(core_box(profile.centres((0,0,w,h))[index])))
             controller.settings.profiles[role]=profile
             controller.save(True);on_saved();close()
         except (ValueError,OSError) as exc:messagebox.showerror("DBD Tracker",str(exc),parent=top)
@@ -108,9 +123,9 @@ def open_timers(parent,controller,language):
     info=tk.StringVar();progress=tk.StringVar()
     def current_role():return ROLES[max(0,combo.current())]
     def refresh():
-        p=cfg.profiles.get(current_role());refs=cfg.references
+        p=cfg.profiles.get(current_role())
         info.set(tr("Расположение: ","Placement: ")+(tr("сохранено","saved") if p else tr("не настроено","not calibrated"))+
-                 " · "+tr("Крюк: ","Hook: ")+str(len(refs["hooked"]))+" · "+tr("Портреты: ","Portraits: ")+str(len(refs["free"])))
+                 (" · "+tr("Распознавание встроено","Detection built in") if builtin_references() else ""))
     combo.bind("<<ComboboxSelected>>",lambda _:refresh())
     ttk.Label(left,textvariable=info,style="Muted.TLabel",wraplength=400).pack(anchor="w",pady=(0,4))
     def unlock():
@@ -146,8 +161,8 @@ def open_timers(parent,controller,language):
     capture_btn=ttk.Button(buttons,text=tr("Снимок HUD (3 с)","Capture HUD (3s)"),style="Accent.TButton",command=capture);capture_btn.pack(side="left")
     file_btn=ttk.Button(buttons,text=tr("Из файла","From file"),command=from_file);file_btn.pack(side="left",padx=6)
     ttk.Label(left,textvariable=progress,style="Muted.TLabel",wraplength=400).pack(anchor="w")
-    ttk.Label(left,text=tr("Один раз обведи портреты для каждой роли. Для запуска автоопределения сохрани хотя бы один образец крюка; добавь образцы свободного, лежащего, переносимого и погибшего для точности. Снимки не сохраняются.",
-        "Outline portraits once per role. Save at least one hooked example, and add free, downed, carried and dead examples for accuracy. Screenshots are not stored."),
+    ttk.Label(left,text=tr("Один раз совмести четыре круга с портретами для каждой роли. Распознавание уже встроено. Снимки не сохраняются.",
+        "Align the four circles with the portraits once per role. Detection is built in. Screenshots are not stored."),
         style="Muted.TLabel",wraplength=400).pack(anchor="w",pady=(4,8))
     ttk.Label(left,text=tr("Выбор профиля в игре","In-game profile selection")).pack(anchor="w")
     profile_values=[tr("Автоматически","Automatic"),*role_names]
@@ -194,8 +209,11 @@ def open_timers(parent,controller,language):
                 if elapsed<8:
                     draw_slot(canvas,x,y,d,48-elapsed,8-elapsed,cfg.scale)
         labels={"disabled":tr("Таймеры выключены","Timers disabled"),"calibrate":tr("Настрой расположение HUD","Calibrate HUD placement"),
-                "sample":tr("Нужен образец крюка","Hook sample required"),"tracking":tr("HUD отслеживается","Tracking HUD"),"waiting":tr("Ожидание окна DBD","Waiting for DBD")}
-        status.set(controller.error or labels.get(controller.status,""))
+                "missing_signatures":tr("Не найдена база распознавания","Missing detection signatures"),"tracking":tr("HUD отслеживается","Tracking HUD"),"waiting":tr("Ожидание окна DBD","Waiting for DBD")}
+        live=controller.last_states.get(controller.active or current_role(),())
+        active_labels={"free":tr("портрет","portrait"),"hooked":tr("крюк","hook"),"downed":tr("на земле","downed"),"carried":tr("на плече","carried"),"dead":tr("выбыл","out")}
+        details=" · ".join(f"{i+1}: {active_labels.get(name,'?')}" for i,name in enumerate(live))
+        status.set(controller.error or (labels.get(controller.status,"")+(("\n"+details) if controller.status=="tracking" else "")))
         preview_job[0]=page.after(80,render)
     def destroy(e):
         if e.widget is page:

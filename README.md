@@ -54,7 +54,7 @@ All core sections now share one window, and filters stay in place when switching
 
 ### Unhook timers (experimental)
 
-In **Overlays → Timers**, calibrate your survivor portraits and label visible states from your own screenshot. Enable the independent Will to Live (Decisive Strike) and base Endurance countdowns. This estimates possible duration, not actual equipped perks. No screenshots or game files are stored. See [setup and limitations](docs/hook-timers.md).
+In **Overlays → Timers**, align the four circles with your survivor portraits; detection signatures are built in. Enable the independent Will to Live (Decisive Strike) and base Endurance countdowns. This estimates possible duration, not actual equipped perks. No screenshots or game files are stored. See [setup and limitations](docs/hook-timers.md).
 
 ### Clock map overlay (experimental)
 

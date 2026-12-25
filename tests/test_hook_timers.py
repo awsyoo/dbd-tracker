@@ -1,4 +1,5 @@
 import tempfile
+import json
 from pathlib import Path
 import os
 import sys
@@ -7,7 +8,7 @@ from unittest.mock import Mock,patch
 import numpy as np
 from PIL import Image,ImageDraw
 from hook_timers import (HudProfile,TimerSettings,Slot,TimerController,descriptor,
-                         classify,core_box,STATES)
+                         classify,core_box,STATES,adjust_box,suggested_profile,builtin_references,HudObservation,classify_observation)
 
 def vector(index):
     a=np.zeros(128,dtype=np.float32);a[index]=1;return a
@@ -22,6 +23,39 @@ class HookTimerTests(unittest.TestCase):
             x,y,d=c;box=core_box(c)
             self.assertLess(box[2]-box[0],d)
             self.assertLess(x-d/2,box[0])
+
+    def test_calibration_drag_existing_frame_and_edges(self):
+        box=(80,400,156,728)
+        self.assertEqual(adjust_box(box,"move",20,-30,1920,1080),(100,370,176,698))
+        self.assertEqual(adjust_box(box,"move",-200,2000,1920,1080),(0,752,76,1080))
+        self.assertEqual(adjust_box(box,"e",8,0,1920,1080),(80,400,164,728))
+        self.assertEqual(adjust_box(box,"s",0,20,1920,1080),(80,400,156,748))
+        self.assertEqual(adjust_box(box,"nw",-5,-8,1920,1080),(75,392,156,728))
+        self.assertEqual(suggested_profile().box((0,0,2048,1152)),(82,516,158,844))
+
+    def test_builtin_reference_recognizes_held_out_hud_and_starts_only_second(self):
+        # Coarse numerical features only: no original screenshot or game artwork.
+        rows=json.loads((Path(__file__).parent/"fixtures"/"hud-states.json").read_text())
+        refs=builtin_references()
+        self.assertIn("hooked",refs)
+        observations=[HudObservation(np.asarray(r["vector"],dtype=np.float32),r["portrait"],r["symbol"]) for r in rows]
+        self.assertEqual([classify_observation(o,refs)[0] for o in observations],[r["expected"] for r in rows])
+        with tempfile.TemporaryDirectory() as d:
+            c=TimerController(Mock(),Path(d),lambda:None)
+            c.settings.ds=c.settings.endurance=True
+            c.settings.profiles["killer"]=suggested_profile()
+            self.assertFalse(c.settings.references["hooked"])
+            for t in (10.,10.2,10.4):c._observe({"killer":observations},t)
+            self.assertEqual([slot.armed for slot in c.slots["killer"]],[False,True,False,False])
+            transitioned=list(observations);transitioned[1]=observations[2]
+            for t in (11.,11.2,11.4):c._observe({"killer":transitioned},t)
+            self.assertEqual([slot.values(13.4,c.settings) for slot in c.slots["killer"]],[(0,0),(60,10),(0,0),(0,0)])
+            c.close()
+
+    def test_unknown_white_symbol_is_not_a_portrait(self):
+        refs=builtin_references()
+        o=HudObservation(vector(0),False,True)
+        self.assertIsNone(classify_observation(o,refs)[0])
 
     def test_settings_references_stay_private(self):
         with tempfile.TemporaryDirectory() as d:
