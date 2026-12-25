@@ -26,7 +26,7 @@ from localization import EN, language_of, translate
 import desktop_theme as theme
 from scripts.update_app import latest_release, validate_checkout
 
-VERSION = "0.8.5"
+VERSION = "0.9.0"
 ROOT = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
 
 def choose_home(root=ROOT):
@@ -45,7 +45,7 @@ APP_HOME = choose_home()
 DATA = APP_HOME / "data"
 CONFIG = APP_HOME / "config.json"
 DEFAULT_CONFIG = {"my_nickname": "", "spreadsheet_id": "", "service_account_file": "",
-                  "auto_review_min_confidence": 0.80, "language": "en", "auto_check_updates": True, "auto_sync_google": False}
+                  "auto_review_min_confidence": 0.80, "language": "en", "auto_check_updates": True, "auto_sync_google": False, "timeline_enabled": True}
 
 # Perk names are identifiers only; source: DBD Toolbox, patch 10.3.2b (2026-12-19).
 # No game images, descriptions, or match data are bundled.
@@ -462,6 +462,7 @@ def config(path=None, require_nick=True):
     cfg["language"]=language_of(cfg)
     cfg["auto_check_updates"]=cfg.get("auto_check_updates") is not False
     cfg["auto_sync_google"]=cfg.get("auto_sync_google") is True
+    cfg["timeline_enabled"]=cfg.get("timeline_enabled") is not False
     if require_nick and not cfg["my_nickname"]:
         raise ValueError("Сначала запусти трекер и укажи свой ник.")
     return cfg
@@ -478,6 +479,7 @@ def validate_settings(cfg, home=None):
     out["language"]=language_of(out)
     out["auto_check_updates"]=out.get("auto_check_updates") is not False
     out["auto_sync_google"]=out.get("auto_sync_google") is True
+    out["timeline_enabled"]=out.get("timeline_enabled") is not False
     nick = out.get("my_nickname", "").strip()
     if not nick:
         raise ValueError("Укажи свой ник из итоговой таблицы игры.")
@@ -533,17 +535,19 @@ def settings_dialog(parent,cfg):
     ttk.Combobox(frame,textvariable=lang,values=("English","Русский"),state="readonly",width=16).grid(row=10,column=1,sticky="e")
     ttk.Checkbutton(frame,text=L("Автоматически проверять обновления"),variable=auto_update).grid(row=11,column=0,columnspan=2,sticky="w",pady=6)
     ttk.Checkbutton(frame,text=L("Автоматически синхронизировать Google Sheets"),variable=auto_sync).grid(row=12,column=0,columnspan=2,sticky="w",pady=3)
+    timeline_enabled=tk.BooleanVar(value=cfg.get("timeline_enabled",True))
+    ttk.Checkbutton(frame,text="Записывать хронологию матча (экспериментально)" if language_of(cfg)=="ru" else "Record match timeline (experimental)",variable=timeline_enabled).grid(row=13,column=0,columnspan=2,sticky="w",pady=3)
     answer=[]
     def commit(event=None):
         try:
-            result=validate_settings({**cfg,"my_nickname":nickname.get(),"spreadsheet_id":sheet.get(),"service_account_file":key.get(),"language":"ru" if lang.get()=="Русский" else "en","auto_check_updates":auto_update.get(),"auto_sync_google":auto_sync.get()})
+            result=validate_settings({**cfg,"my_nickname":nickname.get(),"spreadsheet_id":sheet.get(),"service_account_file":key.get(),"language":"ru" if lang.get()=="Русский" else "en","auto_check_updates":auto_update.get(),"auto_sync_google":auto_sync.get(),"timeline_enabled":timeline_enabled.get()})
             save_config(result)
         except (ValueError,OSError) as exc:
             messagebox.showerror("DBD Tracker",translate("ru" if lang.get()=="Русский" else "en",str(exc)),parent=win)
             return
         answer.append(result)
         win.destroy()
-    foot=ttk.Frame(frame);foot.grid(row=13,column=0,columnspan=2,sticky="e",pady=(14,0))
+    foot=ttk.Frame(frame);foot.grid(row=14,column=0,columnspan=2,sticky="e",pady=(14,0))
     ttk.Button(foot,text=L("Сохранить / Save"),command=commit,style="Accent.TButton").pack(side="left",padx=5)
     ttk.Button(foot,text=L("Отмена / Cancel"),command=win.destroy).pack(side="left",padx=5)
     win.bind("<Return>",commit);win.bind("<Escape>",lambda _:win.destroy())
@@ -1964,7 +1968,7 @@ class Store:
                 return old_fp
         return fingerprint
 
-    def add(self, rows, my_nick):
+    def add(self, rows, my_nick, timeline_id=None):
         rows,own=normalize_submission(rows,my_nick)
         survivors=[r for r in rows if r.role=="survivor"]
         result_data=match_result(rows,own)
@@ -2018,6 +2022,9 @@ class Store:
             # All other participants belong in match history, even if their
             # nick is hidden, skipped or unreadable. Only named players aggregate.
             db.executemany(ENCOUNTER_INSERT,[encounter_values(mid,r,own) for r in rows if r.status!="self"])
+            if timeline_id:
+                from timeline import TimelineStore
+                TimelineStore.link(db,timeline_id,mid,rows)
             return True
 
     def list_matches(self, role="", query=""):
@@ -2765,6 +2772,9 @@ def run_gui(cfg, store, *, preview_driver=None):
     from lobby_streamers import StreamerController
     from streamer_view import open_streamers
     streamers=StreamerController(root,DATA,lambda:find_game_window(require_foreground=True),busy.is_set,CHARACTERS,lambda:cfg.get("my_nickname",""),store.encounter_counts)
+    from timeline_capture import TimelineController
+    timeline=TimelineController(root,store.path,DATA/"overlays"/"models",lambda:find_game_window(require_foreground=True),busy.is_set,lambda:cfg.get("timeline_enabled",True),lambda:list(timers.settings.profiles.values()),lambda:overlay.settings.game_language)
+    root._timeline=timeline
     root._streamers=streamers
     root._overlay=overlay
     root._hook_timers=timers
@@ -2991,10 +3001,10 @@ def run_gui(cfg, store, *, preview_driver=None):
         finally:
             busy.clear()
         return False
-    def save_worker(rows, learning=()):
+    def save_worker(rows, learning=(), timeline_id=None):
         try:
             rows,own=normalize_submission(rows,cfg["my_nickname"])
-            added=store.add(rows,cfg["my_nickname"])
+            added=store.add(rows,cfg["my_nickname"],timeline_id)
             named=sum(r.status=="player" for r in rows)
             participants=sum(r.status!="self" for r in rows)
             refs=reader.references if reader else PerkReferences()
@@ -3018,10 +3028,10 @@ def run_gui(cfg, store, *, preview_driver=None):
                     events.put(("complete",prefix+L("CSV не обновлён: ")+str(exc),False))
         except Exception as exc:
             events.put(("complete",L("Ошибка сохранения: ")+L(str(exc)),False))
-    def start_save(rows,learning=()):
+    def start_save(rows,learning=(),timeline_id=None):
         status.set(L("Сохранение..."))
-        threading.Thread(target=save_worker,args=(rows,learning),daemon=True).start()
-    def review(image, rows, *, demo=False, history=None):
+        threading.Thread(target=save_worker,args=(rows,learning,timeline_id),daemon=True).start()
+    def review(image, rows, *, demo=False, history=None, timeline_id=None):
         editing_history=history is not None
         text_only=demo or editing_history
         review_nick="" if editing_history else cfg["my_nickname"]
@@ -3037,6 +3047,9 @@ def run_gui(cfg, store, *, preview_driver=None):
         mast=ttk.Frame(win,padding=(20,14,20,8));mast.pack(fill="x")
         ttk.Label(mast,text=(L("Матч №{id}").format(id=history["id"]) if editing_history else L("Тестовый матч" if demo else "Проверка матча")),style="Heading.TLabel").pack(side="left")
         if editing_history:ttk.Label(mast,text=history["date"],style="Muted.TLabel").pack(side="right")
+        if editing_history:
+            from timeline_view import open_timeline
+            ttk.Button(mast,text="Хронология" if language_of(cfg)=="ru" else "Timeline",command=lambda:open_timeline(win,history["id"],timeline.store.load(history["id"]),language_of(cfg))).pack(side="right",padx=10)
         ttk.Label(win,text=L("Измени данные участников и сохрани исправления в локальной истории." if editing_history else "Попробуй изменить ники, исходы и перки, затем нажми «Пробное сохранение»." if demo else "Проверь ники, исходы и перки. Исправь нужные поля и нажми «Сохранить»."),style="Muted.TLabel",wraplength=950).pack(anchor="w",padx=20,pady=(0,7))
         if demo:
             tk.Label(win,text=L("ТЕСТОВЫЙ РЕЖИМ: данные не сохраняются и не отправляются в Google Sheets."),bg=theme.UNCERTAIN_BG,fg=theme.UNCERTAIN_TEXT,font=("Segoe UI",10,"bold"),padx=10,pady=5,anchor="w").pack(fill="x",padx=20,pady=(0,8))
@@ -3251,7 +3264,7 @@ def run_gui(cfg, store, *, preview_driver=None):
                 return "break"
             win.destroy()
             if not demo:root.iconify()
-            dispatch_review(out,learning,cfg["my_nickname"],demo,start_save,
+            dispatch_review(out,learning,cfg["my_nickname"],demo,lambda rows,learning:start_save(rows,learning,timeline_id),
                             lambda:finish(L("Тест завершён. Данные не сохранены.")))
             return "break"
         ttk.Button(foot,text=L("Пробное сохранение (Ctrl+Enter)" if demo else "Сохранить (Ctrl+Enter)"),command=commit,style="Accent.TButton").pack(side="right")
@@ -3326,7 +3339,7 @@ def run_gui(cfg, store, *, preview_driver=None):
             return int(sel[0]) if sel else None
         def enable_actions(event=None):
             setting="normal" if selection() is not None else "disabled"
-            edit_button.configure(state=setting);delete_button.configure(state=setting)
+            edit_button.configure(state=setting);delete_button.configure(state=setting);timeline_button.configure(state=setting)
         def render(preferred=None):
             previous=selection() if preferred is None else preferred
             total=len(state["matches"])
@@ -3393,6 +3406,12 @@ def run_gui(cfg, store, *, preview_driver=None):
                 win.after_cancel(state["after"]);state["after"]=None
         win.bind("<Destroy>",on_destroy)
         edit_button=ttk.Button(foot,text=L("Открыть и изменить"),command=edit,style="Accent.TButton");edit_button.pack(side="right")
+        def show_timeline():
+            mid=selection()
+            if mid is not None:
+                from timeline_view import open_timeline
+                open_timeline(win,mid,timeline.store.load(mid),language_of(cfg))
+        timeline_button=ttk.Button(foot,text="Хронология" if language_of(cfg)=="ru" else "Timeline",command=show_timeline);timeline_button.pack(side="right",padx=(0,10))
         delete_button=ttk.Button(foot,text=L("Удалить матч"),command=delete);delete_button.pack(side="right",padx=(0,10))
         tree.bind("<<TreeviewSelect>>",enable_actions)
         tree.bind("<Double-1>",lambda event:edit() if tree.identify_row(event.y) else None)
@@ -3472,7 +3491,11 @@ def run_gui(cfg, store, *, preview_driver=None):
                     threading.Thread(target=recognize,args=(e[1],),daemon=True).start()
                 elif e[0]=="recognized":
                     rows=e[2]
-                    review(e[1],rows)
+                    timeline_id=None
+                    if len(rows)==5 and sum(bool(r.character) for r in rows)>=4:
+                        try:timeline_id=timeline.freeze()
+                        except sqlite3.Error:pass
+                    review(e[1],rows,timeline_id=timeline_id)
                 elif e[0]=="update":
                     update_checking=False
                     _,tag,error,manual=e
@@ -3492,12 +3515,12 @@ def run_gui(cfg, store, *, preview_driver=None):
             root.update_idletasks()
             preview_driver(root,open_demo,edit_settings)
         finally:
-            shutdown_gui(root,stop,(overlay,timers,streamers))
+            shutdown_gui(root,stop,(overlay,timers,streamers,timeline))
         return None
     store.export(DATA,language_of(cfg))
     threading.Thread(target=hotkey_loop,daemon=True).start()
     root.after(100,pump)
-    overlay.start();timers.start();streamers.start()
+    overlay.start();timers.start();streamers.start();timeline.start()
     if cfg.get("spreadsheet_id") and cfg.get("auto_sync_google",False):
         root.after(400,manual_sync)
     if cfg.get("auto_check_updates",True):root.after(1500,check_updates)
@@ -3505,7 +3528,7 @@ def run_gui(cfg, store, *, preview_driver=None):
     try:
         root.mainloop()
     finally:
-        shutdown_gui(root,stop,(overlay,timers,streamers))
+        shutdown_gui(root,stop,(overlay,timers,streamers,timeline))
     return update_tag
 
 def main():

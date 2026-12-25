@@ -1,0 +1,151 @@
+"""Foreground-only, bounded region sampling for timeline observations."""
+import queue
+import re
+import sys
+import threading
+import time
+
+from hook_timers import builtin_references, classify_observation, core_box, observe_icon, suggested_profile
+from map_overlay import Ocr, detect_end, detect_map, region
+from timeline import Observation, Recorder, TimelineStore, parse_scores
+
+def digit_count(lines):
+    digits={int(text) for text,confidence in lines if confidence>=.85 and re.fullmatch("[0-5]",text.strip())}
+    return next(iter(digits)) if len(digits)==1 else None
+
+def bounded(rect,box):
+    l,t,r,b=rect
+    return max(l,round(box[0])),max(t,round(box[1])),min(r,round(box[2])),min(b,round(box[3]))
+
+class TimelineController:
+    def __init__(self,root,path,models,find_window,blocked,enabled,profiles,language):
+        self.root=root;self.store=TimelineStore(path);self.store.recover()
+        self.models=models;self.find_window=find_window;self.blocked=blocked
+        self.enabled=enabled;self.profiles=profiles;self.language=language
+        self.recorder=Recorder();self.results=queue.Queue();self.worker=None
+        self.timer=None;self.closed=False;self.generation=0;self.last_scan=0.;self.last_flush=0.
+        self.ocr=None;self.ocr_key=None;self.error="";self.last_names=0.;self.cooldown=0.
+        self.last_game=None;self.last_end_scan=0.;self.last_banner=0.;self.reserved=None;self.reserved_at=0.;self.active_profile=None
+
+    def start(self):
+        if not self.closed and self.timer is None:self.timer=self.root.after(250,self.tick)
+
+    def close(self):
+        self.closed=True;self.generation+=1
+        if self.timer is not None:self.root.after_cancel(self.timer);self.timer=None
+        self.recorder.finish(time.monotonic())
+        try:self.store.flush(self.recorder)
+        except Exception as exc:self.error=str(exc)[:160]
+
+    def freeze(self):
+        """Reserve only a recent observed session for a successfully read scoreboard."""
+        now=time.monotonic();self.generation+=1
+        r=self.recorder;self.cooldown=now+8
+        if not r.id:return self.reserved if now-self.reserved_at<=120 else None
+        if now-r.last>120:return None
+        if r.status=="recording":r.finish(now,confirmed=True)
+        self.store.flush(r);self.recorder=Recorder()
+        self.reserved=r.id;self.reserved_at=now;self.active_profile=None
+        return r.id
+
+    def scan(self,generation,game,profiles,language,recording,read_names,read_end,read_banner):
+        from PIL import ImageGrab
+        now=time.monotonic()
+        try:
+            if self.closed or self.blocked() or self.find_window()!=game:return
+            rect=game.bbox;l,t,r,b=rect;w=r-l;h=b-t
+            if self.ocr is None or self.ocr_key!=language:
+                self.ocr=Ocr(self.models,language);self.ocr_key=language
+            def capture(box):
+                if self.closed or generation!=self.generation or self.blocked() or self.find_window()!=game:
+                    raise RuntimeError("Foreground changed")
+                return ImageGrab.grab(bbox=bounded(rect,box),all_screens=True)
+            choices=[]
+            refs=builtin_references()
+            for p in profiles:
+                centers=p.centres(rect)
+                boxes=[core_box(c) for c in centers]
+                group=(min(a[0] for a in boxes),min(a[1] for a in boxes),max(a[2] for a in boxes),max(a[3] for a in boxes))
+                shot=capture(group)
+                states=[classify_observation(observe_icon(shot.crop((x-group[0],y-group[1],u-group[0],v-group[1]))),refs)
+                        for x,y,u,v in boxes]
+                choices.append((sum(s is not None for s,c in states),sum(c for s,c in states if s is not None),centers,states,p))
+            _,_,centers,states,profile=max(choices,key=lambda c:c[:2])
+            count=sum(s is not None for s,c in states)
+            x,y,d=centers[-1]
+            gen=None;intro=None;end=False;names=(None,)*4;scores=None
+            if count>=3:
+                gen=digit_count(self.ocr.read(capture((x-d*.55,y+d*.65,x+d*1.6,y+d*1.65))))
+            if read_banner and not recording:
+                intro=detect_map(self.ocr.read(capture(region(rect,"map"))))
+            if read_end and (recording or count<3):
+                end=detect_end(self.ocr.read(capture(region(rect,"end"))))
+            # Require both independent HUD and generator evidence before joining.
+            # While recording, gate/hatch states may replace the numeric counter.
+            valid=count>=3 and (gen is not None or recording or intro is not None) and not end
+            if valid and read_names:
+                result=[]
+                for x,y,d in centers:
+                    lines=self.ocr.read(capture((x+d*.6,y-d*.12,x+d*3.8,y+d*.43)))
+                    candidates=[text for text,c in lines if c>=.88 and len(text.strip())>=2 and text.upper()!="BOT"]
+                    result.append(candidates[0] if len(candidates)==1 else None)
+                names=tuple(result)
+            if valid and recording:
+                scores=parse_scores(self.ocr.read(capture((l+w*.72,t+h*.02,l+w*.995,t+h*.36))))
+            if not self.closed and generation==self.generation and not self.blocked() and self.find_window()==game:
+                self.results.put((generation,Observation(now,valid,tuple(s for s,c in states),gen,intro,end,names,scores,tuple(c for s,c in states)),"",profile))
+        except Exception as exc:
+            self.results.put((generation,Observation(now),str(exc)[:160],None))
+
+    def tick(self):
+        self.timer=None
+        if self.closed:return
+        now=time.monotonic()
+        try:
+            while True:
+                try:g,o,error,profile=self.results.get_nowait()
+                except queue.Empty:break
+                if g!=self.generation:continue
+                self.error=error
+                if self.recorder.status in ("finished","interrupted"):
+                    # A new confirmed map intro or new gameplay after the end
+                    # can start its own draft, never overwrite the previous one.
+                    if o.valid and (o.intro or now-self.recorder.last>15):
+                        self.recorder=Recorder();self.active_profile=None
+                    else:continue
+                if self.recorder.status=="recording" and o.now-self.recorder.last>120:
+                    self.recorder.finish(o.now);self.store.flush(self.recorder);self.recorder=Recorder();self.active_profile=None
+                self.recorder.observe(o)
+                if self.recorder.id:
+                    self.reserved=None
+                    if self.active_profile is None and o.valid:self.active_profile=profile
+                if self.recorder.events:self.store.flush(self.recorder)
+            if not self.enabled():
+                if self.recorder.status=="recording":
+                    self.recorder.finish(now);self.store.flush(self.recorder)
+                return
+            game=self.find_window() if sys.platform=="win32" and not self.blocked() else None
+            if game is None or (self.last_game is not None and game!=self.last_game):
+                self.recorder.observe(Observation(now))
+                if self.recorder.status=="recording" and now-self.recorder.last>120:self.recorder.finish(now)
+                if self.recorder.events:self.store.flush(self.recorder)
+            self.last_game=game
+            if not game or now<self.cooldown or (self.worker and self.worker.is_alive()):return
+            recording=self.recorder.status=="recording"
+            if now-self.last_scan < (1.0 if recording else 2.0):return
+            self.last_scan=now
+            profiles=[self.active_profile] if recording and self.active_profile else list(dict.fromkeys(self.profiles())) or [suggested_profile()]
+            read_names=recording and now-self.last_names>=12
+            if read_names:self.last_names=now
+            read_end=now-self.last_end_scan>=2
+            if read_end:self.last_end_scan=now
+            read_banner=now-self.last_banner>=3
+            if read_banner:self.last_banner=now
+            self.worker=threading.Thread(target=self.scan,args=(self.generation,game,profiles,self.language(),recording,read_names,read_end,read_banner),daemon=True)
+            self.worker.start()
+            if recording and now-self.last_flush>=5:
+                self.store.flush(self.recorder);self.last_flush=now
+        except Exception as exc:
+            self.error=str(exc)[:160]
+        finally:
+            if not self.closed:self.timer=self.root.after(250,self.tick)

@@ -1,0 +1,88 @@
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+from timeline import Observation, Recorder, TimelineStore, parse_scores
+from timeline_capture import digit_count
+from tracker import Store, demo_match
+
+class TimelineTests(unittest.TestCase):
+    def sample(self,r,t,states=("free",)*4,gen=5,**kw):
+        r.observe(Observation(t,True,states,gen,confidence=(.95,)*4,**kw))
+
+    def started(self):
+        r=Recorder()
+        self.sample(r,10);self.sample(r,11);self.sample(r,12)
+        return r
+
+    def test_confirmed_hook_and_interval(self):
+        r=self.started()
+        self.sample(r,13,("hooked","free","free","free"))
+        self.sample(r,14,("hooked","free","free","free"))
+        self.sample(r,15);self.sample(r,16)
+        events=[e for e in r.events if e.participant_id==0]
+        self.assertEqual([e.type for e in events],["hooked","hooked_interval","unhook"])
+        self.assertEqual(events[1].duration_ms,2000)
+        self.assertTrue(events[1].payload["complete"])
+
+    def test_no_fabrication_and_gap(self):
+        r=self.started()
+        self.sample(r,13,("hooked",)*4);self.sample(r,14,("hooked",)*4)
+        r.observe(Observation(18))
+        self.sample(r,19);self.sample(r,20)
+        self.assertNotIn("unhook",[e.type for e in r.events])
+        self.assertTrue(r.partial)
+        self.assertTrue(all(not e.payload["complete"] for e in r.events if e.type=="hooked_interval"))
+
+    def test_generator_jump_and_flicker(self):
+        r=self.started()
+        self.sample(r,13,gen=3);self.sample(r,14,gen=5)
+        self.sample(r,15,gen=3);self.sample(r,16,gen=3)
+        events=[e for e in r.events if e.type=="generator"]
+        self.assertEqual(len(events),1);self.assertEqual(events[0].payload["count"],2)
+        self.assertIsNone(digit_count([("3",.9),("5",.9)]))
+
+    def test_score_repeat_and_max(self):
+        r=self.started()
+        scores=parse_scores([("GREAT SKILL CHECK +300",.95),("REPAIR MAX",.9),("noise",.99)])
+        for t in (13,14):self.sample(r,t,scores=scores)
+        for t in (15,16):self.sample(r,t,scores=())
+        self.sample(r,17,scores=scores)
+        events=[e for e in r.events if e.type=="score"]
+        self.assertEqual(len(events),4)
+        self.assertEqual(sum(e.payload["max"] for e in events),2)
+
+    def test_persistence_link_and_cascade(self):
+        with tempfile.TemporaryDirectory() as d:
+            store=Store(Path(d)/"db.sqlite")
+            ts=TimelineStore(store.path);r=self.started();r.names={"0":"Alice"}
+            r.finish(15,True);ts.flush(r);ts.flush(r)
+            with ts.connect() as db:
+                db.execute("INSERT INTO matches(fingerprint,played_at,my_role,my_character,my_score,anonymous_count,bot_count,skipped_count) VALUES('test','date','killer','Spirit',0,0,0,0)")
+                TimelineStore.link(db,r.id,1,[SimpleNamespace(role="survivor",status="player",nickname="Alice",slot=3,character="Meg")])
+            data=ts.load(1)
+            self.assertEqual(data["participants"]["0"]["slot"],3)
+            self.assertEqual(len(data["events"]),2)
+            store.delete_match(1)
+            self.assertIsNone(ts.load(1))
+            with ts.connect() as db:self.assertEqual(db.execute("SELECT count(*) FROM timeline_events").fetchone()[0],0)
+
+    def test_recovery(self):
+        with tempfile.TemporaryDirectory() as d:
+            store=Store(Path(d)/"db.sqlite");ts=TimelineStore(store.path)
+            r=self.started();ts.flush(r);ts.recover()
+            with ts.connect() as db:
+                self.assertEqual(db.execute("SELECT status,partial FROM timeline_sessions").fetchone(),("interrupted",1))
+
+    def test_atomic_match_save(self):
+        with tempfile.TemporaryDirectory() as d:
+            store=Store(Path(d)/"db.sqlite");ts=TimelineStore(store.path)
+            r=self.started();r.names={"2":"DemoScout","3":"Nea Karlsson"}
+            r.finish(15,True);ts.flush(r)
+            self.assertTrue(store.add(demo_match("Tester"),"Tester",r.id))
+            data=ts.load(1)
+            self.assertEqual(data["participants"]["2"]["nickname"],"DemoScout")
+            self.assertNotIn("3",data["participants"])
+            self.assertFalse(store.add(demo_match("Tester"),"Tester",r.id))
+            self.assertEqual(len(ts.load(1)["events"]),2)

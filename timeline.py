@@ -1,0 +1,264 @@
+"""Local observation-only match timeline. No game process or memory access."""
+from contextlib import closing
+from dataclasses import dataclass, field
+from datetime import datetime
+import json
+import re
+import sqlite3
+import time
+import unicodedata
+import uuid
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS timeline_sessions(
+ id TEXT PRIMARY KEY, match_id INTEGER UNIQUE REFERENCES matches(id) ON DELETE CASCADE,
+ started_at TEXT NOT NULL, duration_ms INTEGER NOT NULL DEFAULT 0,
+ status TEXT NOT NULL, partial INTEGER NOT NULL DEFAULT 1,
+ names TEXT NOT NULL DEFAULT '{}', participants TEXT NOT NULL DEFAULT '{}'
+);
+CREATE TABLE IF NOT EXISTS timeline_events(
+ id INTEGER PRIMARY KEY, session_id TEXT NOT NULL REFERENCES timeline_sessions(id) ON DELETE CASCADE,
+ participant_id INTEGER, type TEXT NOT NULL, category TEXT NOT NULL,
+ timestamp_ms INTEGER NOT NULL, detected_at TEXT NOT NULL, duration_ms INTEGER,
+ source TEXT NOT NULL, confidence REAL NOT NULL, payload TEXT NOT NULL, raw_text TEXT
+);
+CREATE INDEX IF NOT EXISTS timeline_events_session ON timeline_events(session_id,timestamp_ms,id);
+"""
+
+def wall_time():
+    return datetime.now().astimezone().isoformat(timespec="milliseconds")
+
+def name_key(value):
+    return unicodedata.normalize("NFC", value).strip().casefold()
+
+@dataclass(frozen=True)
+class Observation:
+    now: float
+    valid: bool = False
+    states: tuple = (None,)*4
+    generators: int | None = None
+    intro: str | None = None
+    end: bool = False
+    names: tuple = (None,)*4
+    scores: tuple | None = None
+    confidence: tuple = (0.,)*4
+
+@dataclass
+class Event:
+    type: str
+    category: str
+    timestamp_ms: int
+    participant_id: int | None = None
+    duration_ms: int | None = None
+    source: str = "hud"
+    confidence: float = 1.
+    payload: dict = field(default_factory=dict)
+    raw_text: str | None = None
+    detected_at: str = field(default_factory=wall_time)
+
+def parse_scores(lines):
+    """Only explicit +points/MAX notifications; retain original OCR, not guesses."""
+    result=[]
+    for i,(raw, confidence) in enumerate(lines):
+        if i+1<len(lines) and re.fullmatch(r"(?:\+\s*[0-9]{1,5}|MAX|МАКС\.?)",lines[i+1][0].strip(),re.I):
+            raw=raw+" "+lines[i+1][0];confidence=min(confidence,lines[i+1][1])
+        if confidence < .80: continue
+        match=re.fullmatch(r"(.+?)\s+(?:\+\s*([0-9]{1,5})|(MAX|МАКС\.?))",raw.strip(),re.I)
+        if match and any(c.isalpha() for c in match[1]):
+            label=match[1].strip()
+            result.append((name_key(label), raw, int(match[2]) if match[2] else None, bool(match[3]), confidence))
+    return tuple(result)
+
+class Recorder:
+    """Independent confirmed observations. Unseen intervals are never backfilled."""
+    def __init__(self):
+        self.id=None; self.started=0.; self.last=0.; self.partial=True
+        self.start_candidate=None; self.intro=None; self.end_hits=0
+        self.stable=[None]*4; self.pending=[None]*4; self.intervals={}
+        self.gen=None; self.gen_pending=None; self.gap=False
+        self.names={}; self.score_visible={}; self.events=[]; self.status="idle"
+        self.started_at=None; self.slot_seen=[None]*4
+
+    def ms(self,now):
+        return max(0,round((now-self.started)*1000))
+
+    def emit(self,kind,category,now,slot=None,**kwargs):
+        self.events.append(Event(kind,category,self.ms(now),slot,**kwargs))
+
+    def begin(self,now,intro=None):
+        self.id=uuid.uuid4().hex; self.started=now; self.last=now; self.started_at=wall_time()
+        self.partial=not bool(intro); self.status="recording"
+        self.emit("start","match",now,payload={"partial":self.partial,"map":intro})
+
+    def close_interval(self,slot,now,complete=True):
+        item=self.intervals.pop(slot,None)
+        if item:
+            state,start,confidence,known_start=item
+            self.emit(state+"_interval","state",start,slot,duration_ms=max(0,self.ms(now)-self.ms(start)),
+                      confidence=confidence,payload={"complete":complete and known_start})
+
+    def lose(self,now):
+        if not self.id or self.status!="recording" or self.gap:return
+        self.partial=True;self.gap=True
+        for slot in list(self.intervals):self.close_interval(slot,self.last,False)
+        self.emit("gap","match",self.last,payload={"reason":"HUD unavailable"})
+        self.stable=[None]*4;self.pending=[None]*4;self.slot_seen=[None]*4
+        self.gen=None;self.gen_pending=None;self.score_visible={}
+
+    def finish(self,now,confirmed=False):
+        if not self.id or self.status!="recording":return
+        for slot in list(self.intervals):self.close_interval(slot,self.last,False)
+        self.partial=self.partial or not confirmed or self.gap
+        self.emit("end" if confirmed else "interrupted","match",self.last)
+        self.status="finished" if confirmed else "interrupted"
+
+    def observe(self,o):
+        if self.status in ("finished","interrupted"):return
+        if o.intro:self.intro=(o.intro,o.now)
+        if o.end:
+            self.end_hits+=1
+            if self.end_hits>=2:self.finish(o.now,True)
+            return
+        self.end_hits=0
+        if not o.valid:
+            self.start_candidate=None
+            if self.id and o.now-self.last>=3:self.lose(o.now)
+            return
+        if not self.id:
+            if self.start_candidate is None:self.start_candidate=o.now;return
+            if o.now-self.start_candidate>5:self.start_candidate=o.now;return
+            intro=self.intro[0] if self.intro and o.now-self.intro[1]<15 else None
+            self.begin(self.start_candidate,intro)
+        if self.gap:
+            self.emit("resume","match",o.now);self.gap=False
+        self.last=o.now
+        for i,nick in enumerate(o.names):
+            if nick:
+                prev=self.names.get(str(i))
+                if prev is None:self.names[str(i)]=nick
+                elif name_key(prev)!=name_key(nick):self.names[str(i)]=""  # ambiguous, never remap
+        for i,state in enumerate(o.states):
+            if state not in ("free","hooked","downed","carried","dead"):
+                self.pending[i]=None
+                if self.slot_seen[i] is not None and o.now-self.slot_seen[i]>=3:
+                    self.close_interval(i,self.slot_seen[i],False);self.stable[i]=None;self.slot_seen[i]=None;self.partial=True
+                continue
+            self.slot_seen[i]=o.now
+            if state==self.stable[i]:
+                self.pending[i]=None;continue
+            candidate=self.pending[i]
+            if not candidate or candidate[0]!=state:
+                self.pending[i]=(state,o.now);continue
+            _,at=candidate;self.pending[i]=None
+            old=self.stable[i];self.stable[i]=state
+            # A missing intermediate is not a reason to fabricate it.
+            self.close_interval(i,at)
+            kind=state
+            if old=="hooked" and state=="free":kind="unhook"
+            elif old=="downed" and state=="free":kind="recovered"
+            elif old=="carried" and state=="free":kind="released"
+            if state!="free" or old is not None:
+                self.emit(kind,"state",at,i,confidence=o.confidence[i],payload={"previous":old,"initial":old is None})
+            if state in ("hooked","downed","carried"):
+                self.intervals[i]=(state,at,o.confidence[i],old is not None)
+        n=o.generators
+        if isinstance(n,int) and 0<=n<=5:
+            if n==self.gen:self.gen_pending=None
+            elif self.gen_pending and self.gen_pending[0]==n:
+                _,at=self.gen_pending
+                if self.gen is not None and n<self.gen:
+                    self.emit("generator","global",at,payload={"remaining":n,"count":self.gen-n},source="counter",confidence=.85)
+                if self.gen is None or n<self.gen:self.gen=n
+                self.gen_pending=None
+            else:self.gen_pending=(n,o.now)
+        else:self.gen_pending=None
+        if o.scores is not None:
+            current={}
+            # Occurrence index preserves simultaneous identical messages.
+            for key,raw,points,maxed,confidence in o.scores:
+                token=(key,points,maxed)
+                index=current.get(token,0);current[token]=index+1
+                identity=(*token,index)
+                if identity not in self.score_visible:
+                    self.emit("score","score",o.now,source="notification",confidence=confidence,
+                              raw_text=raw,payload={"event":key,"points":points,"max":maxed,"score_category":None})
+                self.score_visible[identity]=0
+            for identity in list(self.score_visible):
+                if identity[-1]>=current.get(identity[:-1],0):
+                    self.score_visible[identity]+=1
+                    if self.score_visible[identity]>=2:del self.score_visible[identity]
+
+class TimelineStore:
+    def __init__(self,path):
+        self.path=path
+        with self.connect() as db:db.executescript(SCHEMA)
+
+    def connect(self):
+        # contextlib.closing is required on Windows; sqlite context manager alone
+        # does not close the file handle.
+        from contextlib import contextmanager
+        @contextmanager
+        def connection():
+            with closing(sqlite3.connect(self.path)) as db,db:
+                db.execute("PRAGMA foreign_keys=ON")
+                yield db
+        return connection()
+
+    def recover(self):
+        with self.connect() as db:
+            db.execute("UPDATE timeline_sessions SET partial=1,status='interrupted' WHERE status='recording'")
+
+    def flush(self,r):
+        if not r.id:return
+        batch=list(r.events)
+        with self.connect() as db:
+            db.execute("""INSERT INTO timeline_sessions(id,started_at,duration_ms,status,partial,names)
+                VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
+                duration_ms=excluded.duration_ms,status=excluded.status,partial=excluded.partial,names=excluded.names""",
+                (r.id,r.started_at,r.ms(r.last),r.status,int(r.partial),json.dumps(r.names,ensure_ascii=False)))
+            db.executemany("""INSERT INTO timeline_events(session_id,participant_id,type,category,timestamp_ms,
+                detected_at,duration_ms,source,confidence,payload,raw_text) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                [(r.id,e.participant_id,e.type,e.category,e.timestamp_ms,e.detected_at,e.duration_ms,
+                  e.source,e.confidence,json.dumps(e.payload,ensure_ascii=False),e.raw_text) for e in batch])
+        del r.events[:len(batch)]
+
+    @staticmethod
+    def link(db,session_id,match_id,rows):
+        if not session_id:return
+        saved=db.execute("SELECT names FROM timeline_sessions WHERE id=? AND match_id IS NULL AND status<>'recording'",(session_id,)).fetchone()
+        if not saved:return
+        names=json.loads(saved[0]); mapping={}
+        for slot,nick in names.items():
+            if not nick:continue
+            matches=[r for r in rows if r.role=="survivor" and r.status in ("player","self") and name_key(r.nickname)==name_key(nick)]
+            if len(matches)==1 and sum(name_key(v)==name_key(nick) for v in names.values())==1:
+                mapping[slot]={"slot":matches[0].slot,"nickname":matches[0].nickname,"character":matches[0].character}
+        nonempty=sum(bool(v) for v in names.values())
+        if nonempty>=2 and not mapping:return
+        db.execute("UPDATE timeline_sessions SET match_id=?,participants=?,names='{}' WHERE id=?",
+                   (match_id,json.dumps(mapping,ensure_ascii=False),session_id))
+
+    def load(self,match_id):
+        with self.connect() as db:
+            row=db.execute("SELECT id,duration_ms,status,partial,participants FROM timeline_sessions WHERE match_id=?",(match_id,)).fetchone()
+            if not row:return None
+            sid,duration,status,partial,participants=row
+            events=[dict(id=e[0],participant_id=e[1],type=e[2],category=e[3],timestamp_ms=e[4],
+                         duration_ms=e[5],confidence=e[6],payload=json.loads(e[7]),raw_text=e[8])
+                    for e in db.execute("""SELECT id,participant_id,type,category,timestamp_ms,duration_ms,
+                    confidence,payload,raw_text FROM timeline_events WHERE session_id=? ORDER BY timestamp_ms,id""",(sid,))]
+            return dict(duration_ms=duration,status=status,partial=bool(partial),participants=json.loads(participants),events=events)
+
+def metrics(data):
+    """Confirmed aggregate values only. A missing event is not a measured zero."""
+    events=data["events"]
+    totals={}
+    for event in events:
+        if event["duration_ms"] is not None and event["payload"].get("complete"):
+            kind=event["type"]
+            totals[kind]=totals.get(kind,0)+event["duration_ms"]
+    generators=[e for e in events if e["type"]=="generator"]
+    return {"observed_ms":data["duration_ms"],"partial":data["partial"],
+            "generators_observed":sum(e["payload"]["count"] for e in generators),
+            "confirmed_interval_ms":totals,
+            "score_notifications":sum(e["type"]=="score" for e in events)}

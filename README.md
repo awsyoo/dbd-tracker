@@ -139,3 +139,7 @@ Please read [Security](SECURITY.md) before sharing diagnostic data.
 ## License
 
 [MIT](LICENSE). An independent fan project, not affiliated with Behaviour Interactive. Dead by Daylight and its artwork belong to their respective rights holders. Third-party assets are not covered by the code license.
+
+### Experimental match timeline
+
+Record visible HUD events automatically during a match, then open **Timeline** in match history after saving the scoreboard with F9. See [limitations and setup](docs/timeline.md).
