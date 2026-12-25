@@ -2,6 +2,16 @@
 from __future__ import annotations
 
 EN = {
+    "Тестовый матч": "Test match",
+    "Попробуй изменить ники, исходы и перки, затем нажми «Пробное сохранение».": "Try editing nicknames, outcomes and perks, then press Test save.",
+    "DBD Tracker · Тестовый матч": "DBD Tracker · Test match",
+    "ТЕСТОВЫЙ РЕЖИМ: данные не сохраняются и не отправляются в Google Sheets.": "TEST MODE: data is not saved or sent to Google Sheets.",
+    "Открыт тестовый матч. Игра не требуется.": "Test match open. No game required.",
+    "Пробное сохранение (Ctrl+Enter)": "Test save (Ctrl+Enter)",
+    "Тест завершён. Данные не сохранены.": "Test completed. No data saved.",
+    "Тестовый матч закрыт. Данные не сохранены.": "Test match closed. No data saved.",
+    "Ошибка открытия тестового матча: ": "Could not open test match: ",
+
     "DBD Tracker · Настройки / Settings": "DBD Tracker · Settings",
     "Твой ник в игре / Your in-game nickname": "Your in-game nickname",
     "Google Sheets (необязательно / optional)": "Google Sheets (optional)",

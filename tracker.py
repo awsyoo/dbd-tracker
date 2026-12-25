@@ -25,7 +25,7 @@ from PIL import Image
 from localization import EN, language_of, translate
 from scripts.update_app import latest_release, validate_checkout
 
-VERSION = "0.4.4"
+VERSION = "0.4.5"
 ROOT = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
 
 def choose_home(root=ROOT):
@@ -1312,6 +1312,40 @@ class Row:
     notes: str = ""
     outcome: str = "unknown"
     perks: tuple = (None,None,None,None)
+
+def demo_match(my_nick):
+    """Fresh synthetic scoreboard rows; never read a game or user history."""
+    examples = [
+        ("STEVE HARRINGTON", my_nick, 28410, "self", "escaped", .99, "",
+         ("Bond", "Lithe", "Adrenaline", "Hyperfocus")),
+        ("LARA CROFT", "DemoScout", 21750, "player", "dead", .72, "варианты ника различаются",
+         ("Windows of Opportunity", None, "Resilience", "Will to Live")),
+        ("NEA KARLSSON", "Nea Karlsson", 19120, "anonymous", "dead", .98, "",
+         ("Sprint Burst", "Kindred", "Iron Will", "")),
+        ("TREVOR BELMONT", "", None, "skip", "unknown", .30, "",
+         (None, "Dead Hard", "Unbreakable", "Borrowed Time")),
+        ("THE SPIRIT", "DemoKiller", 33580, "player", "unknown", .99, "",
+         ("Spirit Fury", "Rancor", "No Way Out", None)),
+    ]
+    used = {text_key(my_nick)}
+    result = []
+    for slot,(character,nick,score,status,outcome,confidence,notes,perks) in enumerate(examples,1):
+        role = "killer" if slot == 5 else "survivor"
+        if status == "player":
+            while text_key(nick) in used: nick += "_"
+            used.add(text_key(nick))
+        if status == "anonymous" and text_key(nick) in used: nick = ""
+        result.append(Row(slot,character,nick,role,score,status,confidence,bool(notes),notes,outcome,normalize_perks(perks,role)))
+    return result
+
+def dispatch_review(rows, learning, my_nick, demo, save, finish_demo):
+    """A demo runs normal field normalization but never calls the save path."""
+    if demo:
+        normalize_submission(rows,my_nick)
+        finish_demo()
+    else:
+        save(rows,learning)
+
 
 def review_field_warnings(row, character, nickname, score, outcome, status, edited=()):
     """Missing vs uncertain values, with explicit decisions respected."""
@@ -2634,15 +2668,17 @@ def run_gui(cfg, store):
     def start_save(rows,learning=()):
         status.set(L("Сохранение..."))
         threading.Thread(target=save_worker,args=(rows,learning),daemon=True).start()
-    def review(image, rows):
+    def review(image, rows, *, demo=False):
         root.deiconify()
         ui_status={k:L(v) for k,v in STATUS.items()}
         ui_outcomes={k:L(v) for k,v in OUTCOMES.items()}
-        win=tk.Toplevel(root);win.title(L("DBD Tracker · Проверка матча"))
+        win=tk.Toplevel(root);win.title(L("DBD Tracker · Тестовый матч" if demo else "DBD Tracker · Проверка матча"))
         compact=win.winfo_screenwidth()<1500
         win.geometry(f"{min(1480,win.winfo_screenwidth()-40)}x{min(720,win.winfo_screenheight()-90)}")
         win.minsize(min(1120,win.winfo_screenwidth()-60),min(580,win.winfo_screenheight()-90));win.attributes("-topmost",True)
-        ttk.Label(win,text=L("Проверь ники, исходы и перки. Исправь нужные поля и нажми «Сохранить»."),font=("Segoe UI",12)).pack(pady=(12,4))
+        ttk.Label(win,text=L("Попробуй изменить ники, исходы и перки, затем нажми «Пробное сохранение»." if demo else "Проверь ники, исходы и перки. Исправь нужные поля и нажми «Сохранить»."),font=("Segoe UI",12)).pack(pady=(12,4))
+        if demo:
+            tk.Label(win,text=L("ТЕСТОВЫЙ РЕЖИМ: данные не сохраняются и не отправляются в Google Sheets."),bg="#FFF1CC",fg="#704500",font=("Segoe UI",10,"bold"),padx=10,pady=4).pack(pady=(0,5))
         legend=ttk.Frame(win);legend.pack(pady=(0,6))
         tk.Label(legend,text=L("  НЕ РАСПОЗНАНО  "),bg="#FFD0D0",fg="#8B1020",font=("Segoe UI",9,"bold")).pack(side="left",padx=4)
         tk.Label(legend,text=L("  ПРОВЕРИТЬ  "),bg="#FFE19A",fg="#854100",font=("Segoe UI",9,"bold")).pack(side="left",padx=4)
@@ -2651,12 +2687,19 @@ def run_gui(cfg, store):
         for j,t in enumerate(("Фрагмент","Персонаж","Ник","Очки","Исход","Статус","Примечание")):
             ttk.Label(grid,text=L(t),font=("Segoe UI",9,"bold")).grid(row=0,column=j,sticky="w",padx=4)
         vals=[]; photos=[]; nick_entries=[]; perk_vars=[]; refresh_rows=[]; first_warning=[]
-        refs=reader.references if reader else PerkReferences()
-        im=image.convert("RGB").resize((2048,1148),Image.Resampling.LANCZOS)
+        refs=None if demo else (reader.references if reader else PerkReferences())
+        im=None if demo else image.convert("RGB").resize((2048,1148),Image.Resampling.LANCZOS)
         for i,r in enumerate(rows):
             y=298+116*i
-            p=ImageTk.PhotoImage(im.crop((215,y-19,700,y+19)).resize((285 if compact else 388,30)))
-            photos.append(p);ttk.Label(grid,image=p).grid(row=2*i+1,column=0,pady=(5,2),padx=4)
+            if demo:
+                # Text-only simulated crop, not a real game screenshot.
+                fragment=tk.Frame(grid,width=285 if compact else 388,height=30,bg="#25323c")
+                fragment.grid(row=2*i+1,column=0,pady=(5,2),padx=4)
+                fragment.pack_propagate(False)
+                tk.Label(fragment,text=f"{character_display_name(r.character,language_of(cfg))}   {r.nickname}",bg="#25323c",fg="white",font=("Segoe UI",9,"bold"),anchor="w",padx=8).pack(fill="both",expand=True)
+            else:
+                p=ImageTk.PhotoImage(im.crop((215,y-19,700,y+19)).resize((285 if compact else 388,30)))
+                photos.append(p);ttk.Label(grid,image=p).grid(row=2*i+1,column=0,pady=(5,2),padx=4)
             c=tk.StringVar(value=character_display_name(r.character,language_of(cfg)));n=tk.StringVar(value=r.nickname);s=tk.StringVar(value="" if r.score is None else str(r.score));st=tk.StringVar(value=ui_status[r.status])
             outcome=tk.StringVar(value=ui_outcomes.get(r.outcome,ui_outcomes["unknown"]) if r.role=="survivor" else "")
             vals.append((c,n,s,st,outcome,r))
@@ -2721,13 +2764,19 @@ def run_gui(cfg, store):
             refresh_rows.append(refresh)
             perk_line=ttk.Frame(grid)
             perk_line.grid(row=2*i+2,column=0,columnspan=7,sticky="ew",padx=4,pady=(1,7))
-            crop_list=perk_crops(im,r.slot)
+            crop_list=[None]*4 if demo else perk_crops(im,r.slot)
             variables=[]; refresh_perks=[]
             for j,crop in enumerate(crop_list):
                 cell=ttk.Frame(perk_line);cell.pack(side="left",padx=(0,9),fill="x",expand=True)
-                icon=ImageTk.PhotoImage(crop.resize((42,42),Image.Resampling.LANCZOS));photos.append(icon)
-                ttk.Label(cell,image=icon).pack(side="left",padx=(0,3))
-                accepted,ranked=refs.suggest(crop,r.role)
+                if demo:
+                    tile=tk.Frame(cell,width=42,height=42,bg="#493c58")
+                    tile.pack(side="left",padx=(0,3));tile.pack_propagate(False)
+                    tk.Label(tile,text=str(j+1),font=("Segoe UI",12,"bold"),bg="#493c58",fg="white").pack(expand=True)
+                    ranked=[]
+                else:
+                    icon=ImageTk.PhotoImage(crop.resize((42,42),Image.Resampling.LANCZOS));photos.append(icon)
+                    ttk.Label(cell,image=icon).pack(side="left",padx=(0,3))
+                    accepted,ranked=refs.suggest(crop,r.role)
                 value=r.perks[j]
                 var=tk.StringVar(value=L(PERK_UNKNOWN) if value is None else L(PERK_EMPTY) if value=="" else perk_display_name(value,language_of(cfg)))
                 preferred=[perk_display_name(name,language_of(cfg)) for name,score in ranked]
@@ -2756,7 +2805,7 @@ def run_gui(cfg, store):
             refresh()
         win.photos=photos
         def cancel():
-            win.destroy();finish(L("Матч отменён. Можно повторить F9."),False)
+            win.destroy();finish(L("Тестовый матч закрыт. Данные не сохранены." if demo else "Матч отменён. Можно повторить F9."),demo)
         def commit(event=None):
             out=[];learning=[]
             for (c,n,s,st,outcome,r),variables in zip(vals,perk_vars):
@@ -2768,15 +2817,18 @@ def run_gui(cfg, store):
                 perks=normalize_perks([canonical_perk(var.get(),r.role) if var.get().strip() else None for var,_,_ in variables],r.role)
                 for name,(var,crop,initial) in zip(perks,variables):
                     # Only learn explicit corrections, not automatic guesses.
-                    if name and name!=initial:
+                    if not demo and name and name!=initial:
                         learning.append((r.role,name,scoreboard_feature(crop)))
                 out.append(Row(r.slot,character,nickname,r.role,optional_score(s.get()),st_key,r.confidence,False,"",out_key,perks))
             # No validation dialog here: empty scores, character names and
             # ambiguous own row do not prevent saving valid encounters.
-            win.destroy();root.iconify();start_save(out,learning)
+            win.destroy()
+            if not demo:root.iconify()
+            dispatch_review(out,learning,cfg["my_nickname"],demo,start_save,
+                            lambda:finish(L("Тест завершён. Данные не сохранены.")))
             return "break"
         foot=ttk.Frame(win);foot.pack(pady=(4,12))
-        ttk.Button(foot,text=L("Сохранить (Ctrl+Enter)"),command=commit).pack(side="left",padx=8)
+        ttk.Button(foot,text=L("Пробное сохранение (Ctrl+Enter)" if demo else "Сохранить (Ctrl+Enter)"),command=commit).pack(side="left",padx=8)
         ttk.Button(foot,text=L("Отмена"),command=cancel).pack(side="left",padx=8)
         win.bind("<Control-Return>",commit)
         win.bind("<Escape>",lambda event:cancel())
@@ -2789,6 +2841,17 @@ def run_gui(cfg, store):
             first_warning[0].focus_set()
         elif nick_entries:
             nick_entries[0].focus_set()
+    def open_demo():
+        if busy.is_set():
+            messagebox.showinfo("DBD Tracker",L("Дождись завершения текущей операции."),parent=root)
+            return
+        busy.set()
+        status.set(L("Открыт тестовый матч. Игра не требуется."))
+        try:
+            review(None,demo_match(cfg["my_nickname"]),demo=True)
+        except Exception as exc:
+            finish(L("Ошибка открытия тестового матча: ")+str(exc),False)
+    localized(ttk.Button(root,command=open_demo),"Тестовый матч").pack(pady=10)
     def recognize(image):
         nonlocal reader
         try:

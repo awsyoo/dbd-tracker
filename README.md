@@ -46,6 +46,10 @@ Legendary outfit names are grouped under the base character. See the [character 
 4. If upgrading an older installation, close it and run `migrate.bat` **before** starting the new version. Select the old folder to copy your local data and credentials without deleting the originals.
 5. Run `start.bat` and enter your in-game nickname. Google Sheets setup is optional.
 
+### Try without the game
+
+Click **Test match** in the main window to explore the review screen and search perk selectors using synthetic example data. Test save never writes match history, syncs to Google Sheets, or learns perk references.
+
 ### Record your first match
 
 After each match, open **MATCH SCOREBOARD**, press **F9**, review the results, and press Save (Ctrl+Enter). Anonymous players are included in match and perk statistics, but their nicknames are not recorded. Visible nicknames are retained even when a player is replaced by a bot.

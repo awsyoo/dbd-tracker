@@ -31,6 +31,41 @@ class LocalizationTests(unittest.TestCase):
         self.assertEqual(len({translate("en",s) for s in tracker.STATUS.values()}),len(tracker.STATUS))
         self.assertEqual(len({translate("en",s) for s in tracker.OUTCOMES.values()}),len(tracker.OUTCOMES))
 
+class DemoMatchTests(unittest.TestCase):
+    def test_demo_has_real_choices_and_warning_examples(self):
+        for my_nick in ("TestUser","DemoScout","Nea Karlsson"):
+            rows=tracker.demo_match(my_nick)
+            self.assertEqual([r.slot for r in rows],[1,2,3,4,5])
+            self.assertEqual([r.role for r in rows],["survivor"]*4+["killer"])
+            self.assertEqual(sum(r.status=="self" for r in rows),1)
+            self.assertEqual(rows[0].nickname,my_nick)
+            self.assertEqual(tracker.normalize_submission(rows,my_nick)[1].slot,1)
+            self.assertEqual(sum(len(r.perks) for r in rows),20)
+            self.assertTrue(any(p is None for r in rows for p in r.perks))
+            self.assertTrue(any(p=="" for r in rows for p in r.perks))
+            self.assertTrue(any(r.score is None for r in rows))
+            self.assertTrue(any(r.status=="anonymous" for r in rows))
+            self.assertTrue(any(r.uncertain for r in rows))
+            self.assertIsNot(rows[0],tracker.demo_match(my_nick)[0])
+        for key in ("Тестовый матч","Пробное сохранение (Ctrl+Enter)","Тест завершён. Данные не сохранены."):
+            self.assertNotEqual(translate("en",key),key)
+            self.assertEqual(translate("ru",key),key)
+
+    def test_demo_submission_cannot_call_persistent_save(self):
+        rows=tracker.demo_match("TestUser")
+        save=Mock();finish_demo=Mock()
+        with patch.object(tracker.Store,"add") as add, patch.object(tracker.PerkReferences,"add") as learn:
+            tracker.dispatch_review(rows, [], "TestUser", True, save, finish_demo)
+            save.assert_not_called()
+            add.assert_not_called()
+            learn.assert_not_called()
+            finish_demo.assert_called_once_with()
+            finish_demo.reset_mock()
+            tracker.dispatch_review(rows, [], "TestUser", False, save, finish_demo)
+            save.assert_called_once_with(rows,[])
+            finish_demo.assert_not_called()
+
+
 class UpdateTests(unittest.TestCase):
     def response(self, tag="v0.4.1", status=200, **kwargs):
         response=Mock(status_code=status)
