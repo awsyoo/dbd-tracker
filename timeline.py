@@ -94,7 +94,7 @@ class Recorder:
         self.names={}; self.name_pending={}; self.score_visible={}; self.events=[]; self.status="idle"
         self.started_at=None; self.slot_seen=[None]*4
         self.bot_seen=set();self.bot_pending=set()
-        self.flags={};self.flag_pending={};self.flag_seen={};self.chase_started={};self.endgame_seen=set();self.activities=[None]*4;self.activity_pending={};self.hook_counts=[0]*4;self.hook_pending={};self.hatch_pending=None;self.hatch_visible=False
+        self.flags={};self.flag_pending={};self.flag_seen={};self.chase_started={};self.endgame_seen=set();self.activities=[None]*4;self.activity_pending={};self.activity_started={};self.activity_seen={};self.terminal={};self.hook_counts=[0]*4;self.hook_pending={};self.hatch_pending=None;self.hatch_visible=False
 
     def ms(self,now):
         return max(0,round((now-self.started)*1000))
@@ -144,7 +144,8 @@ class Recorder:
                     self.emit("chase_start" if kind=="chase" else kind,"state",at,slot,confidence=.80,payload={"initial":old is None})
                     if kind=="chase":self.chase_started[slot]=(at,old is False)
                 elif old is True:
-                    self.emit("chase_end" if kind=="chase" else "deep_wound_end","state",at,slot,confidence=.80)
+                    if kind=="chase" or o.states[slot] in ("free","injured"):
+                        self.emit("chase_end" if kind=="chase" else "deep_wound_end","state",at,slot,confidence=.80)
                     if kind=="chase":self.close_chase(slot,at,True)
         for kind,value in (("exit_ready",o.exit_ready),("gate_open",o.collapse)):
             if kind in self.endgame_seen:continue
@@ -159,10 +160,22 @@ class Recorder:
                 self.emit(kind,"global",prev[1],source="hud",confidence=.85,payload={"initial":self.flags.get(key) is not False})
             else:self.flag_pending[key]=(True,o.now,1)
 
+    def close_activity(self,slot,now,complete=True):
+        start=self.activity_started.pop(slot,None)
+        if start:
+            kind,at,known=start
+            self.emit(kind+"_interval","state",at,slot,duration_ms=max(0,self.ms(now)-self.ms(at)),
+                      confidence=.80,payload={"complete":complete and known})
+
     def survivor_observe(self,o):
         for slot,value in enumerate(o.activities):
-            if value not in ("repair","self_heal","heal_other","idle"):
-                self.activity_pending.pop(slot,None);continue
+            if value not in ("repair","self_heal","heal_other","mend_self","bless_totem","cleanse_totem","killer_interaction","open_exit","recover_dying","invocation","open_chest","idle"):
+                self.activity_pending.pop(slot,None)
+                last=self.activity_seen.get(slot)
+                if last is not None and o.now-last>=2:
+                    self.close_activity(slot,last,False);self.activities[slot]=None;self.activity_seen.pop(slot,None)
+                continue
+            self.activity_seen[slot]=o.now
             if value==self.activities[slot]:
                 self.activity_pending.pop(slot,None);continue
             prev=self.activity_pending.get(slot)
@@ -172,8 +185,10 @@ class Recorder:
             old=self.activities[slot];self.activities[slot]=value
             if old not in (None,"idle"):
                 self.emit(old+"_end","state",prev[1],slot,confidence=.80)
+                self.close_activity(slot,prev[1])
             if value!="idle":
                 self.emit(value+"_start","state",prev[1],slot,confidence=.80,payload={"initial":old is None})
+                self.activity_started[slot]=(value,prev[1],old is not None)
         for slot,value in enumerate(o.hook_counts):
             if self.stable[slot]!="hooked" or value not in (1,2) or value<=self.hook_counts[slot]:
                 self.hook_pending.pop(slot,None);continue
@@ -201,15 +216,17 @@ class Recorder:
         self.partial=True;self.gap=True
         for slot in list(self.intervals):self.close_interval(slot,self.last,False)
         self.emit("gap","match",self.last,payload={"reason":"HUD unavailable"})
-        self.stable=[None]*4;self.pending=[None]*4;self.slot_seen=[None]*4
+        self.stable=[self.terminal.get(i) for i in range(4)];self.pending=[None]*4;self.slot_seen=[None]*4
         self.gen=None;self.gen_pending=None;self.score_visible={};self.bot_pending.clear()
         for slot in list(self.chase_started):self.close_chase(slot,self.last,False)
-        self.flags.clear();self.flag_pending.clear();self.flag_seen.clear();self.activity_pending.clear();self.activities=[None]*4;self.hook_pending.clear();self.hatch_pending=None;self.hatch_visible=False
+        for slot in list(self.activity_started):self.close_activity(slot,self.last,False)
+        self.flags.clear();self.flag_pending.clear();self.flag_seen.clear();self.activity_pending.clear();self.activity_seen.clear();self.activities=[None]*4;self.hook_pending.clear();self.hatch_pending=None;self.hatch_visible=False
 
     def finish(self,now,confirmed=False):
         if not self.id or self.status!="recording":return
         for slot in list(self.intervals):self.close_interval(slot,self.last,False)
         for slot in list(self.chase_started):self.close_chase(slot,self.last,False)
+        for slot in list(self.activity_started):self.close_activity(slot,self.last,False)
         self.partial=self.partial or not confirmed or self.gap
         self.emit("end" if confirmed else "interrupted","match",self.last)
         self.status="finished" if confirmed else "interrupted"
@@ -227,6 +244,7 @@ class Recorder:
             if self.id and o.now-self.last>=3:self.lose(o.now)
             return
         if not self.id:
+            if all(s in ("escaped","sacrificed","dead") for s in o.states):return
             if self.start_candidate is None:self.start_candidate=o.now;return
             if o.now-self.start_candidate>5:self.start_candidate=o.now;return
             intro=self.intro[0] if self.intro and o.now-self.intro[1]<15 else None
@@ -249,6 +267,7 @@ class Recorder:
                 self.bot_seen.add(slot)
             self.bot_pending=visible
         for i,state in enumerate(o.states):
+            if i in self.terminal:continue # Outcomes are irreversible within the observed match.
             if state not in ("free","injured","hooked","downed","carried","dead","escaped","sacrificed"):
                 self.pending[i]=None
                 if self.slot_seen[i] is not None and o.now-self.slot_seen[i]>=3:
@@ -259,9 +278,16 @@ class Recorder:
                 self.pending[i]=None;continue
             candidate=self.pending[i]
             if not candidate or candidate[0]!=state:
-                self.pending[i]=(state,o.now);continue
+                # A final HUD frame can disappear immediately. Accept only a very
+                # strong new terminal glyph after a previously confirmed state.
+                if state in ("escaped","sacrificed","dead") and self.stable[i] is not None and o.confidence[i]>=.94 and sum(v in ("escaped","sacrificed","dead") for v in o.states)>=3:
+                    candidate=(state,o.now)
+                else:
+                    self.pending[i]=(state,o.now);continue
             _,at=candidate;self.pending[i]=None
             old=self.stable[i];self.stable[i]=state
+            if state in ("escaped","sacrificed","dead"):
+                self.terminal[i]=state;self.close_activity(i,at,False);self.activities[i]="idle"
             # A missing intermediate is not a reason to fabricate it.
             self.close_interval(i,at)
             kind=state
@@ -278,7 +304,7 @@ class Recorder:
         n=0 if o.exit_ready is True and o.hatch_open is not True and "hatch_open" not in self.endgame_seen and o.collapse is not True else o.generators
         if isinstance(n,int) and 0<=n<=5:
             if n==self.gen:self.gen_pending=None
-            elif self.gen_pending and self.gen_pending[0]==n:
+            elif self.gen_pending and self.gen_pending[0]==n and o.now-self.gen_pending[1]<=3:
                 _,at=self.gen_pending
                 if self.gen is not None and n<self.gen:
                     self.emit("generator","global",at,payload={"remaining":n,"count":self.gen-n},source="counter",confidence=.85)
@@ -286,7 +312,7 @@ class Recorder:
                 if self.gen is None or n<self.gen:self.gen=n
                 self.gen_pending=None
             else:self.gen_pending=(n,o.now)
-        else:self.gen_pending=None
+        elif self.gen_pending and o.now-self.gen_pending[1]>3:self.gen_pending=None
         if o.scores is not None:
             current={}
             # Occurrence index preserves simultaneous identical messages.
@@ -303,6 +329,7 @@ class Recorder:
                 if identity[-1]>=current.get(identity[:-1],0):
                     self.score_visible[identity]+=1
                     if self.score_visible[identity]>=2:del self.score_visible[identity]
+        if len(self.terminal)==4:self.finish(o.now,True)
 
 class TimelineStore:
     def __init__(self,path):
@@ -349,6 +376,12 @@ class TimelineStore:
             matches=[r for r in rows if r.role=="survivor" and r.status in ("player","self") and name_key(r.nickname)==name_key(nick)]
             if len(matches)==1 and sum(name_key(v)==name_key(nick) for v in names.values())==1:
                 mapping[slot]={"slot":matches[0].slot,"nickname":matches[0].nickname,"character":matches[0].character}
+            elif not matches:
+                # Anonymous HUDs carry the public character label. Do not infer
+                # an identity or match ambiguous duplicate characters.
+                anon=[r for r in rows if r.role=="survivor" and r.status=="anonymous" and name_key(r.character)==name_key(nick)]
+                if len(anon)==1 and sum(name_key(v)==name_key(nick) for v in names.values())==1:
+                    mapping[slot]={"slot":anon[0].slot,"nickname":"","character":anon[0].character}
         nonempty=sum(bool(v) for v in names.values())
         if nonempty>=2 and not mapping:return
         db.execute("UPDATE timeline_sessions SET match_id=?,participants=?,names='{}' WHERE id=?",
@@ -362,7 +395,7 @@ class TimelineStore:
             duration,status,partial,names,participants=row
             names=json.loads(names)
             for slot,participant in json.loads(participants).items():
-                names[slot]=participant.get("nickname","")
+                names[slot]=participant.get("nickname") or participant.get("character","")
             events=[dict(id=e[0],participant_id=e[1],type=e[2],timestamp_ms=e[3],confidence=e[4],
                          payload=json.loads(e[5]),raw_text=e[6],source=e[7],detected_at=e[8],duration_ms=e[9])
                     for e in db.execute("""SELECT id,participant_id,type,timestamp_ms,confidence,payload,

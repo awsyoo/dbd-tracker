@@ -4,19 +4,19 @@ import sqlite3
 import tkinter as tk
 from tkinter import ttk
 import desktop_theme as theme
-from timeline_view import LABELS,COLORS,clock
+from timeline_view import LABELS,COLORS,clock,multiselect,visible_event,display_label,player_label
 from timeline_catalog import GROUPS,event_group,event_label
 
-def open_live_timeline(parent,controller,language):
+def open_live_timeline(parent,controller,language,embedded=False):
     ru=language=="ru"
     L=lambda a,b:a if ru else b
-    win=tk.Toplevel(parent);win.title(L("Журнал матча","Live match log"))
-    win.configure(bg=theme.BG);win.geometry("1040x620");win.minsize(640,440)
-    theme.dark_titlebar(win)
+    win=theme.page_window(parent,L("Журнал матча","Live match log"),(1040,620),(640,440),embedded)
     body=ttk.Frame(win,padding=16);body.pack(fill="both",expand=True)
     header=ttk.Frame(body);header.pack(fill="x")
     ttk.Label(header,text=L("Журнал матча","Live match log"),style="Heading.TLabel").pack(side="left")
     current=tk.Label(header,bg=theme.BG,fg=theme.MUTED);current.pack(side="right")
+    elapsed=tk.StringVar(master=win,value="00:00")
+    ttk.Label(header,textvariable=elapsed,style="Heading.TLabel").pack(side="left",padx=15)
     status=tk.StringVar(master=win);ttk.Label(body,textvariable=status,style="Muted.TLabel",wraplength=820).pack(anchor="w",pady=(6,8))
     slots=ttk.Frame(body,style="Surface.TFrame",padding=8);slots.pack(fill="x")
     portrait=[]
@@ -25,9 +25,8 @@ def open_live_timeline(parent,controller,language):
         label=tk.Label(slots,bg=theme.SURFACE,fg=theme.MUTED,anchor="w",justify="left",wraplength=180)
         label.grid(row=0,column=i,sticky="ew",padx=5);portrait.append(label)
     info=tk.StringVar(master=win);ttk.Label(body,textvariable=info,style="Muted.TLabel",wraplength=820).pack(anchor="w",pady=7)
-    groups={"":L("Все группы","All groups"),**{k:v[not ru] for k,v in GROUPS.items()}}
-    group_filter=tk.StringVar(master=win,value=groups[""])
-    group_combo=ttk.Combobox(body,textvariable=group_filter,values=list(groups.values()),state="readonly",width=28)
+    groups={k:v[not ru] for k,v in GROUPS.items()}
+    group_combo,group_filter=multiselect(body,groups,L("Группы","Groups"),lambda:state.update(key=None),set(groups)-{"technical","unknown"},ru=ru)
     group_combo.pack(anchor="w",pady=(0,7))
     table=ttk.Frame(body);table.pack(fill="both",expand=True)
     tree=ttk.Treeview(table,columns=("time","player","group","event","confidence","mark"),show="headings",selectmode="browse")
@@ -47,11 +46,8 @@ def open_live_timeline(parent,controller,language):
         "finished":L("Матч завершён","Match finished"),"interrupted":L("Запись прервана","Interrupted"),
         "scanning":L("Поиск HUD","Looking for HUD"),"hud_missing":L("HUD не подтверждён","HUD not confirmed"),
         "confirming":L("Подтверждение начала матча","Confirming match start"),"recording":L("Запись идёт","Recording")}
-    group_combo.bind("<<ComboboxSelected>>",lambda _:state.update(key=None))
     def label_event(e):
-        text=event_label(e,ru) or e["raw_text"] or LABELS.get(e["type"],(e["type"],e["type"]))[not ru]
-        if e["type"]=="hook_stage":text+=f" {e['payload'].get('stage','?')}"
-        if e["type"]=="generator":text+=f" ×{e['payload'].get('count',1)} ({e['payload'].get('remaining','?')})"
+        text=display_label(e,state["data"] or {},ru)
         if e["duration_ms"] is not None:text+=f" · {clock(e['duration_ms'])}"
         return text
     def selected():
@@ -76,13 +72,14 @@ def open_live_timeline(parent,controller,language):
     ttk.Button(header,text=L("Копировать диагностику","Copy diagnostics"),command=copy).pack(side="right",padx=10)
     def selection(_):
         e=selected()
-        if e:detail.set(f"{clock(e['timestamp_ms'])} · {e['source']} · {e['detected_at']} · {e['payload']}")
+        if e:detail.set(f"{clock(e['timestamp_ms'])} · {label_event(e)} · {e['confidence']:.0%}")
     tree.bind("<<TreeviewSelect>>",selection)
     def refresh():
         state["timer"]=None
         if not win.winfo_exists():return
         try:
             snap=controller.live_status();state["snap"]=snap;obs=snap["observation"];mode=snap["status"]
+            elapsed.set(clock(snap.get("elapsed_ms") or snap.get("duration_ms") or 0).split(".")[0])
             current.configure(text=labels.get(mode,mode),fg=theme.OK if mode=="recording" else theme.MISSING_TEXT if mode=="error" else theme.UNCERTAIN_TEXT)
             age=f"{snap['age']:.1f}s" if snap["age"] is not None else "—"
             status.set(L("Последняя проверка: ","Last scan: ")+age+f" · {snap['scan_count']} "+L("проверок","scans")+(f" · {snap['error']}" if snap["error"] else ""))
@@ -94,12 +91,12 @@ def open_live_timeline(parent,controller,language):
                 suffix=L(" · подтверждено"," · confirmed") if raw and raw==stable else L(" · не подтверждено"," · unconfirmed") if raw else ""
                 extra=[]
                 if obs:
-                    if obs.activities[i] in ("repair","self_heal","heal_other"):extra.append(LABELS[obs.activities[i]+"_start"][not ru])
+                    if obs.activities[i] and obs.activities[i]+"_start" in LABELS:extra.append(LABELS[obs.activities[i]+"_start"][not ru])
                     if obs.hook_counts[i]:extra.append(L("Крюков: ","Hooks: ")+str(obs.hook_counts[i]))
                     if obs.chases[i]:extra.append(L("Погоня","Chase"))
                 widget.configure(text=f"{name}\n{rawname}{confidence}{suffix}"+("\n"+" · ".join(extra) if extra else ""),fg=theme.OK if raw and raw==stable and mode=="recording" else theme.UNCERTAIN_TEXT if raw else theme.MUTED)
             gen=obs.generators if obs else None
-            info.set(L("Генераторы: ","Generators: ")+str(gen if gen is not None else "—")+L(" · подтверждено: "," · confirmed: ")+str(snap["generators"] if snap["generators"] is not None else "—")+L(" · уведомлений: "," · notifications: ")+str(len(obs.scores) if obs and obs.scores is not None else "—"))
+            info.set(L("Генераторы: ","Generators: ")+str(gen if gen is not None else "—")+L(" · подтверждено: "," · confirmed: ")+str(snap["generators"] if snap["generators"] is not None else "—")+ (L(" · Выходы доступны"," · Exits available") if obs and obs.exit_ready else ""))
             key=(snap["session_id"],snap["revision"])
             if key!=state["key"]:
                 data=controller.store.live(snap["session_id"]);state["data"]=data;state["key"]=key
@@ -107,15 +104,16 @@ def open_live_timeline(parent,controller,language):
                 if data:
                     marks={f["event_id"]:verdicts[f["verdict"]] for f in data["feedback"] if f["event_id"] is not None}
                     for e in data["events"]:
-                        group=groups[event_group(e)]
-                        if group_filter.get()!=groups[""] and group_filter.get()!=group:continue
-                        slot=e["participant_id"];player=data["names"].get(str(slot)) or (f"#{slot+1}" if slot is not None else "—")
+                        kind=event_group(e)
+                        if not visible_event(e) or kind not in group_filter:continue
+                        group=groups[kind]
+                        slot=e["participant_id"];player=player_label(data,slot,ru) if slot is not None else L("Мои действия","My actions") if e["type"]=="score" else L("Матч","Match")
                         tree.insert("","end",iid=str(e["id"]),values=(clock(e["timestamp_ms"]),player,group,label_event(e),f"{e['confidence']:.0%}",marks.get(e["id"],"")),tags=(e["type"],))
                     if sel and tree.exists(sel[0]):tree.selection_set(sel[0])
                     tree.yview_moveto(y)
         except (sqlite3.Error,ValueError) as exc:status.set(str(exc))
         finally:
-            if win.winfo_exists():state["timer"]=win.after(700,refresh)
+            if win.winfo_exists():state["timer"]=win.after(250,refresh)
     def close(event):
         if event.widget is win and state["timer"] is not None:
             try:win.after_cancel(state["timer"])

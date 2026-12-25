@@ -1,44 +1,75 @@
-# Match timeline (experimental, 0.9.2)
+# Match timeline (experimental, 0.9.6)
 
-The recorder uses small visible screen regions only, when DBD is foreground.
-It does not access process memory, read game files, inject code, automate input,
+The recorder reads only small visible screen regions while DBD is in the foreground.
+It does not access process memory, game files, hook or inject code, automate input,
 save screenshots, or send timeline data to a service. Disable it in Settings.
-Standard 1v4 HUD only; calibrate portraits using the existing hook timer settings
-if your HUD scale differs. Use the game language in the Maps settings.
+Standard 1v4 HUD only; calibrate portraits in the hook timer settings if the HUD
+scale differs. Use the game language in the Maps settings.
 
-After a match press F9 on MATCH SCOREBOARD and save as usual. Select the match in
-History and choose Timeline (also available in the edit card). Scroll to zoom,
-drag to pan, select a marker or journal row, and filter by lane/category/text.
-The timeline may be partial, including when capture started late, the HUD was
-lost, or recognition was interrupted. The clock is an observation clock, not an
-exact server timestamp.
+## Interface
 
-Supported in the first iteration: experimental hook/portrait observation,
-generator digit changes, explicit OCR score messages, gap and end detection.
-The event engine supports more states than the existing visual reference bank;
-unrecognized states, hatch/gate/collapse, activity, and full score categories
-are not yet reliable detectors. Identical visible score messages cannot always
-be separated if they overlap without a readable change. Unknown player slots
-remain unnamed unless an exact, unique nickname matches the final scoreboard.
-Unlinked drafts remain in SQLite; no old match is backfilled.
+Open **Live match log** (Ctrl+8) in the main workspace. An elapsed observation
+clock updates independently of OCR. After a match, save the scoreboard with F9,
+then choose **Timeline** from match history (Ctrl+3). Both are embedded pages.
+Use the independent multi-select menus for lanes, groups and event types.
+Technical and unknown notifications are hidden by default. Scroll to zoom, drag
+to pan, choose a table row or marker to highlight the exact time, or fit the
+selected event. Injury is displayed as points, not a duration band. Chase, hook,
+carry and confirmed actions can have durations; incomplete intervals are hatched.
+Score notices supply action labels, not bloodpoint amounts; redundant chase and
+hook notifications are suppressed.
+
+## Visibility and uncertainty
+
+- Survivor portraits and health states are visible to both roles. The central
+  state glyph is evaluated independently of the permanent obsession outline;
+  a chase needs bilateral movement evidence for obsession. Chase recognition
+  remains experimental.
+- The activity HUD is visible only from survivor gameplay. Ten explicit glyphs
+  are recognized: repair, personal healing/mending, healing/mending another
+  survivor, blessing/cleansing a totem, killer-power interaction, opening an
+  exit gate, recovering while downed, invocation, unlocking a chest.
+  Separate healing from mending only on confirmed evidence of a deep wound.
+  The activity HUD is not a source of hidden information for the killer.
+- Personal status effects, proficiency indicators, personal perk effects and
+  survivor player intent are distinct visual systems; they are not inferred
+  from the activity glyph. These are not currently tracked as new timeline events.
+- Isolated generator, exit and hatch icons are checked using both HUD layouts.
+  Numeric recognition combines local contrast OCR and confident descriptors.
+  A visible exit icon does not establish that a gate has opened; the collapse
+  bar confirms collapse, which can also result from closing the hatch.
+- Escaped, sacrificed and dead are terminal observations. No unseen result or
+  timestamp is fabricated. Nicknames match the final scoreboard only when
+  unambiguous; an anonymous character may be matched by its unique public name
+  without keeping a hidden nickname.
+
+The capture is not an exact server clock. A brief event can be missed, and HUD
+loss or a late start makes the session partial. Two observations usually confirm
+a transition; a strong terminal glyph after a confirmed state and alongside other
+terminal glyphs may be accepted on the final visible frame. OCR is rate limited
+independently of the faster HUD scan schedule. Actual Windows latency depends on
+hardware and OCR load.
 
 ## Development verification
 
-Run `python -m unittest discover -s tests -v`. The timeline tests replay
-synthetic observations covering confirmed transitions, interrupted intervals,
-generator jumps, repeated notifications, and persistence. Windows capture still
-needs in-game validation with both roles. New detectors should return explicit
-observations with source and confidence and must not infer hidden information.
+Run `python -m unittest discover -s tests -v`. Tests cover state transitions,
+terminal outcomes, action intervals, temporary HUD loss, a stationary obsession
+outline, score suppression, and persistence. Validate using fresh gameplay
+recordings with both roles; supplied reference images and clips are not
+independent validation. The new glyphs are experimental.
 
+`python scripts/replay_timeline.py match.mp4 --output diagnostics.json`
+analyzes authorized local recordings. Use `--profile` for calibrated HUD
+and `--lang ru --models PATH` for Russian OCR. Review diagnostics before sharing;
+they can include visible nicknames. Only numerical features, not reference
+images or videos, are stored in source control.
 
-## References and replay
+`scripts/build_timeline_hud.py` accepts a list of labeled local screenshots;
+for a portrait specify `state`, `slot`, optional `profile`; for an isolated
+glyph specify `state` (e.g. `activity_symbol_open_chest`, `objective_icon_exit`,
+`counter_3`) and `box` ([left, top, right, bottom] pixel coordinates).
 
-- [DBD Wiki: HUD](https://deadbydaylight.wiki.gg/wiki/Status_HUD) describes player states and survivor-only activity indicators.
-- [DBD Wiki: Score Events](https://deadbydaylight.wiki.gg/wiki/Score_Events) supplies exact English score-event names. The catalog recognizes a subset; unknown labels are kept as raw OCR. Russian display labels are translations for the tracker, not verified in-game Russian OCR strings.
-- The supplied NightLight default icon archive 10.3.1 has 36 status-effect files and one action icon; these are not interchangeable with live portrait HUD glyphs. No game icon bitmap is bundled for the timeline.
-
-Use `python scripts/replay_timeline.py match.mp4 --output diagnostics.json` to analyze an authorized local recording without opening the game. Set `--profile` to the HUD profile JSON if needed and `--lang ru --models PATH` for Russian OCR. This only analyzes visible frames; the JSON may contain visible nicknames, and should not be shared without reviewing it.
-
-For reference development, `scripts/build_timeline_hud.py` accepts labeled screenshots and writes numeric descriptors (not images). Use the same calibrated HUD layout, and validate against recordings not used for training. Currently the bundled reference bank contains hook and ordinary portrait features; other states are supported by the reducer but need labeled gameplay examples. The BOT badge detector is experimental and does not claim the exact time a player disconnected.
-
-Requested material: one clip of killer gameplay covering injury, down, carry, hook, unhook and sacrifice; one survivor clip covering chase, actions and score notifications, and a hatch/gate/collapse clip if available. Original full 16:9 frame, no cropping, overlays optional but avoid covering HUD.
+References: [DBD Wiki HUD](https://deadbydaylight.wiki.gg/wiki/Status_HUD),
+[DBD Wiki Score Events](https://deadbydaylight.wiki.gg/wiki/Score_Events),
+[Perfetto trace visualization](https://perfetto.dev/docs/visualization/perfetto-ui),
+[Grafana state timeline](https://grafana.com/docs/grafana/latest/visualizations/panels-visualizations/visualizations/state-timeline/).

@@ -11,7 +11,7 @@ CATALOG={
     "heal":("healing","altruism","Лечение"),
     "vault":("vault","boldness","Преодоление препятствия"),
     "assist":("assist","altruism","Помощь"),
-    "hit":("hit","brutality","Попадание"),
+    "hit":("hit","brutality","Нанёс удар"),
     "damage generator":("damage_generator","brutality","Повреждение генератора"),
     "destruction":("destruction","brutality","Разрушение объекта"),
     "catch":("catch","brutality","Прерывание взаимодействия"),
@@ -71,9 +71,10 @@ STATE_GROUPS={
     "combat":("injured","downed","carried","released","free","deep_wound","deep_wound_end"),
     "chase":("chase_start","chase_end","chase"),
     "hooks":("hooked","unhook","hook_stage"),
-    "support":("healed","recovered","self_heal_start","self_heal_end","heal_other_start","heal_other_end"),
-    "objectives":("generator","generators_complete","repair_start","repair_end"),
-    "endgame":("dead","escaped","sacrificed","exit_ready","gate_open","hatch_open","hatch_closed"),
+    "support":("healed","recovered","self_heal_start","self_heal_end","heal_other_start","heal_other_end","self_heal","heal_other","mend_self","mend_self_start","mend_self_end","recover_dying","recover_dying_start","recover_dying_end"),
+    "objectives":("generator","generators_complete","repair_start","repair_end","repair","bless_totem","bless_totem_start","bless_totem_end","cleanse_totem","cleanse_totem_start","cleanse_totem_end","invocation","invocation_start","invocation_end","open_chest","open_chest_start","open_chest_end"),
+    "endgame":("dead","escaped","sacrificed","exit_ready","gate_open","hatch_open","hatch_closed","open_exit","open_exit_start","open_exit_end"),
+    "power":("killer_interaction","killer_interaction_start","killer_interaction_end"),
     "players":("bot_present","disconnect"),
     "technical":("start","end","interrupted","gap","resume"),
 }
@@ -100,7 +101,7 @@ def notification_details(key):
     if result["group"]=="power":result["killer"]="THE LEGION"
     return result
 
-IGNORED_NOTIFICATIONS={"bleeding","gate open"}
+IGNORED_NOTIFICATIONS={"bleeding","gate open","chase","chased","escaped","hooked","caught!","entity summoned","sacrifice","hatch closed"}
 
 def ignored_event(event):
     return event["type"]=="score" and canonical_notification(event["payload"].get("event","")) in IGNORED_NOTIFICATIONS
@@ -114,6 +115,6 @@ def event_label(event,ru):
     """Score labels for current and older recordings; original OCR remains in raw_text."""
     if event["type"]!="score":return None
     p=event["payload"];details=notification_details(p.get("event",""))
-    if "semantic" not in details:return event.get("raw_text") or p.get("event")
+    if "semantic" not in details:return p.get("event") or ("Прочее событие" if ru else "Other event")
     name=details["display_ru"] if ru else details["canonical_event"].upper()
-    return name+(" MAX" if p.get("max") else f" +{p['points']}" if p.get("points") is not None else "")
+    return name

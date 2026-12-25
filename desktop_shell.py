@@ -134,7 +134,9 @@ class Workspace:
             if p.winfo_exists() and active!=key:p.pack_forget()
         page.pack(fill="both",expand=True)
         self.active=key
-        for k,(b,title) in self.nav.items():b.configure(style="NavActive.TButton" if k==key else "Nav.TButton",image=self.icons[k][int(k==key)])
+        for k,(b,title) in self.nav.items():
+            active_nav=k==key or (key=="timeline" and k=="history")
+            b.configure(style="NavActive.TButton" if active_nav else "Nav.TButton",image=self.icons[k][int(active_nav)])
         page.lift()
         self.root.update_idletasks()
 

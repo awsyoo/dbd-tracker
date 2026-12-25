@@ -26,7 +26,7 @@ from localization import EN, language_of, translate
 import desktop_theme as theme
 from scripts.update_app import latest_release, validate_checkout
 
-VERSION = "0.9.5"
+VERSION = "0.9.6"
 ROOT = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
 
 def choose_home(root=ROOT):
@@ -2779,12 +2779,19 @@ def run_gui(cfg, store, *, preview_driver=None):
         shutdown_gui(root,stop,(overlay,timers,streamers))
         raise
     live_timeline_window=None
+    timeline_page=None
     def open_live_timeline_window():
         nonlocal live_timeline_window
-        if live_timeline_window is not None and live_timeline_window.winfo_exists():
-            live_timeline_window.deiconify();live_timeline_window.lift();return
-        from live_timeline_view import open_live_timeline
-        live_timeline_window=open_live_timeline(root,timeline,language_of(cfg))
+        if live_timeline_window is None or not live_timeline_window.winfo_exists():
+            from live_timeline_view import open_live_timeline
+            live_timeline_window=open_live_timeline(workspace.content,timeline,language_of(cfg),embedded=True)
+        workspace.show("live_timeline",live_timeline_window)
+    def show_history_timeline(mid):
+        nonlocal timeline_page
+        if timeline_page is not None and timeline_page.winfo_exists():timeline_page.destroy()
+        from timeline_view import open_timeline
+        timeline_page=open_timeline(workspace.content,mid,timeline.store.load(mid),language_of(cfg),embedded=True,on_back=open_history)
+        workspace.show("timeline",timeline_page)
     root._timeline=timeline
     root._streamers=streamers
     root._overlay=overlay
@@ -2842,6 +2849,7 @@ def run_gui(cfg, store, *, preview_driver=None):
             if history_window is not None and history_window.winfo_exists():history_window.destroy()
             if overlay_page is not None and overlay_page.winfo_exists():overlay_page.destroy()
             if live_timeline_window is not None and live_timeline_window.winfo_exists():live_timeline_window.destroy()
+            if timeline_page is not None and timeline_page.winfo_exists():timeline_page.destroy()
             open_overview_page()
             if cfg.get("auto_sync_google",False):manual_sync()
             else:
@@ -3059,9 +3067,6 @@ def run_gui(cfg, store, *, preview_driver=None):
         mast=ttk.Frame(win,padding=(20,14,20,8));mast.pack(fill="x")
         ttk.Label(mast,text=(L("Матч №{id}").format(id=history["id"]) if editing_history else L("Тестовый матч" if demo else "Проверка матча")),style="Heading.TLabel").pack(side="left")
         if editing_history:ttk.Label(mast,text=history["date"],style="Muted.TLabel").pack(side="right")
-        if editing_history:
-            from timeline_view import open_timeline
-            ttk.Button(mast,text="Хронология" if language_of(cfg)=="ru" else "Timeline",command=lambda:open_timeline(win,history["id"],timeline.store.load(history["id"]),language_of(cfg))).pack(side="right",padx=10)
         ttk.Label(win,text=L("Измени данные участников и сохрани исправления в локальной истории." if editing_history else "Попробуй изменить ники, исходы и перки, затем нажми «Пробное сохранение»." if demo else "Проверь ники, исходы и перки. Исправь нужные поля и нажми «Сохранить»."),style="Muted.TLabel",wraplength=950).pack(anchor="w",padx=20,pady=(0,7))
         if demo:
             tk.Label(win,text=L("ТЕСТОВЫЙ РЕЖИМ: данные не сохраняются и не отправляются в Google Sheets."),bg=theme.UNCERTAIN_BG,fg=theme.UNCERTAIN_TEXT,font=("Segoe UI",10,"bold"),padx=10,pady=5,anchor="w").pack(fill="x",padx=20,pady=(0,8))
@@ -3421,8 +3426,7 @@ def run_gui(cfg, store, *, preview_driver=None):
         def show_timeline():
             mid=selection()
             if mid is not None:
-                from timeline_view import open_timeline
-                open_timeline(win,mid,timeline.store.load(mid),language_of(cfg))
+                show_history_timeline(mid)
         timeline_button=ttk.Button(foot,text="Хронология" if language_of(cfg)=="ru" else "Timeline",command=show_timeline);timeline_button.pack(side="right",padx=(0,10))
         delete_button=ttk.Button(foot,text=L("Удалить матч"),command=delete);delete_button.pack(side="right",padx=(0,10))
         tree.bind("<<TreeviewSelect>>",enable_actions)

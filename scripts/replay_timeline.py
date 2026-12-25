@@ -20,7 +20,7 @@ def replay(video,ocr,profile,step=.5):
     if not source.isOpened():raise ValueError("Unable to open video")
     fps=source.get(cv2.CAP_PROP_FPS)
     if not 0<fps<=300:source.release();raise ValueError("Video has no usable frame rate")
-    stride=max(1,round(fps*step));r=Recorder();frames=[];index=0
+    stride=max(1,round(fps*step));r=Recorder();frames=[];index=0;chase_history={}
     try:
         while source.grab():
             i=index;index+=1
@@ -30,7 +30,7 @@ def replay(video,ocr,profile,step=.5):
             im=Image.fromarray(cv2.cvtColor(frame,cv2.COLOR_BGR2RGB))
             rect=(0,0,*im.size);now=i/fps+1
             obs,_,diagnostic=read_observation(now,rect,lambda box:im.crop(bounded(rect,box)),ocr,[profile],
-                r.status=="recording",i%(stride*12)==0,True,not r.id)
+                r.status=="recording",i%(stride*12)==0,True,not r.id,chase_history=chase_history)
             r.observe(obs)
             frames.append({"video_ms":round(i/fps*1000),"observation":asdict(obs),"diagnostics":diagnostic})
             if r.status=="finished":break

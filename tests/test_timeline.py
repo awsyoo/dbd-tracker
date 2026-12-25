@@ -83,7 +83,8 @@ class TimelineTests(unittest.TestCase):
             self.assertTrue(store.add(demo_match("Tester"),"Tester",r.id))
             data=ts.load(1)
             self.assertEqual(data["participants"]["2"]["nickname"],"DemoScout")
-            self.assertNotIn("3",data["participants"])
+            self.assertEqual(data["participants"]["3"]["character"],"NEA KARLSSON")
+            self.assertEqual(data["participants"]["3"]["nickname"],"")
             self.assertFalse(store.add(demo_match("Tester"),"Tester",r.id))
             self.assertEqual(len(ts.load(1)["events"]),2)
 
@@ -128,7 +129,7 @@ class TimelineTests(unittest.TestCase):
         self.assertEqual(event_group({"type":"hooked_interval","payload":{}}),"hooks")
         old={"type":"score","payload":{"event":"damagegenerator","points":100},"raw_text":"DAMAGEGENERATOR +100"}
         self.assertEqual(event_group(old),"objectives")
-        self.assertEqual(event_label(old,False),"DAMAGE GENERATOR +100")
+        self.assertEqual(event_label(old,False),"DAMAGE GENERATOR")
 
     def test_injury_and_bot_observations(self):
         r=self.started()
@@ -205,6 +206,54 @@ class TimelineTests(unittest.TestCase):
         self.assertEqual(hook_ticks(a),1)
         ImageDraw.Draw(a).rectangle((18,5,20,25),fill="#bbbbbb")
         self.assertEqual(hook_ticks(a),2)
+
+    def test_final_hud_outcomes_and_no_resurrection(self):
+        r=self.started()
+        for t in (13,14):self.sample(r,t,states=("escaped","hooked","escaped","escaped"))
+        self.sample(r,15,states=("escaped","sacrificed","escaped","escaped"))
+        for t in (16,17):self.sample(r,t)
+        kinds=[(e.type,e.participant_id) for e in r.events if e.type in ("escaped","sacrificed")]
+        self.assertEqual(kinds,[("escaped",0),("escaped",2),("escaped",3),("sacrificed",1)])
+        self.assertEqual(r.stable,["escaped","sacrificed","escaped","escaped"])
+
+    def test_sparse_counter_two_observations(self):
+        r=self.started()
+        self.sample(r,13,gen=4);self.sample(r,13.3,gen=None);self.sample(r,13.6,gen=None)
+        self.sample(r,14,gen=4)
+        self.assertEqual(r.gen,4)
+
+    def test_no_points_or_injury_interval_in_view(self):
+        from timeline_view import display_label,visible_event
+        from timeline_catalog import event_label
+        action={"type":"score","payload":{"event":"hit","points":300},"participant_id":None}
+        self.assertEqual(event_label(action,True),"Нанёс удар")
+        self.assertFalse(visible_event({"type":"injured_interval","payload":{}}))
+        self.assertEqual(parse_scores([("CHASED +100",.99),("HOOKED +1000",.99),("CAUGHT! +1000",.99)]),())
+        self.assertEqual(display_label({"type":"chase_start","participant_id":0,"payload":{}},{"participants":{"0":{"character":"Meg"}}},True),"Начало погони (Meg)")
+        self.assertEqual(display_label({"type":"deep_wound_end","participant_id":0,"payload":{}},{"names":{"0":"Alice"}},True),"Подлатался (Alice)")
+
+    def test_static_obsession_never_chasing(self):
+        from PIL import Image,ImageDraw
+        from timeline_hud import chase_marker
+        im=Image.new("RGB",(126,95),"#171717");d=ImageDraw.Draw(im)
+        d.line([(30,10),(14,38),(18,69),(32,82)],fill="#888888",width=5)
+        d.line([(96,10),(112,38),(108,69),(94,82)],fill="#888888",width=5)
+        h={}
+        self.assertFalse(chase_marker(im,h))
+        self.assertFalse(chase_marker(im,h))
+        self.assertTrue(h.get("obsession"))
+
+    def test_activity_glyphs_and_intervals(self):
+        from timeline_hud import ACTIVITY_TYPES,references
+        from timeline_catalog import event_group
+        self.assertEqual(len(ACTIVITY_TYPES),10)
+        for k in ACTIVITY_TYPES:self.assertIn("activity_symbol_"+k,references())
+        r=self.started()
+        for t in (13,14):self.sample(r,t,activities=("open_chest","idle","idle","idle"))
+        for t in (15,16):self.sample(r,t,activities=("idle","idle","idle","idle"))
+        kinds=[e.type for e in r.events]
+        self.assertIn("open_chest_start",kinds);self.assertIn("open_chest_end",kinds);self.assertIn("open_chest_interval",kinds)
+        self.assertEqual(event_group({"type":"open_chest_interval","payload":{}}),"objectives")
 
     def test_hud_features_file(self):
         from timeline_hud import references,collapse_bar,deep_wound,gate_ready
