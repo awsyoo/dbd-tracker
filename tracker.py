@@ -26,7 +26,7 @@ from localization import EN, language_of, translate
 import desktop_theme as theme
 from scripts.update_app import latest_release, validate_checkout
 
-VERSION = "0.8.3"
+VERSION = "0.8.4"
 ROOT = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
 
 def choose_home(root=ROOT):
@@ -2682,6 +2682,23 @@ def capture_game():
     return ImageGrab.grab(bbox=selected.bbox, all_screens=True)
 
 
+def shutdown_gui(root, stop, controllers):
+    """Stop workers and native overlays while the Tcl interpreter still exists."""
+    import tkinter as tk
+    stop.set()
+    try:
+        for controller in controllers:
+            try:
+                controller.close()
+            except tk.TclError:
+                # A window may already have been closed externally. Do not
+                # prevent the remaining controllers or the updater from exiting.
+                pass
+    finally:
+        try:root.destroy()
+        except tk.TclError:pass
+
+
 def run_gui(cfg, store, *, preview_driver=None):
     import tkinter as tk
     from tkinter import ttk,messagebox,filedialog
@@ -2963,7 +2980,7 @@ def run_gui(cfg, store, *, preview_driver=None):
             if messagebox.askyesno("DBD Tracker",L("Доступна версия {tag}. Установить и перезапустить трекер?").format(tag=tag),parent=root):
                 update_tag=tag
                 stop.set()
-                root.destroy()
+                root.quit()
                 return True
             status.set(L("Новая версия доступна."))
         finally:
@@ -3430,6 +3447,7 @@ def run_gui(cfg, store, *, preview_driver=None):
         except Exception as exc:events.put(("complete",L(str(exc)),False))
     def pump():
         nonlocal update_checking,pending_update
+        if stop.is_set():return
         try:
             while True:
                 e=events.get_nowait()
@@ -3468,9 +3486,7 @@ def run_gui(cfg, store, *, preview_driver=None):
             root.update_idletasks()
             preview_driver(root,open_demo,edit_settings)
         finally:
-            overlay.close();timers.close();streamers.close()
-            try:root.destroy()
-            except tk.TclError:pass
+            shutdown_gui(root,stop,(overlay,timers,streamers))
         return None
     store.export(DATA,language_of(cfg))
     threading.Thread(target=hotkey_loop,daemon=True).start()
@@ -3479,9 +3495,11 @@ def run_gui(cfg, store, *, preview_driver=None):
     if cfg.get("spreadsheet_id") and cfg.get("auto_sync_google",False):
         root.after(400,manual_sync)
     if cfg.get("auto_check_updates",True):root.after(1500,check_updates)
-    root.mainloop()
-    overlay.close();timers.close();streamers.close()
-    stop.set()
+    root.protocol("WM_DELETE_WINDOW",root.quit)
+    try:
+        root.mainloop()
+    finally:
+        shutdown_gui(root,stop,(overlay,timers,streamers))
     return update_tag
 
 def main():

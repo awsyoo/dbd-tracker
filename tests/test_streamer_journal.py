@@ -128,6 +128,27 @@ class MembershipTests(unittest.TestCase):
         m.apply(j)
         self.assertEqual((j.rows[0].state,j.rows[0].meetings),("offline",3))
 
+class JournalInteractionTests(unittest.TestCase):
+    def test_tooltip_stays_on_cursor_monitor(self):
+        from journal_view import tooltip_position
+        cases=[
+            ((2200,300),(250,100),(1920,0,3840,1040),(2214,320)),
+            ((-1600,300),(250,100),(-1920,0,0,1040),(-1586,320)),
+            ((-4,1030),(250,100),(-1920,0,0,1040),(-268,918)),
+            ((100,-30),(250,100),(0,-1080,1920,0),(114,-142)),
+        ]
+        for cursor,size,area,expected in cases:
+            self.assertEqual(tooltip_position(cursor,size,area),expected)
+
+    def test_live_channels_only_and_fixed_twitch_host(self):
+        from journal_view import stream_url
+        for state in ("live","live_dbd","live_cached","live_dbd_cached"):
+            self.assertEqual(stream_url(state,"Player_42"),"https://www.twitch.tv/player_42")
+        for state in ("offline","no_channel","unknown","anonymous","ambiguous","checking"):
+            self.assertEqual(stream_url(state,"player"),"")
+        for channel in ("","evil.com","../player","https://example.com","a?b"):
+            self.assertEqual(stream_url("live",channel),"")
+
 @unittest.skipUnless(sys.platform=="win32" or os.environ.get("DISPLAY"),"Native Tk display required")
 class OverlayUI(unittest.TestCase):
     def test_tabs_and_journal(self):
@@ -152,6 +173,15 @@ class OverlayUI(unittest.TestCase):
             self.assertEqual(panel.rows[0][0].cget("text"),"TV")
             self.assertIn("@player",panel.rows[0][3].text)
             self.assertEqual(panel.count.get(),"1/4")
+            self.assertIn("@player",panel.rows[0][2].cget("text"))
+            self.assertEqual(panel.rows[0][2].cget("cursor"),"hand2")
+            with patch("journal_view.webbrowser.open") as launch:
+                panel.open_stream(0)
+                launch.assert_called_once_with("https://www.twitch.tv/player",new=2)
+                journal.scan([],{},3);panel.render(journal)
+                self.assertEqual(panel.links[0],"")
+                panel.open_stream(0)
+                self.assertEqual(launch.call_count,1)
             tabs.show("maps");tabs.show("streamers")
             self.assertIs(panel.master,tabs.pages["streamers"])
             from streamer_window import Badge
@@ -162,3 +192,26 @@ class OverlayUI(unittest.TestCase):
             self.assertTrue(badge.win.winfo_viewable())
             badge.destroy()
         finally:root.destroy()
+
+
+@unittest.skipUnless(sys.platform=="win32" or os.environ.get("DISPLAY"),"Native Tk display required")
+class NativeShutdownTest(unittest.TestCase):
+    def test_quit_closes_active_badge_before_tk_destroy(self):
+        import tkinter as tk
+        import threading
+        import tempfile
+        import tracker
+        from lobby_streamers import StreamerController
+        from streamer_window import StreamerWindow, Badge
+        root=tk.Tk()
+        with tempfile.TemporaryDirectory() as d:
+            controller=StreamerController(root,d,lambda:None,lambda:False,{},lambda:"")
+            controller.window=StreamerWindow(root)
+            badge=Badge(root);controller.window.badges["test"]=badge
+            badge.show("TV","#ad2439",100,100,500)
+            root.after(5,root.quit);root.mainloop()
+            stop=threading.Event()
+            tracker.shutdown_gui(root,stop,(controller,))
+            self.assertTrue(stop.is_set())
+            self.assertTrue(controller.closed)
+            self.assertIsNone(controller.window)

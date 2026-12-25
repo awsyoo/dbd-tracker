@@ -1,15 +1,59 @@
 """Compact diagnostic list with a status glyph and hover details per entry."""
+import ctypes
+import sys
 import tkinter as tk
+import webbrowser
 from tkinter import ttk
 from datetime import datetime
 import desktop_theme as theme
-from twitch_api import candidates
+from twitch_api import candidates, LOGIN
+from overlay_window import native_window, KEY
+
+
+LIVE_STATES={"live","live_dbd","live_cached","live_dbd_cached"}
+LINK_COLOR="#8EAFFF"
+
+
+def stream_url(state,channel):
+    """Only the confirmed login from a live lookup; never an OCR-supplied URL."""
+    login=channel.casefold()
+    return "https://www.twitch.tv/"+login if state in LIVE_STATES and LOGIN.fullmatch(login) else ""
+
+
+def tooltip_position(cursor,size,workarea):
+    """Keep the entire tooltip in the cursor's monitor, including negative x/y."""
+    x,y=cursor;w,h=size;l,t,r,b=workarea
+    px=x+14;py=y+20
+    if px+w>r-8:px=x-w-14
+    if py+h>b-8:py=y-h-12
+    return max(l+8,min(px,r-w-8)),max(t+8,min(py,b-h-8))
+
+
+def cursor_workarea(widget,x,y):
+    if sys.platform=="win32":
+        from ctypes import wintypes as w
+        class MonitorInfo(ctypes.Structure):
+            _fields_=[("cbSize",w.DWORD),("rcMonitor",w.RECT),("rcWork",w.RECT),("dwFlags",w.DWORD)]
+        u=ctypes.windll.user32
+        u.MonitorFromPoint.argtypes=[w.POINT,w.DWORD];u.MonitorFromPoint.restype=w.HMONITOR
+        u.GetMonitorInfoW.argtypes=[w.HMONITOR,ctypes.POINTER(MonitorInfo)];u.GetMonitorInfoW.restype=w.BOOL
+        handle=u.MonitorFromPoint(w.POINT(x,y),2)
+        info=MonitorInfo();info.cbSize=ctypes.sizeof(info)
+        if handle and u.GetMonitorInfoW(handle,ctypes.byref(info)):
+            q=info.rcWork
+            return q.left,q.top,q.right,q.bottom
+        # Fall back to the actual monitor bounds, never the primary monitor.
+        from overlay_window import monitor_rects
+        for l,t,r,b in monitor_rects():
+            if l<=x<r and t<=y<b:return l,t,r,b
+    l=widget.winfo_vrootx();t=widget.winfo_vrooty()
+    return l,t,l+widget.winfo_vrootwidth(),t+widget.winfo_vrootheight()
 
 
 class HoverTip:
     """Delayed tooltip, no focus or input grab; safely cancelled on destruction."""
     def __init__(self,widget):
-        self.widget=widget;self.text="";self.timer=None;self.popup=None
+        self.widget=widget;self.text="";self.timer=None;self.popup=None;self.keyboard=False
         widget.bind("<Enter>",self.enter,add="+")
         widget.bind("<Leave>",self.leave,add="+")
         widget.bind("<FocusIn>",self.enter,add="+")
@@ -17,21 +61,40 @@ class HoverTip:
         widget.bind("<Destroy>",self.leave,add="+")
     def enter(self,event=None):
         self.leave()
+        self.keyboard=event is not None and event.type==tk.EventType.FocusIn
         if self.text:self.timer=self.widget.after(350,self.show)
     def show(self):
         self.timer=None
         if not self.text or not self.widget.winfo_ismapped():return
         top=tk.Toplevel(self.widget);top.withdraw();top.overrideredirect(True)
-        top.attributes("-topmost",True)
-        label=tk.Label(top,text=self.text,justify="left",wraplength=300,bg=theme.FIELD,fg=theme.TEXT,padx=10,pady=8,bd=0)
-        label.pack()
-        top.update_idletasks()
-        x=self.widget.winfo_rootx()+self.widget.winfo_width()-10
-        y=self.widget.winfo_rooty()+self.widget.winfo_height()+4
-        x=min(x,self.widget.winfo_screenwidth()-top.winfo_reqwidth()-8)
-        y=min(y,self.widget.winfo_screenheight()-top.winfo_reqheight()-8)
-        top.geometry(f"+{max(0,x)}+{max(0,y)}");top.deiconify()
         self.popup=top
+        try:
+            top.attributes("-topmost",True)
+            if sys.platform=="win32":top.attributes("-transparentcolor",KEY)
+            label=tk.Label(top,text=self.text,justify="left",wraplength=300,bg=theme.FIELD,fg=theme.TEXT,padx=10,pady=8,bd=0)
+            label.pack()
+            top.update_idletasks()
+            if self.keyboard:
+                x=self.widget.winfo_rootx()+self.widget.winfo_width()//2
+                y=self.widget.winfo_rooty()+self.widget.winfo_height()//2
+            else:
+                x,y=self.widget.winfo_pointerxy()
+            w,h=top.winfo_reqwidth(),top.winfo_reqheight()
+            px,py=tooltip_position((x,y),(w,h),cursor_workarea(self.widget,x,y))
+            if sys.platform=="win32":
+                # Tk's negative geometry offsets are relative to the primary
+                # display's far edge, not absolute virtual-desktop coordinates.
+                top.geometry(f"{w}x{h}");top.update_idletasks()
+                u,hwnd=native_window(top)
+                u.SetWindowPos(hwnd,None,px,py,w,h,0x0010|0x0004)
+                top.deiconify();top.update_idletasks()
+                u,hwnd=native_window(top)
+                if not u.SetWindowPos(hwnd,ctypes.c_void_p(-1),px,py,w,h,0x0010|0x0040):
+                    raise OSError("Could not position tooltip")
+            else:
+                top.geometry(f"{w}x{h}{px:+d}{py:+d}");top.deiconify()
+        except (OSError,tk.TclError):
+            self.leave()
     def leave(self,event=None):
         if self.timer is not None:
             try:self.widget.after_cancel(self.timer)
@@ -59,6 +122,7 @@ class JournalPanel(ttk.Frame):
         self.info=tk.StringVar()
         ttk.Label(self,textvariable=self.info,style="SurfaceMuted.TLabel",wraplength=320,justify="left").pack(anchor="w",fill="x",pady=(5,12))
         self.rows=[]
+        self.links=[""]*4
         for i in range(4):
             line=ttk.Frame(self,style="Surface.TFrame");line.pack(fill="x",pady=(0,6))
             icon=tk.Label(line,text="·",bg=theme.FIELD,fg=theme.MUTED,width=4,font=("Segoe UI Semibold",10),pady=4,takefocus=1)
@@ -71,10 +135,22 @@ class JournalPanel(ttk.Frame):
             detail.pack(fill="x")
             nick_tip=HoverTip(nick)
             self.rows.append((icon,nick,detail,tip,nick_tip))
+            for target in (icon,nick,detail):
+                target.bind("<Button-1>",lambda e,index=i:self.open_stream(index),add="+")
+                target.bind("<Return>",lambda e,index=i:self.open_stream(index),add="+")
+                target.bind("<space>",lambda e,index=i:self.open_stream(index),add="+")
             if i<3:tk.Frame(self,bg=theme.LINE,height=1).pack(fill="x",pady=(0,5))
         self.footer=tk.StringVar()
         ttk.Label(self,textvariable=self.footer,style="SurfaceMuted.TLabel",wraplength=320,justify="left").pack(anchor="w",fill="x",pady=(8,0))
         self.signature=None
+
+    def open_stream(self,index):
+        url=self.links[index]
+        if url:
+            self.rows[index][3].leave();self.rows[index][4].leave()
+            webbrowser.open(url,new=2)
+            return "break"
+        return None
 
     def render(self,journal):
         tr=self.tr
@@ -116,26 +192,32 @@ class JournalPanel(ttk.Frame):
         }
         for i,(icon,nick,detail,tip,nick_tip) in enumerate(self.rows):
             if i>=len(journal.rows):
-                icon.configure(text="·",fg=theme.MUTED,bg=theme.FIELD)
-                nick.configure(text="—",fg=theme.MUTED);detail.configure(text="")
+                self.links[i]=""
+                icon.configure(text="·",fg=theme.MUTED,bg=theme.FIELD,cursor="")
+                nick.configure(text="—",fg=theme.MUTED,cursor="");detail.configure(text="",fg=theme.MUTED,cursor="",font=("Segoe UI",9),takefocus=0)
                 tip.text="";nick_tip.text=""
                 continue
             item=journal.rows[i]
             glyph,color,meaning=states.get(item.state,states["unknown"])
+            url=stream_url(item.state,item.channel);self.links[i]=url
+            cursor="hand2" if url else ""
             # Keep the prior result visible while a background refresh is running.
-            icon.configure(text=glyph,fg=color,bg=theme.MISSING_BG if item.state.startswith("live") else theme.FIELD)
+            icon.configure(text=glyph,fg=color,bg=theme.MISSING_BG if item.state.startswith("live") else theme.FIELD,cursor=cursor)
             shown=item.nickname if len(item.nickname)<=24 else item.nickname[:23]+"…"
-            nick.configure(text=shown+(f" ({item.meetings})" if item.meetings is not None else ""),fg=theme.TEXT)
-            detail.configure(text=("@"+item.channel) if item.channel else item.character.title())
+            nick.configure(text=shown+(f" ({item.meetings})" if item.meetings is not None else ""),fg=theme.TEXT,cursor=cursor)
+            detail.configure(text=("@"+item.channel+(" ↗" if url else "")) if item.channel else item.character.title(),
+                             fg=LINK_COLOR if url else theme.MUTED,cursor=cursor,takefocus=1 if url else 0,
+                             font=("Segoe UI",9,"underline") if url else ("Segoe UI",9))
             parts=[meaning]
             if item.refreshing:parts.append(tr("Обновляется…","Refreshing…"))
             if item.channel:parts.append("@"+item.channel)
+            if url:parts.append(tr("Нажми, чтобы открыть трансляцию","Click to open stream"))
             if item.meetings is not None:parts.append(tr("Прошлых матчей: ","Previous matches: ")+str(item.meetings))
             if item.state not in ("anonymous","self","ambiguous_ocr"):
                 parts.append(tr("Варианты: ","Variants: ")+(", ".join(candidates(item.nickname)) or "—"))
             parts.append(tr("Уверенность OCR: ","OCR confidence: ")+f"{item.confidence:.0%}")
             if item.checked_at:parts.append(tr("Проверено: ","Checked: ")+moment(item.checked_at))
-            tip.text="\n".join(parts);nick_tip.text=item.nickname+"\n"+meaning
+            tip.text="\n".join(parts);nick_tip.text=item.nickname+"\n"+meaning+(("\n"+tr("Открыть трансляцию","Open stream")) if url else "")
         bits=[]
         if journal.attempted_at:bits.append(tr("Кадр ","Frame ")+moment(journal.attempted_at))
         if journal.scan_count:bits.append(tr("кадров лобби: ","lobby frames: ")+str(journal.scan_count))

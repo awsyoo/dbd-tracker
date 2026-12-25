@@ -74,6 +74,24 @@ class UpdateTests(unittest.TestCase):
         response.json.return_value={"tag_name":tag,**kwargs}
         return Mock(return_value=response)
 
+    def test_gui_teardown_closes_overlays_before_destroy(self):
+        import threading
+        import tkinter as tk
+        root=Mock();stop=threading.Event()
+        trace=[]
+        root.destroy.side_effect=lambda:trace.append("destroy")
+        def close_first():
+            self.assertTrue(stop.is_set())
+            trace.append("close first")
+        def close_gone():
+            trace.append("close gone")
+            raise tk.TclError("application has been destroyed")
+        first=Mock();first.close.side_effect=close_first
+        gone=Mock();gone.close.side_effect=close_gone
+        last=Mock();last.close.side_effect=lambda:trace.append("close last")
+        tracker.shutdown_gui(root,stop,(first,gone,last))
+        self.assertEqual(trace,["close first","close gone","close last","destroy"])
+
     def test_stable_newer_versions_only(self):
         for tag,expected in [("v0.4.1","v0.4.1"),("v0.10.0","v0.10.0"),("v0.4.0",None),("v0.3.9",None)]:
             get=self.response(tag)
