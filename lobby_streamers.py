@@ -11,7 +11,7 @@ import time
 import unicodedata
 
 from map_overlay import atomic_bytes
-from streamer_journal import LobbyJournal, Observation
+from streamer_journal import LobbyJournal, Observation, LobbyMembership
 from twitch_api import DEFAULT_CLIENT_ID, TwitchClient, Resolver, AuthRequired, TwitchError, CLIENT, candidates
 
 
@@ -122,6 +122,7 @@ def pair_labels(lines, catalog, my_nick="", audit=None):
 
 def lobby_controls(lines):
     keys = {key(s) for s in lines}
+    if keys & {"play","играть","поискигры","searchingformatch"}:return False
     ready = any(x in {"ready","unready","cancel","notready","готов","готово","неготов","отмена","отменить"} for x in keys)
     back = any(x in {"back","backesc","назад","назадesc","esc"} for x in keys)
     return ready and back
@@ -189,6 +190,9 @@ class LobbyOCR:
 
     def scan(self, image, catalog, my_nick, audit=None):
         self.gate_reason="killer_emblem"
+        ready=self.read_control(image,(.74,.88,.91,.97))
+        if key(ready) in {"play","играть","поискигры","searchingformatch"}:
+            self.gate_reason="main_menu";return False,[]
         if not killer_button(image):
             # Public matchmaking uses a gray emblem when the countdown is
             # active. The visible killer name under Ready is an independent,
@@ -197,11 +201,15 @@ class LobbyOCR:
             if key(role) not in catalog.killers:
                 return False,[]
         # Controls are independently sampled. No search outside an identified lobby.
-        quick=[self.read_control(image,(.045,.928,.115,.965)),
-               self.read_control(image,(.74,.88,.91,.97))]
+        quick=[self.read_control(image,(.045,.928,.115,.965)),ready]
+        if any(key(x) in {"play","играть","поискигры","searchingformatch"} for x in quick):
+            self.gate_reason="main_menu";return False,[]
         if not lobby_controls(quick):
             controls=self.read_zone(image,(.0,.90,.17,.99),scale=1.5)+self.read_zone(image,(.74,.88,.91,.97),scale=1.5)
-            if not lobby_controls([line.text for line in controls if line.confidence>=.65]):
+            control_text=[line.text for line in controls if line.confidence>=.65]
+            if any(key(x) in {"play","играть","поискигры","searchingformatch"} for x in control_text):
+                self.gate_reason="main_menu";return False,[]
+            if not lobby_controls(control_text):
                 self.gate_reason="lobby_controls"
                 return False,[]
         self.gate_reason="lobby"
@@ -259,7 +267,7 @@ class Settings:
 
 
 class StreamerController:
-    def __init__(self, root, home, find_window, blocked, catalog, my_nick):
+    def __init__(self, root, home, find_window, blocked, catalog, my_nick, encounter_counts=lambda names:{}):
         self.root=root
         self.home=Path(home)/"overlays"
         self.path=self.home/"streamers.json"
@@ -270,6 +278,9 @@ class StreamerController:
         self.blocked=blocked
         self.presence=Presence()
         self.journal=LobbyJournal()
+        self.members=LobbyMembership()
+        self.encounter_counts=encounter_counts
+        self.gate_misses=0
         self.positions={}
         self.generation=0
         self.messages=queue.Queue()
@@ -287,10 +298,7 @@ class StreamerController:
         self.suspended=False
         self.last_scan=0
         self.last_frame=0
-        self.last_request=0
         self.retry_at=0
-        self.last_names=()
-        self.statuses={}
         self.game=None
         self.status="disabled"
         self.window=None
@@ -302,14 +310,13 @@ class StreamerController:
             try:listener()
             except Exception:self.listeners.remove(listener)
 
-    def clear(self,reason="paused"):
+    def clear(self,reason="paused",preserve=False):
         self.journal.freeze(reason)
         self.positions={}
         self.generation+=1
         self.presence=Presence()
-        self.statuses={}
-        self.last_names=()
-        self.last_request=0
+        if preserve:self.members.interrupt()
+        else:self.members.reset();self.gate_misses=0
         self.last_frame=0
         self.lobby=False
         if self.window:self.window.hide()
@@ -405,7 +412,7 @@ class StreamerController:
 
     def toggle_visibility(self):
         self.suspended=not self.suspended
-        self.clear()
+        self.clear(preserve=True)
 
     def close(self):
         self.closed=True;self.cancel.set()
@@ -429,16 +436,20 @@ class StreamerController:
             self.messages.put(("scan",generation,lobby,players,audit,self.ocr.gate_reason))
         except Exception:self.messages.put(("scan_error",generation))
 
-    def _lookup(self,generation,names,resolver):
+    def _lookup(self,generation,batch,resolver):
+        names=tuple(batch)
         try:
             from public_twitch import PublicResolver
             args={"cancelled":lambda:self.closed or generation!=self.generation or self.blocked()} if isinstance(resolver,PublicResolver) else {}
+            if self.closed or generation!=self.generation or not self.lobby or self.blocked() or self.find_window()!=self.game:
+                self.messages.put(("aborted",generation,batch));return
+            resolver.forget(names)
             result=resolver.check(names,time.monotonic(),**args)
             diagnostics=dict(getattr(resolver,"diagnostics",{}))
-            self.messages.put(("lookup",generation,names,result,getattr(resolver,"status","connected"),diagnostics))
-        except AuthRequired:self.messages.put(("error",generation,"connect",30))
-        except TwitchError as exc:self.messages.put(("error",generation,"network_error",exc.retry))
-        except Exception:self.messages.put(("error",generation,"network_error",15))
+            self.messages.put(("lookup",generation,batch,result,getattr(resolver,"status","connected"),diagnostics))
+        except AuthRequired:self.messages.put(("error",generation,batch,"connect",30))
+        except TwitchError as exc:self.messages.put(("error",generation,batch,"network_error",exc.retry))
+        except Exception:self.messages.put(("error",generation,batch,"network_error",15))
 
     def tick(self):
         self.timer=None
@@ -457,69 +468,89 @@ class StreamerController:
                 if args[0]!=self.generation:continue
                 if kind=="scan":
                     _,lobby,players,audit,reason=args
-                    if self.lobby and not lobby:
-                        self.clear(reason)
-                    self.lobby=lobby
                     self.last_frame=now
-                    self.presence.update(self.lobby,players)
+                    self.lobby=lobby
+                    self.presence.update(lobby,players)
                     if lobby:
+                        self.gate_misses=0
+                        self.members.update((p.nickname for p in players),self.presence.visible)
                         self.journal.scan(audit,self.presence.visible)
+                        count_names={o.nickname for o in audit if o.state in ("candidate","unsupported")
+                                     and o.nickname not in self.members.meetings}
+                        if count_names:
+                            try:self.members.meetings.update(self.encounter_counts(count_names))
+                            except Exception:pass
+                        self.members.apply(self.journal)
                         self.positions={o.nickname:Player(o.character,o.nickname,o.box) for o in audit if o.box}
+                        # A first, isolated visual match must not issue network calls.
+                        if self.status in ("waiting","ocr_error","disabled"):self.status="lobby"
                     else:
+                        self.gate_misses+=1
+                        if reason=="main_menu" or self.gate_misses>=3:
+                            self.clear(reason)
+                            self.last_frame=now
                         self.journal.freeze(reason,observed=True);self.positions={}
-                    self.statuses={n:v for n,v in self.statuses.items() if n in self.presence.visible}
-                    if not self.lobby:
                         self.status="waiting"
-                    elif self.status in ("waiting","ocr_error","disabled"):
-                        self.status="lobby"
                 elif kind=="scan_error":
-                    self.presence.update(False,[]);self.statuses={};self.lobby=False
+                    self.presence.update(False,[]);self.lobby=False
                     self.journal.freeze("ocr_error",observed=True);self.positions={}
                     self.status="ocr_error"
                 elif kind=="lookup":
-                    _,names,result,status,diagnostics=args
-                    self.statuses={n:v for n,v in result.items() if n in self.presence.visible}
-                    current=set(names)&set(self.presence.visible)
-                    self.journal.finished(current,diagnostics)
+                    _,batch,result,status,diagnostics=args
+                    self.members.finished(batch,diagnostics)
+                    if self.journal.active:self.members.apply(self.journal)
                     self.status=status
+                elif kind=="aborted":
+                    _,batch=args
+                    for n,t in batch.items():
+                        if self.members.inflight.get(n)==t:self.members.inflight.pop(n,None)
+                    if self.journal.active:self.members.apply(self.journal)
                 elif kind=="probe":
                     _,self.status=args
                 elif kind=="error":
-                    _,status,retry=args
-                    self.statuses={};self.status=status;self.retry_at=now+retry
-                    names=set(self.last_names)&set(self.presence.visible)
-                    self.journal.finished(names,{n:("error","") for n in names})
+                    _,batch,status,retry=args
+                    self.status=status;self.retry_at=now+retry
+                    self.members.finished(batch,{n:("error","") for n in batch})
+                    if self.journal.active:self.members.apply(self.journal)
                 self.notify()
             active=self.settings.enabled and not self.suspended and not self.blocked() and sys.platform=="win32"
             game=self.find_window() if active else None
             if game!=self.game:
-                self.clear("paused" if not game else "waiting");self.game=game;self.notify()
+                self.clear("paused" if not game else "waiting",preserve=True);self.game=game;self.notify()
             if game:
                 if now-self.last_frame>6:
-                    if self.presence.previous or self.statuses:self.clear("stale");self.notify()
-                if now-self.last_scan>=1.0 and (self.scan_worker is None or not self.scan_worker.is_alive()):
+                    if self.lobby:self.clear("stale",preserve=True);self.notify()
+                if now-self.last_scan>=(1.0 if self.lobby else 3.0) and (self.scan_worker is None or not self.scan_worker.is_alive()):
                     self.last_scan=now
                     self.scan_worker=threading.Thread(target=self._scan,args=(self.generation,game,self.settings.language),daemon=True)
                     self.scan_worker.start()
-                names=tuple(sorted(self.presence.visible))
-                if not names:self.last_names=()
+                batch=self.members.pending(self.presence.visible) if self.lobby else {}
                 auth_busy=self.auth_worker and self.auth_worker.is_alive()
-                if names and not auth_busy and now>=self.retry_at and (names!=self.last_names or now-self.last_request>=10) and (self.network_worker is None or not self.network_worker.is_alive()):
-                    self.last_names=names;self.last_request=now
+                if batch and not auth_busy and now>=self.retry_at and (self.network_worker is None or not self.network_worker.is_alive()):
+                    self.members.started(batch)
+                    self.journal.request_count+=1
+                    self.members.apply(self.journal);self.notify()
                     try:
                         resolver=self._selected_resolver()
-                        self.journal.started(names);self.notify()
-                        self.network_worker=threading.Thread(target=self._lookup,args=(self.generation,names,resolver),daemon=True)
+                        self.network_worker=threading.Thread(target=self._lookup,args=(self.generation,batch,resolver),daemon=True)
                         self.network_worker.start()
                     except AuthRequired:
                         self.status="client_id";self.retry_at=now+30
-                        self.journal.started(names)
-                        self.journal.finished(names,{n:("error","") for n in names});self.notify()
+                        self.members.finished(batch,{n:("error","") for n in batch})
+                        self.members.apply(self.journal);self.notify()
                 if self.journal.active and self.positions:
                     from streamer_window import StreamerWindow
                     if self.window is None:self.window=StreamerWindow(self.root)
                     indicators={row.nickname:(row.state,row.channel) for row in self.journal.rows}
-                    self.window.show(game.bbox,self.positions,indicators,self.settings.show_offline)
+                    try:
+                        count=self.window.show(game.bbox,self.positions,indicators,self.settings.show_offline,
+                                         {r.nickname:r.meetings for r in self.journal.rows})
+                        if self.journal.overlay_error or count!=self.journal.overlay_count:
+                            self.journal.overlay_error=False;self.journal.overlay_count=count;self.notify()
+                    except (OSError,RuntimeError):
+                        self.window.hide()
+                        if not self.journal.overlay_error:
+                            self.journal.overlay_error=True;self.journal.overlay_count=0;self.notify()
                 elif self.window:self.window.hide()
             elif self.window:self.window.hide()
         except Exception:

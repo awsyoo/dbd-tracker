@@ -10,7 +10,7 @@ screenshots. Matching channels are not verified player identities.
 1. Open **Overlays → Streamers** and select **DecAPI · no sign-in** (default).
 2. Select **Test connection** to look up the public TwitchDev channel, then
    enable detection. No Twitch account, tokens or registration required.
-3. Enter a killer lobby. A spinner denotes a pending check, × no channel found, gray TV offline,
+3. Enter a killer lobby. A spinner denotes a pending check, × no channel found, gray dash offline,
    red TV live and red TV~ cached live. A question mark indicates uncertainty, not a verified identity.
 
 DecAPI caches uptime for up to five minutes, so this mode cannot guarantee an
@@ -52,8 +52,10 @@ the lookup sends recognized non-anonymous nickname variants to Twitch. No lobby
 identities or stream metadata are persisted. OAuth credentials are kept in
 Windows Credential Manager. Disconnect removes local credentials.
 
-Official Twitch status is checked about every 10 seconds; new names are checked as soon
-as recognition stabilizes. API outages and limits clear status and back off.
+Each name is checked once per continuous lobby visit. New names are checked as soon
+as recognition stabilizes; three missed lobby frames confirm departure. A new visit
+requests a fresh lookup, subject to provider limits. The status is the result at lookup time,
+not a continuous live monitor.
 A question mark indicates an unadvertised or ambiguous channel match.
 Channel status may be delayed by the Twitch service itself.
 
@@ -62,7 +64,7 @@ Channel status may be delayed by the Twitch service itself.
 1. Открой **Оверлеи → Стримеры**, оставь DecAPI (по умолчанию).
 2. Нажми «Проверить подключение», затем включи определение стримеров.
 3. Войди в лобби убийцы. Индикатор ожидания появляется сразу после распознавания.
-   × означает, что канал не найден; серый TV — офлайн, красный TV — эфир,
+   × означает, что канал не найден; серый прочерк — офлайн, красный TV — эфир,
    красный TV~ — эфир по кэшированным данным. Анонимы помечаются отдельно.
    Статус может запаздывать до пяти минут, а первый сетевой поиск занимает
    несколько секунд. Знак вопроса обозначает неопределённость.
@@ -102,3 +104,8 @@ in memory when switching away from the game; no lobby logs are saved to disk.
 Журнал лобби показывает распознанные ники, этап проверки, подсказки, время кадра
 и причину ожидания. При переключении из игры последний снимок журнала остаётся
 в памяти, на диск данные не записываются.
+
+Начиная с 0.8.3 сетевой запрос выполняется один раз за непрерывное присутствие в лобби.
+Три пропущенных кадра подтверждают выход игрока; остальные ники повторно не проверяются.
+Число в скобках обозначает количество ранее сохранённых матчей с таким ником, независимо
+от роли. Статус эфира фиксируется на момент проверки, а DecAPI может дополнительно кэшировать его.

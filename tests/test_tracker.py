@@ -87,6 +87,7 @@ class HistoryTests(unittest.TestCase):
             self.assertNotIn("Lara Croft",players)
             self.assertNotIn("NotApproved",players)
             self.assertEqual(players["TestPeer"][1:3],[2,"Друг, Враг"])
+            self.assertEqual(s.encounter_counts({"testpeer","Lara Croft","NotApproved","missing"}),{"testpeer":2,"Lara Croft":0,"NotApproved":0,"missing":0})
             self.assertEqual(tabs["Моя статистика"][8][1],1)
             self.assertEqual(tabs["Моя статистика"][8][8],.5)
             with closing(sqlite3.connect(s.path)) as db, db:

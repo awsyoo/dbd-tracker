@@ -221,6 +221,12 @@ class Resolver:
         self.rate_until = 0
         self.diagnostics = {}
 
+    def forget(self,nicknames):
+        for name in nicknames:
+            for login in candidates(name):
+                entry=self.accounts.pop(login,None)
+                if entry and entry[1]:self.streams.pop(entry[1]["id"],None)
+
     def check(self, nicknames, now):
         self.diagnostics = {}
         if now < self.rate_until:

@@ -78,12 +78,13 @@ class JournalPanel(ttk.Frame):
 
     def render(self,journal):
         tr=self.tr
-        signature=(journal.rows,journal.active,journal.reason,journal.captured_at,journal.attempted_at,journal.scan_count)
+        signature=(journal.rows,journal.active,journal.reason,journal.captured_at,journal.attempted_at,journal.scan_count,journal.request_count,journal.overlay_error,journal.overlay_count)
         if signature==self.signature:return
         self.signature=signature
         self.count.set(f"{len(journal.rows)}/4")
         reasons={
             "waiting":tr("Ожидание окна игры","Waiting for game window"),
+            "main_menu":tr("Главный экран · ожидание лобби","Main screen · waiting for lobby"),
             "paused":tr("Пауза · последний снимок сохранён","Paused · last snapshot retained"),
             "killer_emblem":tr("Не распознан признак лобби убийцы","Killer lobby marker not recognized"),
             "lobby_controls":tr("Не распознаны кнопки лобби","Lobby controls not recognized"),
@@ -92,12 +93,12 @@ class JournalPanel(ttk.Frame):
             "ocr_error":tr("Ошибка распознавания","OCR error"),
             "stale":tr("Снимок устарел · проверка приостановлена","Capture stale · detection paused"),
         }
-        self.info.set(reasons.get(journal.reason,journal.reason))
+        self.info.set(reasons.get(journal.reason,journal.reason)+(tr("\nОшибка вывода индикаторов Windows","\nWindows badge display error") if journal.overlay_error else ""))
         states={
             "recognizing":("◌",theme.MUTED,tr("Подпись распознана · ждём подтверждения","Label found · confirming")),
             "queued":("◌",theme.MUTED,tr("Ник подтверждён · ожидание запроса","Name confirmed · queued")),
             "checking":("◷",theme.UNCERTAIN_TEXT,tr("Выполняется запрос Twitch","Twitch lookup in progress")),
-            "offline":("TV",theme.MUTED,tr("Канал найден · не в эфире","Channel found · offline")),
+            "offline":("–",theme.MUTED,tr("Канал найден · не в эфире","Channel found · offline")),
             "live":("TV",theme.MISSING_TEXT,tr("Канал найден · в эфире","Channel found · live")),
             "live_dbd":("TV",theme.MISSING_TEXT,tr("В эфире · Dead by Daylight","Live · Dead by Daylight")),
             "live_cached":("TV~",theme.MISSING_TEXT,tr("Эфир по кэшированным данным DecAPI (до 5 минут)","Cached DecAPI live status (up to 5 minutes)")),
@@ -124,11 +125,12 @@ class JournalPanel(ttk.Frame):
             # Keep the prior result visible while a background refresh is running.
             icon.configure(text=glyph,fg=color,bg=theme.MISSING_BG if item.state.startswith("live") else theme.FIELD)
             shown=item.nickname if len(item.nickname)<=24 else item.nickname[:23]+"…"
-            nick.configure(text=shown,fg=theme.TEXT)
+            nick.configure(text=shown+(f" ({item.meetings})" if item.meetings is not None else ""),fg=theme.TEXT)
             detail.configure(text=("@"+item.channel) if item.channel else item.character.title())
             parts=[meaning]
             if item.refreshing:parts.append(tr("Обновляется…","Refreshing…"))
             if item.channel:parts.append("@"+item.channel)
+            if item.meetings is not None:parts.append(tr("Прошлых матчей: ","Previous matches: ")+str(item.meetings))
             if item.state not in ("anonymous","self","ambiguous_ocr"):
                 parts.append(tr("Варианты: ","Variants: ")+(", ".join(candidates(item.nickname)) or "—"))
             parts.append(tr("Уверенность OCR: ","OCR confidence: ")+f"{item.confidence:.0%}")
@@ -136,6 +138,8 @@ class JournalPanel(ttk.Frame):
             tip.text="\n".join(parts);nick_tip.text=item.nickname+"\n"+meaning
         bits=[]
         if journal.attempted_at:bits.append(tr("Кадр ","Frame ")+moment(journal.attempted_at))
-        if journal.scan_count:bits.append(tr("проверок: ","scans: ")+str(journal.scan_count))
+        if journal.scan_count:bits.append(tr("кадров лобби: ","lobby frames: ")+str(journal.scan_count))
+        bits.append(tr("запросов Twitch (пакетов): ","Twitch lookup batches: ")+str(journal.request_count))
+        if journal.active:bits.append(tr("индикаторов: ","badges: ")+str(journal.overlay_count))
         if journal.captured_at and not journal.active:bits.append(tr("снимок ","snapshot ")+moment(journal.captured_at))
         self.footer.set(" · ".join(bits) if bits else tr("Данных пока нет","No observations yet"))

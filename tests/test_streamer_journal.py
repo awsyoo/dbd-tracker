@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 from unittest.mock import Mock, patch
 from lobby_streamers import Characters, LobbyOCR, Line
-from streamer_journal import LobbyJournal, Observation
+from streamer_journal import LobbyJournal, Observation, LobbyMembership
 from twitch_api import candidates
 
 CAT=Characters(json.loads((Path(__file__).resolve().parents[1]/"assets"/"characters.json").read_text(encoding="utf-8")))
@@ -18,7 +18,7 @@ def labels(character,nickname,x=.4,y=.42):
 class PublicLobbyTests(unittest.TestCase):
     def test_gray_killer_emblem_with_visible_killer_name(self):
         ocr=LobbyOCR.__new__(LobbyOCR)
-        ocr.read_control=Mock(side_effect=["THE SPIRIT","BACK","READY"])
+        ocr.read_control=Mock(side_effect=["READY","THE SPIRIT","BACK"])
         ocr.read_zone=Mock(return_value=labels("DWIGHT FAIRFIELD","Dwight Fairfield",.39,.36)+
              labels("YUI KIMURA","PlayerTTV",.36,.45)+
              labels("RENATO LYRA","25*",.47,.38)+
@@ -31,6 +31,15 @@ class PublicLobbyTests(unittest.TestCase):
         self.assertEqual([p.state for p in audit],["anonymous","candidate","candidate","anonymous"])
         self.assertEqual(candidates("25*"),("25",))
         ocr.read_zone.assert_called_once()
+
+    def test_play_menu_never_scans_names(self):
+        ocr=LobbyOCR.__new__(LobbyOCR)
+        ocr.read_control=Mock(return_value="PLAY")
+        ocr.read_zone=Mock()
+        with patch("lobby_streamers.killer_button",return_value=True):
+            self.assertEqual(ocr.scan(None,CAT,""),(False,[]))
+        self.assertEqual(ocr.gate_reason,"main_menu")
+        ocr.read_zone.assert_not_called()
 
     def test_role_gate_does_not_scan_names_in_survivor_lobby(self):
         ocr=LobbyOCR.__new__(LobbyOCR)
@@ -83,6 +92,42 @@ class JournalTests(unittest.TestCase):
             self.j.freeze()
 
 
+class MembershipTests(unittest.TestCase):
+    def test_no_recheck_on_new_player_or_time(self):
+        m=LobbyMembership()
+        m.update(["one"],["one"])
+        batch=m.pending(["one"]);m.started(batch);m.finished(batch,{"one":("offline","one")},1)
+        for _ in range(30):
+            m.update(["one"],["one"])
+            self.assertEqual(m.pending(["one"]),{})
+        m.update(["one","two"],["one","two"])
+        self.assertEqual(set(m.pending(["one","two"])),{"two"})
+        m.interrupt()
+        self.assertEqual(set(m.pending(["one","two"])),{"two"})
+
+    def test_departure_and_rejoin_rejects_late_result(self):
+        m=LobbyMembership();m.update(["one"],["one"])
+        old=m.pending(["one"]);m.started(old)
+        for _ in range(2):m.update([],[])
+        m.update(["one"],["one"])
+        self.assertEqual(m.pending(["one"]),{})
+        for _ in range(3):m.update([],[])
+        m.update(["one"],["one"])
+        new=m.pending(["one"]);m.started(new)
+        self.assertNotEqual(old,new)
+        m.finished(old,{"one":("live","one")},2)
+        self.assertNotIn("one",m.results)
+        m.finished(new,{"one":("offline","one")},3)
+        self.assertEqual(m.results["one"],("offline","one",3))
+
+    def test_cached_status_and_count_restored_after_focus(self):
+        m=LobbyMembership();m.update(["one"],["one"])
+        batch=m.pending(["one"]);m.started(batch);m.finished(batch,{"one":("offline","one")},1)
+        m.meetings["one"]=3;m.interrupt()
+        j=LobbyJournal();j.scan([Observation("one","YUI KIMURA","candidate",.9)],{},2)
+        m.apply(j)
+        self.assertEqual((j.rows[0].state,j.rows[0].meetings),("offline",3))
+
 @unittest.skipUnless(sys.platform=="win32" or os.environ.get("DISPLAY"),"Native Tk display required")
 class OverlayUI(unittest.TestCase):
     def test_tabs_and_journal(self):
@@ -109,4 +154,11 @@ class OverlayUI(unittest.TestCase):
             self.assertEqual(panel.count.get(),"1/4")
             tabs.show("maps");tabs.show("streamers")
             self.assertIs(panel.master,tabs.pages["streamers"])
+            from streamer_window import Badge
+            badge=Badge(root)
+            badge.show("TV (2)","#ad2439",100,100,500)
+            root.update_idletasks()
+            self.assertTrue(badge.visible)
+            self.assertTrue(badge.win.winfo_viewable())
+            badge.destroy()
         finally:root.destroy()

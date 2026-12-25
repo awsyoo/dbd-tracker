@@ -21,6 +21,7 @@ class JournalRow:
     channel: str=""
     checked_at: float=0
     refreshing: bool=False
+    meetings: int | None=None
 
 
 class LobbyJournal:
@@ -31,6 +32,9 @@ class LobbyJournal:
         self.captured_at=0
         self.scan_count=0
         self.attempted_at=0
+        self.request_count=0
+        self.overlay_error=False
+        self.overlay_count=0
 
     def scan(self,observations,confirmed,now=None):
         now=time.time() if now is None else now
@@ -72,8 +76,69 @@ class LobbyJournal:
 
     def freeze(self,reason="paused",observed=False):
         if observed:
-            self.attempted_at=time.time();self.scan_count+=1
+            self.attempted_at=time.time()
         self.rows=tuple(replace(row,state="interrupted",refreshing=False) if row.state in ("queued","checking","recognizing")
                         else replace(row,refreshing=False) for row in self.rows)
         self.active=False
+        self.overlay_count=0
         self.reason=reason
+
+
+class LobbyMembership:
+    """One lookup per stable visible visit; tolerate two missed OCR frames."""
+    def __init__(self):
+        self.sequence=0
+        self.visits={}
+        self.misses={}
+        self.results={}
+        self.inflight={}
+        self.meetings={}
+
+    def reset(self):
+        self.visits.clear();self.misses.clear();self.results.clear()
+        self.inflight.clear();self.meetings.clear()
+
+    def interrupt(self):
+        self.inflight.clear()
+
+    def update(self, current, confirmed):
+        current=set(current)
+        for name in list(self.visits):
+            self.misses[name]=0 if name in current else self.misses[name]+1
+            if self.misses[name]>=3:
+                self.visits.pop(name);self.misses.pop(name)
+                self.results.pop(name,None);self.inflight.pop(name,None);self.meetings.pop(name,None)
+        for name in confirmed:
+            if name not in self.visits:
+                self.sequence+=1
+                self.visits[name]=self.sequence;self.misses[name]=0
+
+    def pending(self, confirmed):
+        return {n:self.visits[n] for n in confirmed if n in self.visits and n not in self.results and n not in self.inflight}
+
+    def started(self,batch):
+        self.inflight.update(batch)
+
+    def finished(self,batch,outcomes,now=None):
+        now=time.time() if now is None else now
+        for name,token in batch.items():
+            if self.visits.get(name)==token and self.inflight.get(name)==token:
+                state,channel=outcomes.get(name,("unknown",""))
+                self.results[name]=(state,channel,now)
+                self.inflight.pop(name,None)
+
+    def apply(self,journal):
+        rows=[]
+        for row in journal.rows:
+            n=row.nickname
+            if row.state in ("anonymous","self","unsupported","ambiguous_ocr"):
+                rows.append(replace(row,meetings=self.meetings.get(n) if row.state=="unsupported" else None));continue
+            if n in self.results:
+                state,channel,checked=self.results[n]
+                row=replace(row,state=state,channel=channel,checked_at=checked,refreshing=False)
+            elif n in self.inflight:
+                row=replace(row,state="checking",refreshing=False)
+            elif n in self.visits:
+                row=replace(row,state="queued",refreshing=False)
+            rows.append(replace(row,meetings=self.meetings.get(n)))
+        journal.rows=tuple(rows)

@@ -26,7 +26,7 @@ from localization import EN, language_of, translate
 import desktop_theme as theme
 from scripts.update_app import latest_release, validate_checkout
 
-VERSION = "0.8.2"
+VERSION = "0.8.3"
 ROOT = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
 
 def choose_home(root=ROOT):
@@ -1923,6 +1923,18 @@ class Store:
                 for name,definition in columns.items():
                     if name not in present: db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
 
+    def encounter_counts(self,names):
+        keys={name:text_key(name) for name in names if text_key(name)}
+        if not keys:return {}
+        values=list(set(keys.values()))
+        marks=",".join("?" for _ in values)
+        with closing(sqlite3.connect(self.path)) as db:
+            counts=dict(db.execute(f"""SELECT e.nickname_key,COUNT(DISTINCT e.match_id)
+                FROM encounters e JOIN matches m ON m.id=e.match_id
+                WHERE e.status='player' AND e.nickname_key IN ({marks})
+                GROUP BY e.nickname_key""",values).fetchall())
+        return {name:counts.get(key,0) for name,key in keys.items()}
+
     @staticmethod
     def legacy_alias_fingerprint(db, rows, own, fingerprint):
         if len(rows)!=5 or own.role not in ("killer","survivor") or any(
@@ -2730,7 +2742,7 @@ def run_gui(cfg, store, *, preview_driver=None):
     timers=TimerController(root,DATA,lambda:find_game_window(require_foreground=True),busy.is_set)
     from lobby_streamers import StreamerController
     from streamer_view import open_streamers
-    streamers=StreamerController(root,DATA,lambda:find_game_window(require_foreground=True),busy.is_set,CHARACTERS,lambda:cfg.get("my_nickname",""))
+    streamers=StreamerController(root,DATA,lambda:find_game_window(require_foreground=True),busy.is_set,CHARACTERS,lambda:cfg.get("my_nickname",""),store.encounter_counts)
     root._streamers=streamers
     root._overlay=overlay
     root._hook_timers=timers

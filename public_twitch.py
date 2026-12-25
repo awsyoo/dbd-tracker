@@ -177,6 +177,12 @@ class PublicResolver:
             self.heat.clear()
             return False
 
+    def forget(self,nicknames):
+        for name in nicknames:
+            for login in candidates(name):
+                for cache in (self.accounts,self.streams,self.games,self.heat):
+                    cache.pop(login,None)
+
     def check(self,nicknames,now,cancelled=lambda:False):
         self.diagnostics={}
         if cancelled():return {}

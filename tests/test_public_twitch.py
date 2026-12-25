@@ -53,6 +53,17 @@ class PublicTwitchTests(unittest.TestCase):
         fake.streams["frosty"]=False
         self.assertEqual(r.check(["Frosty TTV"],161),{"Frosty TTV":("offline","frosty")})
 
+    def test_rejoin_forgets_only_requested_candidates(self):
+        fake=FakeTransport({"one":1,"two":2})
+        r=self.resolver(fake)
+        r.check(["one","two"],100)
+        fake.streams["one"]=True
+        r.forget(["one"])
+        before=len(fake.calls)
+        self.assertEqual(r.check(["one"],101),{"one":("live_cached","one")})
+        self.assertTrue(all("/two" not in url for url,_ in fake.calls[before:]))
+        self.assertIn("two",r.accounts)
+
     def test_decapi_offline_for_nonexistent_not_misclassified(self):
         fake=FakeTransport()
         r=self.resolver(fake)

@@ -3,11 +3,11 @@ import ctypes
 import sys
 import tkinter as tk
 import time
-from overlay_window import native_window
+from overlay_window import native_window, KEY
 from twitch_api import advertises
 
 LABELS={"live_dbd":("TV","#ad2439"),"live":("TV","#ad2439"),
-        "offline":("TV","#4a4a50"),"ambiguous":("?","#765a2c"),
+        "offline":("–","#4a4a50"),"ambiguous":("?","#765a2c"),
         "channel_unknown":("?","#765a2c"),
         "live_cached":("TV~","#ad2439"),"live_dbd_cached":("TV~","#ad2439"),
         "no_channel":("×","#38383d"),"unknown":("?","#765a2c"),"error":("!","#765a2c"),
@@ -22,6 +22,9 @@ class Badge:
         self.win=tk.Toplevel(root)
         self.win.withdraw();self.win.overrideredirect(True)
         self.win.attributes("-topmost",True)
+        # Tk initializes the layered window attributes; setting the Win32
+        # LAYERED style alone can leave an otherwise visible window unpainted.
+        if sys.platform=="win32":self.win.attributes("-transparentcolor",KEY)
         self.label=tk.Label(self.win,font=("Segoe UI",9,"bold"),fg="white",padx=5,pady=1,bd=0)
         self.label.pack(fill="both",expand=True)
         self.visible=False
@@ -46,13 +49,17 @@ class Badge:
                 u.SetWindowDisplayAffinity(hwnd,0x11)
             except (AttributeError,OSError):
                 pass
-            u.SetWindowPos(hwnd,ctypes.c_void_p(-1),x,y,w,h,0x0010|0x0040)
+            if not u.SetWindowPos(hwnd,ctypes.c_void_p(-1),x,y,w,h,0x0010|0x0040):
+                raise OSError("Could not position streamer badge")
+            u.IsWindowVisible.argtypes=[ctypes.c_void_p]
+            u.IsWindowVisible.restype=ctypes.c_int
+            if not u.IsWindowVisible(hwnd):raise OSError("Streamer badge not visible")
         else:
             self.win.geometry(f"{w}x{h}+{max(0,x)}+{max(0,y)}");self.win.deiconify()
         self.position=pos;self.visible=True
 
     def hide(self):
-        if self.visible:self.win.withdraw()
+        self.win.withdraw()
         self.visible=False
 
     def destroy(self):
@@ -64,11 +71,13 @@ class StreamerWindow:
         self.root=root
         self.badges={}
 
-    def show(self,rect,players,statuses,offline):
+    def show(self,rect,players,statuses,offline,meetings=None):
+        meetings=meetings or {}
         l,t,r,b=rect;w=r-l;h=b-t
         used=set()
         for nick,(kind,login) in statuses.items():
-            if nick not in players or (kind=="offline" and not offline):continue
+            if nick not in players:continue
+            if kind=="offline" and not offline and not meetings.get(nick):continue
             if kind not in LABELS and kind not in PENDING:continue
             used.add(nick)
             if nick not in self.badges:self.badges[nick]=Badge(self.root)
@@ -76,11 +85,15 @@ class StreamerWindow:
             if kind in PENDING:
                 text="◴◷◶◵"[int(time.monotonic()*5)%4];color="#38383d"
             else:text,color=LABELS[kind]
-            if kind in ("offline","live","live_dbd","live_cached","live_dbd_cached") and not advertises(nick):text+="?"
+            if kind in ("live","live_dbd","live_cached","live_dbd_cached") and not advertises(nick):text+="?"
+            if kind=="offline" and not offline:text=""
+            if meetings.get(nick) is not None:
+                text=(text+" " if text else "")+f"({meetings[nick]})"
             # Tiny gap and vertical alignment, no overlay over the nickname.
             self.badges[nick].show(text,color,l+round(box[2]*w)+8,t+round((box[1]+box[3])*h/2),r)
         for nick in set(self.badges)-used:
             self.badges.pop(nick).destroy()
+        return len(used)
 
     def hide(self):
         for badge in self.badges.values():badge.hide()
