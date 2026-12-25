@@ -26,7 +26,7 @@ from localization import EN, language_of, translate
 import desktop_theme as theme
 from scripts.update_app import latest_release, validate_checkout
 
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 ROOT = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
 
 def choose_home(root=ROOT):
@@ -2577,11 +2577,10 @@ def select_game_window(windows, foreground):
         return None
     return max(candidates, key=lambda item: item[0])[1]
 
-def capture_game():
+def find_game_window(require_foreground=False):
     if sys.platform != "win32":
         raise RuntimeError("Захват окна работает только на Windows.")
     from ctypes import wintypes
-    from PIL import ImageGrab
     u = ctypes.windll.user32
     k = ctypes.windll.kernel32
     # Explicit pointer-sized signatures are important on 64-bit Windows.
@@ -2655,9 +2654,16 @@ def capture_game():
     u.EnumWindows.restype = wintypes.BOOL
     u.EnumWindows(visit, 0)
     selected = select_game_window(windows, foreground)
+    if require_foreground:
+        return selected if selected is not None and selected.hwnd == foreground else None
     if selected is None:
         active = next((w.title for w in windows if w.hwnd == foreground), "(не определено)")
         raise RuntimeError("Не найдено видимое окно DBD. Не сворачивай игру. Активное окно: " + active[:100])
+    return selected
+
+def capture_game():
+    from PIL import ImageGrab
+    selected = find_game_window()
     # Read only the selected game's visible client rectangle, including negative
     # coordinates when its display is left/above the Windows primary monitor.
     # If another window covers the game, OCR validation will refuse a bad capture.
@@ -2716,6 +2722,16 @@ def run_gui(cfg, store, *, preview_driver=None):
     root._nav_logo=ImageTk.PhotoImage(Image.open(ROOT/"assets"/"logo.png").resize((32,32),Image.Resampling.LANCZOS))
     workspace=Workspace(root,L,root._nav_logo,VERSION,status,ref_status,lambda:not busy.is_set() and root.grab_current() is None)
     root._workspace=workspace
+    from map_overlay import OverlayController
+    from overlay_view import open_overlay
+    overlay=OverlayController(root,DATA,lambda:find_game_window(require_foreground=True),busy.is_set)
+    root._overlay=overlay
+    overlay_page=None
+    def open_overlay_page():
+        nonlocal overlay_page
+        if overlay_page is None or not overlay_page.winfo_exists():
+            overlay_page=open_overlay(workspace.content,overlay,language_of(cfg))
+        workspace.show("overlays",overlay_page)
     def open_overview_page():
         nonlocal overview_window
         if overview_window is None or not overview_window.winfo_exists():
@@ -2755,6 +2771,7 @@ def run_gui(cfg, store, *, preview_driver=None):
             if characters_window is not None and characters_window.winfo_exists():characters_window.destroy()
             if overview_window is not None and overview_window.winfo_exists():overview_window.destroy()
             if history_window is not None and history_window.winfo_exists():history_window.destroy()
+            if overlay_page is not None and overlay_page.winfo_exists():overlay_page.destroy()
             open_overview_page()
             if cfg.get("auto_sync_google",False):manual_sync()
             else:
@@ -3346,6 +3363,7 @@ def run_gui(cfg, store, *, preview_driver=None):
     workspace.add_nav("players","Игроки",open_players_window,("players","ник"),"Ctrl+4")
     workspace.add_nav("characters","Персонажи",open_characters_window,("characters","killer","survivor"),"Ctrl+5")
     workspace.add_nav("perks","Перки и билды",open_perk_window,("perks","builds"),"Ctrl+6")
+    workspace.add_nav("overlays","Оверлеи",open_overlay_page,("overlays","maps","карты","час"),"Ctrl+7")
     workspace.add_tool("demo","Тестовый матч",open_demo,("demo","test"))
     workspace.add_tool("settings","Настройки",edit_settings,("settings","preferences"))
     workspace.add_tool("csv","Открыть CSV",lambda:os.startfile(str(DATA)),("export","csv"),visible=False)
@@ -3366,6 +3384,8 @@ def run_gui(cfg, store, *, preview_driver=None):
         if not u.RegisterHotKey(None,1,0x4000,0x78): # MOD_NOREPEAT, VK_F9
             events.put(("complete",L("Не удалось зарегистрировать F9. Возможно, клавиша уже занята."),False))
             return
+        overlay_key=bool(u.RegisterHotKey(None,2,0x4000,0x79)) # F10
+        if not overlay_key:events.put(("overlay_key_error",))
         msg=wintypes.MSG()
         try:
             while not stop.is_set():
@@ -3373,19 +3393,28 @@ def run_gui(cfg, store, *, preview_driver=None):
                 if result<=0: break
                 if msg.message==0x0312 and msg.wParam==1 and not busy.is_set():
                     busy.set()
-                    try:
-                        image=capture_game()
-                        events.put(("image",image))
-                    except Exception as exc:
-                        events.put(("complete",L(str(exc)),False))
+                    events.put(("capture_request",))
+                elif msg.message==0x0312 and msg.wParam==2:
+                    events.put(("overlay_toggle",))
         finally:
             u.UnregisterHotKey(None,1)
+            if overlay_key:u.UnregisterHotKey(None,2)
+    def capture_worker():
+        try:events.put(("image",capture_game()))
+        except Exception as exc:events.put(("complete",L(str(exc)),False))
     def pump():
         nonlocal update_checking,pending_update
         try:
             while True:
                 e=events.get_nowait()
-                if e[0]=="image":
+                if e[0]=="capture_request":
+                    # Remove our own overlay before grabbing the scoreboard.
+                    overlay.finish_match()
+                    root.after(120,lambda:threading.Thread(target=capture_worker,daemon=True).start())
+                elif e[0]=="overlay_toggle":overlay.toggle_visibility()
+                elif e[0]=="overlay_key_error":
+                    status.set(L("F10 недоступна: клавиша занята."))
+                elif e[0]=="image":
                     status.set(L("Распознавание... Можно выйти из итоговой таблицы."))
                     threading.Thread(target=recognize,args=(e[1],),daemon=True).start()
                 elif e[0]=="recognized":
@@ -3410,16 +3439,19 @@ def run_gui(cfg, store, *, preview_driver=None):
             root.update_idletasks()
             preview_driver(root,open_demo,edit_settings)
         finally:
+            overlay.close()
             try:root.destroy()
             except tk.TclError:pass
         return None
     store.export(DATA,language_of(cfg))
     threading.Thread(target=hotkey_loop,daemon=True).start()
     root.after(100,pump)
+    overlay.start()
     if cfg.get("spreadsheet_id") and cfg.get("auto_sync_google",False):
         root.after(400,manual_sync)
     if cfg.get("auto_check_updates",True):root.after(1500,check_updates)
     root.mainloop()
+    overlay.close()
     stop.set()
     return update_tag
 

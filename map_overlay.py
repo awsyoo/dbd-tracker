@@ -1,0 +1,267 @@
+"""Optional local clock-map module. No game memory, input hooks or game files."""
+from dataclasses import asdict, dataclass
+from pathlib import Path
+import json
+import os
+import tempfile
+import threading
+import queue
+import time
+import sys
+from PIL import Image
+from map_catalog import BY_ID, MAPS, match_map, match_filename, normalize
+
+@dataclass
+class OverlaySettings:
+    enabled: bool = False
+    automatic: bool = True
+    opacity: int = 80
+    size: int = 23
+    x: float = .98
+    y: float = .05
+    monitor: str = "game"
+    selected: str = "coaltower"
+    game_language: str = "en"
+
+    @classmethod
+    def load(cls, path):
+        try: raw=json.loads(Path(path).read_text(encoding="utf-8"))
+        except (OSError, ValueError): return cls()
+        if not isinstance(raw,dict):return cls()
+        out=cls()
+        for name in ("enabled","automatic"):
+            if type(raw.get(name)) is bool:setattr(out,name,raw[name])
+        for name,lo,hi in (("opacity",15,100),("size",10,65),("x",0,1),("y",0,1)):
+            value=raw.get(name)
+            if isinstance(value,(float,int)) and not isinstance(value,bool) and lo<=value<=hi:
+                setattr(out,name,int(value) if name in ("opacity","size") else float(value))
+        if isinstance(raw.get("selected"),str) and raw["selected"] in BY_ID:out.selected=raw["selected"]
+        if raw.get("monitor") in ("game","other"):out.monitor=raw["monitor"]
+        if raw.get("game_language") in ("en","ru"):out.game_language=raw["game_language"]
+        return out
+
+    def save(self,path):
+        path=Path(path);path.parent.mkdir(parents=True,exist_ok=True)
+        atomic_bytes(path,json.dumps(asdict(self),ensure_ascii=False,indent=2).encode())
+
+def atomic_bytes(path, content):
+    fd,name=tempfile.mkstemp(dir=path.parent,suffix=".tmp")
+    try:
+        with os.fdopen(fd,"wb") as output:output.write(content)
+        os.replace(name,path)
+    finally:
+        if os.path.exists(name):os.unlink(name)
+
+class MapLibrary:
+    def __init__(self,path):
+        self.path=Path(path)
+    def image_path(self, map_id):
+        if map_id not in BY_ID:raise ValueError("Unknown map")
+        return self.path/(map_id+".png")
+    def available(self,map_id):
+        return self.image_path(map_id).is_file()
+    def count(self):
+        return sum(self.available(m.id) for m in MAPS)
+    def import_image(self,map_id,source):
+        """Import an explicit local file; validate and store a private copy."""
+        source=Path(source)
+        if source.stat().st_size>25*1024*1024:raise ValueError("Image exceeds 25 MB")
+        self.import_bytes(map_id,source.read_bytes())
+    def import_bytes(self,map_id,data):
+        from io import BytesIO
+        if len(data)>25*1024*1024:raise ValueError("Image exceeds 25 MB")
+        with Image.open(BytesIO(data)) as original:
+            if original.format not in ("PNG","JPEG","WEBP"):raise ValueError("Use PNG, JPEG or WebP")
+            if original.width*original.height>16_000_000 or min(original.size)<32:raise ValueError("Invalid image size")
+            image=original.convert("RGBA")
+        self.path.mkdir(parents=True,exist_ok=True)
+        output=BytesIO();image.save(output,format="PNG")
+        atomic_bytes(self.image_path(map_id),output.getvalue())
+    def import_folder(self,folder):
+        added=[];skipped=[];seen=set()
+        for file in sorted(Path(folder).iterdir()):
+            if not file.is_file() or file.suffix.lower() not in (".png",".jpg",".jpeg",".webp"):continue
+            m=match_filename(file.stem)
+            if not m or m.id in seen:
+                skipped.append(file.name);continue
+            try:self.import_image(m.id,file)
+            except (OSError,ValueError,Image.DecompressionBombError):
+                skipped.append(file.name);continue
+            seen.add(m.id);added.append(m.id)
+        return added,skipped
+
+def fit_rect(rect, image_size, size, x, y):
+    """Position in fractions of available space; works for negative monitor coordinates."""
+    left,top,right,bottom=rect; w,h=right-left,bottom-top
+    iw,ih=image_size
+    scale=min(w*size/100/iw,h*.85/ih)
+    width=max(1,round(iw*scale));height=max(1,round(ih*scale))
+    return (left+round((w-width)*x),top+round((h-height)*y),width,height)
+
+def region(rect, zone):
+    x,y,r,b=rect;w,h=r-x,b-y
+    bounds=(.015,.68,.48,.96) if zone=="map" else (.76,.85,.99,.99)
+    return tuple(round(v) for v in (x+w*bounds[0],y+h*bounds[1],x+w*bounds[2],y+h*bounds[3]))
+
+def detect_map(lines):
+    matches={m.id for text,confidence in lines
+             if confidence>=.80 and (m:=match_map(text)) is not None}
+    return next(iter(matches)) if len(matches)==1 else None
+
+def detect_end(lines):
+    return any(conf>=.82 and normalize(text) in ("continue","продолжить") for text,conf in lines)
+
+class DetectionState:
+    """Two successive agreeing reads; no guessed map when OCR is ambiguous."""
+    def __init__(self):
+        self.current=None;self.pending=None;self.hits=0;self.end_hits=0;self.cooldown=0
+    def reset(self,now=0):
+        self.current=None;self.pending=None;self.hits=0;self.end_hits=0
+        self.cooldown=now+5
+    def observe(self, map_id, end, now):
+        if end:
+            self.end_hits+=1;self.pending=None;self.hits=0
+            if self.end_hits>=2:self.reset(now)
+            return self.current
+        self.end_hits=0
+        if now<self.cooldown:return self.current
+        if not map_id:
+            self.pending=None;self.hits=0;return self.current
+        if map_id==self.pending:self.hits+=1
+        else:self.pending=map_id;self.hits=1
+        if self.hits>=2:self.current=map_id
+        return self.current
+
+class Ocr:
+    def __init__(self, model_folder, language):
+        from rapidocr_onnxruntime import RapidOCR
+        kwargs={"intra_op_num_threads":1,"inter_op_num_threads":1}
+        if language=="ru":
+            model=Path(model_folder)/"cyrillic.onnx";keys=Path(model_folder)/"cyrillic.txt"
+            if not model.is_file() or not keys.is_file():raise RuntimeError("Russian OCR requires a local Cyrillic model and dictionary")
+            kwargs.update(rec_model_path=str(model),rec_keys_path=str(keys))
+        self.engine=RapidOCR(**kwargs)
+    def read(self,image):
+        import cv2
+        import numpy as np
+        array=cv2.cvtColor(np.asarray(image.convert("RGB")),cv2.COLOR_RGB2BGR)
+        if array.shape[1]<900:array=cv2.resize(array,None,fx=1.5,fy=1.5,interpolation=cv2.INTER_CUBIC)
+        result,_=self.engine(array,use_cls=False,text_score=.65)
+        return [(str(text).strip(),float(conf)) for _,text,conf in result or []]
+
+class OverlayController:
+    """Tk owns the state/UI; only one worker reads small crops at a time."""
+    def __init__(self,root,home,find_window,blocked=lambda:False):
+        self.root=root; self.home=Path(home)/"overlays";self.path=self.home/"settings.json"
+        self.settings=OverlaySettings.load(self.path);self.library=MapLibrary(self.home/"maps")
+        self.find_window=find_window;self.blocked=blocked;self.state=DetectionState()
+        self.generation=0;self.results=queue.Queue();self.worker=None;self.timer=None;self.ocr=None;self.ocr_language=None
+        self.last_scan=0.;self.error="";self.game=None;self.window=None;self.preview_until=0.;self.manual=None
+        self.listeners=[];self.closed=False;self.suspended=False
+    def save(self):
+        self.settings.save(self.path)
+    def changed(self,reset=False):
+        if reset:
+            self.generation+=1;self.state=DetectionState();self.manual=None;self.error="";self.suspended=False
+        self.save()
+        self.notify()
+    def notify(self):
+        for callback in list(self.listeners):
+            try:callback()
+            except Exception:self.listeners.remove(callback)
+    def set_manual(self,map_id):
+        if map_id not in BY_ID:return
+        self.settings.selected=map_id;self.manual=map_id;self.state.current=map_id
+        self.generation+=1;self.save();self.notify()
+    def finish_match(self):
+        self.generation+=1;self.state.reset(time.monotonic());self.manual=None;self.preview_until=0
+        if self.window:self.window.hide()
+        self.notify()
+    def toggle_visibility(self):
+        self.suspended=not self.suspended;self.generation+=1;self.preview_until=0
+        if self.suspended and self.window:self.window.hide()
+        self.notify()
+    def start(self):
+        if self.timer is None and not self.closed:self.timer=self.root.after(200,self.tick)
+    def close(self):
+        self.closed=True;self.generation+=1
+        if self.timer is not None:
+            try:self.root.after_cancel(self.timer)
+            except Exception:pass
+            self.timer=None
+        if self.window:self.window.destroy();self.window=None
+    def preview(self):
+        self.preview_until=time.monotonic()+8
+        self.notify()
+    def _scan(self,generation,rect,language,check_end,end_only=False):
+        try:
+            from PIL import ImageGrab
+            if self.ocr is None or self.ocr_language!=language:
+                self.ocr=Ocr(self.home/"models",language);self.ocr_language=language
+            # Revalidate foreground and exact rectangle before reading any pixels.
+            if generation!=self.generation or self.blocked():return
+            game=self.find_window()
+            if game is None or game.bbox!=rect:return
+            lines=[]
+            if not end_only:
+                shot=ImageGrab.grab(bbox=region(rect,"map"),all_screens=True)
+                if generation!=self.generation or self.blocked() or self.find_window()!=game:return
+                lines=self.ocr.read(shot)
+            end=False
+            if check_end:
+                if generation!=self.generation or self.blocked():return
+                game=self.find_window()
+                if game is None or game.bbox!=rect:return
+                shot=ImageGrab.grab(bbox=region(rect,"end"),all_screens=True)
+                if generation!=self.generation or self.blocked() or self.find_window()!=game:return
+                end=detect_end(self.ocr.read(shot))
+            self.results.put((generation,detect_map(lines),end,""))
+        except Exception as exc:self.results.put((generation,None,False,str(exc)[:180]))
+    def tick(self):
+        self.timer=None
+        if self.closed:return
+        now=time.monotonic()
+        try:
+            while True:
+                try:generation,map_id,end,error=self.results.get_nowait()
+                except queue.Empty:break
+                if generation!=self.generation:continue
+                self.error=error
+                if not error:
+                    old=self.state.current
+                    self.state.observe(map_id,end,now)
+                    if self.state.current!=old:self.manual=None
+                self.notify()
+            if self.settings.enabled and not self.suspended and not self.blocked() and sys.platform=="win32":
+                self.game=self.find_window()
+            else:self.game=None
+            if self.game and self.settings.automatic and not self.manual and not self.error:
+                interval=2.5 if self.state.current else .8
+                if now-self.last_scan>=interval and (self.worker is None or not self.worker.is_alive()):
+                    self.last_scan=now
+                    self.worker=threading.Thread(target=self._scan,args=(self.generation,self.game.bbox,self.settings.game_language,bool(self.state.current)),daemon=True)
+                    self.worker.start()
+            elif self.game and self.manual and self.settings.automatic and not self.error:
+                # Keep checking the end screen even when a map was selected manually.
+                if now-self.last_scan>=3 and (self.worker is None or not self.worker.is_alive()):
+                    self.last_scan=now
+                    self.worker=threading.Thread(target=self._scan,args=(self.generation,self.game.bbox,self.settings.game_language,True,True),daemon=True)
+                    self.worker.start()
+            current=self.state.current
+            if now<self.preview_until:
+                rect=(0,0,self.root.winfo_screenwidth(),self.root.winfo_screenheight());current=self.settings.selected
+            elif self.game:
+                from overlay_window import output_rect
+                rect=output_rect(self.game.bbox,self.settings.monitor)
+            else:rect=None
+            if rect and current and self.library.available(current):
+                from overlay_window import OverlayWindow
+                if self.window is None:self.window=OverlayWindow(self.root)
+                self.window.show(self.library.image_path(current),rect,self.settings)
+            elif self.window:self.window.hide()
+        except Exception as exc:
+            self.error=str(exc)[:180]
+            if self.window:self.window.hide()
+            self.notify()
+        finally:
+            if not self.closed:self.timer=self.root.after(250,self.tick)

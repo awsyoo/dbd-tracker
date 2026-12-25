@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 EN = {
+    "Оверлеи": "Overlays",
+    "F10 недоступна: клавиша занята.": "F10 unavailable: the hotkey is already in use.",
     "Обзор": "Overview",
     "Команды": "Commands",
     "Найти раздел или действие": "Find a section or action",

@@ -26,7 +26,9 @@ Ideas agreed for future development. These are planned improvements, not promise
 ## Later
 
 - [ ] Manual 1v1 timer and score tracking.
-- [ ] Map callouts and shareable strategy maps; investigate compliant data sources.
+- [x] Experimental standalone clock map module, local import and OCR (0.6.0).
+- [ ] Obtain permission for Hens Classic map distribution and validate OCR across game resolutions; provide bundled authorized pack.
+- [ ] Shareable strategy maps and editor.
 - [ ] Project website with screenshots, a quick-start guide and release downloads.
 
 Local-first processing, privacy, manual review, compatibility with existing data, and no game-memory access remain core requirements.
