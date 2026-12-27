@@ -28,7 +28,7 @@ Free and open source. Build your personal match history, discover recurring oppo
 | Tool | What it does |
 | :--- | :--- |
 | **[Map callouts](docs/map-overlay.md)** | Clock overlays with adjustable position, size and opacity; experimental map detection. |
-| **[Unhook timers](docs/hook-timers.md)** | Estimated Will to Live (Decisive Strike) and base Endurance countdowns. |
+| **[Unhook timers](docs/hook-timers.md)** | Estimated Will to Live (Decisive Strike) and Endurance countdowns after unhooking or recovery from the dying state. |
 | **[Twitch streamer badges](docs/streamers.md)** | Possible matching channels and live status beside visible lobby nicknames. |
 | **[Match timeline](docs/timeline.md)** | Record visible HUD events and inspect them in a filterable timeline. |
 
@@ -64,7 +64,7 @@ In **Overlays → Streamers**, enable the module with the default DecAPI provide
 
 ### Unhook timers (experimental)
 
-In **Overlays → Timers**, align the four circles with your survivor portraits; detection signatures are built in. Enable the independent Will to Live (Decisive Strike) and base Endurance countdowns. This estimates possible duration, not actual equipped perks. The purple ring shows the Will to Live estimate; the yellow shield ring shows Endurance. Buttons 1–4 preview the timers, and size and opacity are adjustable. No screenshots or game files are stored. See [setup and limitations](docs/hook-timers.md).
+In **Overlays → Timers**, align the four circles with your survivor portraits; detection signatures are built in. Enable the independent Will to Live (Decisive Strike) and Endurance countdowns. An optional recovery countdown estimates up to 10 seconds after a survivor is healed from dying to injured. This estimates possible duration, not actual equipped perks. The purple ring shows the Will to Live estimate; the yellow shield ring shows Endurance. Buttons 1–4 preview the timers, and size and opacity are adjustable. No screenshots or game files are stored. See [setup and limitations](docs/hook-timers.md).
 
 ### Clock map overlay (experimental)
 

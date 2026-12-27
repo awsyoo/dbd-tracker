@@ -207,6 +207,7 @@ def classify_observation(observation,refs,baseline=()):
 class TimerSettings:
     ds:bool=False
     endurance:bool=False
+    revive_endurance:bool=True
     delay:float=0.
     timing_version:int=2
     scale:int=100
@@ -222,7 +223,7 @@ class TimerSettings:
             raw=json.loads(Path(path).read_text(encoding="utf-8"))
             if not isinstance(raw,dict):return cfg
         except (OSError,ValueError):return cfg
-        for key in ("ds","endurance"):
+        for key in ("ds","endurance","revive_endurance"):
             if type(raw.get(key)) is bool:setattr(cfg,key,raw[key])
         for key,lo,hi in (("delay",-2,4),("scale",70,130),("opacity",30,100)):
             v=raw.get(key)
@@ -279,6 +280,9 @@ class Slot:
     hits:int=0
     armed:bool=False
     last_hook:float=0.
+    revive_armed:bool=False
+    last_downed:float=0.
+    end_source:str|None=None
     ds_start:float=0.
     end_start:float=0.
     # Avoid using an unknown icon as a new reference immediately before hooking.
@@ -289,13 +293,20 @@ class Slot:
 
     def reset(self):
         self.stable=self.pending=None;self.hits=0;self.armed=False;self.last_hook=0
+        self.revive_armed=False;self.last_downed=0.;self.end_source=None
         self.ds_start=self.end_start=0;self.baseline.clear();self.pending_since=0.;self.last_sample=None;self.transition_uncertain=False
 
-    def observe(self,name,now,delay,vec=None):
+    def observe(self,name,now,delay,vec=None,*,revive_endurance=False):
         if self.last_sample is not None and now<=self.last_sample:return False
         self.last_sample=now
         if name=="hooked":self.last_hook=now;self.transition_uncertain=False
         elif self.armed and now-self.last_hook>4:self.armed=False
+        if name=="downed":
+            self.last_downed=now;self.transition_uncertain=False
+        elif (name in ("hooked","carried","dead","escaped","sacrificed")
+              or now-self.last_downed>4):
+            self.revive_armed=False
+        if not revive_endurance:self.revive_armed=False
         if name is None:
             self.pending=None;self.hits=0;self.pending_since=0.;self.transition_uncertain=True
             if self.armed and now-self.last_hook>4:self.armed=False
@@ -310,10 +321,12 @@ class Slot:
         if self.hits<3:return False
         if name=="free" and vec is not None and len(self.baseline)<3 and not any(similarity(vec,b)>.98 for b in self.baseline):
             self.baseline.append(vec)
-        if name==self.stable and not (name=="hooked" and not self.armed):return False
+        if name==self.stable and not (name=="hooked" and not self.armed) and not (
+                name=="downed" and revive_endurance and not self.revive_armed):return False
+        previous=self.stable
         self.stable=name
         if name=="hooked":
-            self.armed=True;self.ds_start=self.end_start=0.
+            self.armed=True;self.ds_start=self.end_start=0.;self.end_source=None
         elif name in ("free","injured") and self.armed and now-self.last_hook<=4:
             # Estimate the transition between the last hook and first
             # matching portrait, never from the third confirming frame.
@@ -321,18 +334,27 @@ class Slot:
             first=self.pending_since
             span=first-self.last_hook
             onset=first-span/2 if not self.transition_uncertain and 0<=span<=1.25 else first
-            self.armed=False;self.ds_start=self.end_start=onset+delay;return True
+            self.armed=False;self.revive_armed=False
+            self.ds_start=self.end_start=onset+delay;self.end_source="unhook";return True
+        elif name=="injured" and previous=="downed" and self.revive_armed:
+            first=self.pending_since
+            span=first-self.last_downed
+            onset=first-span/2 if not self.transition_uncertain and 0<=span<=1.25 else first
+            self.revive_armed=False;self.end_start=onset+delay;self.end_source="revive"
+            return True
         elif name in ("carried","dead","escaped","sacrificed"):
-            self.armed=False;self.ds_start=self.end_start=0.
+            self.armed=False;self.ds_start=self.end_start=0.;self.end_source=None
         elif name=="downed":
-            self.armed=False;self.end_start=0.
+            self.armed=False;self.end_start=0.;self.end_source=None
+            self.revive_armed=revive_endurance
+        else:self.revive_armed=False
         return False
 
     def values(self,now,cfg):
         def remaining(start,duration,enabled):
             if not enabled or start<=0 or now<start:return 0.
             return max(0.,duration-(now-start))
-        return remaining(self.ds_start,DS_SECONDS,cfg.ds),remaining(self.end_start,ENDURANCE_SECONDS,cfg.endurance)
+        return remaining(self.ds_start,DS_SECONDS,cfg.ds),remaining(self.end_start,ENDURANCE_SECONDS,cfg.endurance and (self.end_source!="revive" or cfg.revive_endurance))
 
     def visual_values(self,now,cfg):
         # A normal expiry fades for 200 ms. Disabled, pending and cancelled
@@ -340,7 +362,7 @@ class Slot:
         def face(start,duration,enabled):
             if not enabled or start<=0 or now<start:return None
             return timer_face(duration-(now-start))
-        return face(self.ds_start,DS_SECONDS,cfg.ds),face(self.end_start,ENDURANCE_SECONDS,cfg.endurance)
+        return face(self.ds_start,DS_SECONDS,cfg.ds),face(self.end_start,ENDURANCE_SECONDS,cfg.endurance and (self.end_source!="revive" or cfg.revive_endurance))
 
 
 class TimerController:
@@ -390,7 +412,8 @@ class TimerController:
 
     def _has_active_timer(self,now):
         if self.active not in self.slots:return False
-        return any(slot.armed or (self.settings.ds and slot.ds_start>0 and now<slot.ds_start+DS_SECONDS)
+        return any(slot.armed or (self.settings.endurance and self.settings.revive_endurance and slot.revive_armed)
+                   or (self.settings.ds and slot.ds_start>0 and now<slot.ds_start+DS_SECONDS)
                    or (self.settings.endurance and slot.end_start>0 and now<slot.end_start+ENDURANCE_SECONDS)
                    for slot in self.slots[self.active])
 
@@ -431,12 +454,16 @@ class TimerController:
 
     def _observe(self,result,now):
         if self._reference_cache is None:
+            # Reuse the timeline's numerical HUD references even when timeline recording is off.
+            from dbd_tracker.timeline_hud import references as timeline_references
             refs={};preset=builtin_references()
+            extra=timeline_references()
             for name in STATES:
                 local=self.settings.references.get(name,())
                 stock=preset.get(name)
                 rows=[np.asarray(v,dtype=np.float32) for v in local]
                 if stock is not None:rows.extend(stock)
+                rows.extend(extra.get(name,()))
                 refs[name]=np.asarray(rows,dtype=np.float32)
             self._reference_cache=refs
         refs=self._reference_cache
@@ -448,8 +475,11 @@ class TimerController:
             for i,(slot,observation,(name,confidence)) in enumerate(zip(slots,vecs,classified)):
                 self.last_states[role][i]=name
                 vec=observation.vector if isinstance(observation,HudObservation) else observation
-                slot.observe(name if coherent else None,now,self.settings.delay,vec)
-                if name=="hooked" and slot.stable=="hooked":score=max(score,confidence)
+                slot.observe(name if coherent else None,now,self.settings.delay,vec,
+                             revive_endurance=self.settings.endurance and self.settings.revive_endurance)
+                if coherent and ((name=="hooked" and slot.stable=="hooked") or
+                                 (name=="downed" and slot.stable=="downed" and slot.revive_armed)):
+                    score=max(score,confidence)
             if score:choices.append((score,role))
         if (self.active is None or not self._has_active_timer(now)) and choices:
             choices.sort(reverse=True)

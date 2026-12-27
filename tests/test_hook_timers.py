@@ -132,11 +132,77 @@ class HookTimerTests(unittest.TestCase):
         self.assertTrue(s.observe("injured",11.2,0.))
         self.assertAlmostEqual(s.ds_start,10.8)
 
+    def test_recovery_endurance_uses_capture_time_and_does_not_restart_ds(self):
+        cfg=TimerSettings(ds=True,endurance=True)
+        s=Slot()
+        def feed(state,times):
+            return [s.observe(state,t,0.,revive_endurance=True) for t in times]
+        feed("hooked",(10,10.15,10.3))
+        feed("injured",(11,11.15,11.3))
+        ds=s.ds_start
+        feed("downed",(13,13.15,13.3))
+        self.assertEqual(s.end_start,0)
+        self.assertEqual(feed("injured",(13.45,13.6,13.75)),[False,False,True])
+        self.assertEqual(s.ds_start,ds)
+        self.assertEqual(s.end_source,"revive")
+        self.assertAlmostEqual(s.end_start,13.375)
+        self.assertAlmostEqual(s.values(13.75,cfg)[1],9.625)
+        cfg.revive_endurance=False
+        self.assertEqual(s.values(14,cfg)[1],0)
+        cfg.revive_endurance=True
+        feed("downed",(15,15.15,15.3))
+        self.assertEqual(s.values(16,cfg)[1],0)
+        feed("injured",(16,16.15,16.3))
+        self.assertGreater(s.values(17,cfg)[1],0)
+        s.reset()
+        self.assertEqual(s.values(17,cfg),(0,0))
+
+    def test_recovery_rejects_carry_free_stale_and_disabled(self):
+        for intermediate,enabled in (("carried",True),("free",True),("dead",True),
+                                    ("hooked",True),(None,True),("injured",False)):
+            with self.subTest(intermediate=intermediate,enabled=enabled):
+                s=Slot()
+                for t in (10,10.2,10.4):s.observe("downed",t,0.,revive_endurance=enabled)
+                # A carry observation alone invalidates the potential recovery.
+                times=(11,) if intermediate in ("carried","hooked","dead") else (11,11.2,11.4)
+                for t in times:s.observe(intermediate,t,0.,revive_endurance=enabled)
+                for t in ((16,16.2,16.4) if intermediate is None else (12,12.2,12.4)):
+                    s.observe("injured",t,0.,revive_endurance=enabled)
+                self.assertEqual(s.end_start,0)
+                self.assertEqual(s.ds_start,0)
+
+    def test_recovery_auto_profile_with_builtin_timeline_references(self):
+        from dbd_tracker.timeline_hud import references
+        refs=references()
+        def obs(state):
+            return HudObservation(refs[state][0],False,True)
+        with tempfile.TemporaryDirectory() as d:
+            c=TimerController(Mock(),Path(d),lambda:None)
+            c.settings.endurance=True;c.settings.ds=True
+            c.settings.profiles["killer"]=suggested_profile()
+            c.settings.profiles["survivor"]=HudProfile.from_box((90,240,146,506),1920,1080)
+            for t in (10,10.15,10.3):
+                c._observe({"killer":[obs("free"),obs("downed"),obs("free"),obs("free")],
+                            "survivor":[None]*4},t)
+            self.assertEqual(c.active,"killer")
+            self.assertTrue(c._has_active_timer(10.3))
+            for t in (10.45,10.6,10.75):
+                c._observe({"killer":[obs("free"),obs("injured"),obs("free"),obs("free")]},t)
+            self.assertAlmostEqual(c.slots["killer"][1].values(10.75,c.settings)[1],9.625)
+            self.assertEqual(c.slots["killer"][1].ds_start,0)
+            self.assertTrue(all(s.end_start==0 for i,s in enumerate(c.slots["killer"]) if i!=1))
+            c.finish_match()
+            self.assertFalse(c._has_active_timer(11))
+            c.close()
+
     def test_default_migration_and_signed_offset(self):
         with tempfile.TemporaryDirectory() as d:
             p=Path(d)/"settings.json"
             p.write_text(json.dumps({"delay":2,"ds":True}))
             self.assertEqual(TimerSettings.load(p).delay,0.)
+            self.assertTrue(TimerSettings.load(p).revive_endurance)
+            cfg=TimerSettings(revive_endurance=False);cfg.save(p)
+            self.assertFalse(TimerSettings.load(p).revive_endurance)
             p.write_text(json.dumps({"delay":1.5}))
             self.assertEqual(TimerSettings.load(p).delay,1.5)
             cfg=TimerSettings(delay=2.);cfg.save(p)

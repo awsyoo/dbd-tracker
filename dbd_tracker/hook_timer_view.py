@@ -98,13 +98,20 @@ def calibrate_dialog(parent,controller,role,shot,language,on_saved):
 def open_timers(parent,controller,language):
     tr=lambda ru,en:ru if language=="ru" else en
     page=ttk.Frame(parent,padding=(16,12));cfg=controller.settings
-    ttk.Label(page,text=tr("Таймеры после снятия с крюка","Unhook timers"),style="Heading.TLabel").pack(anchor="w")
+    ttk.Label(page,text=tr("Таймеры защиты","Protection timers"),style="Heading.TLabel").pack(anchor="w")
     row=ttk.Frame(page);row.pack(fill="x",pady=(8,10))
     ds=tk.BooleanVar(master=page,value=cfg.ds);endurance=tk.BooleanVar(master=page,value=cfg.endurance)
+    revive=tk.BooleanVar(master=page,value=cfg.revive_endurance)
     def save(reset=False):
-        cfg.ds=ds.get();cfg.endurance=endurance.get();controller.save(reset)
+        cfg.ds=ds.get();cfg.endurance=endurance.get();cfg.revive_endurance=revive.get()
+        revive_toggle.configure(state="normal" if cfg.endurance else "disabled")
+        controller.save(reset)
     ttk.Checkbutton(row,text=tr("Воля к жизни (Решающий удар) · 60 с","Will to Live (Decisive Strike) · 60s"),variable=ds,command=lambda:save(True)).pack(side="left")
     ttk.Checkbutton(row,text=tr("Стойкость · 10 с","Endurance · 10s"),variable=endurance,command=lambda:save(True)).pack(side="left",padx=(12,0))
+    revive_toggle=ttk.Checkbutton(page,text=tr("Стойкость после подъёма с земли · до 10 с","Endurance after recovery · up to 10s"),
+                                  variable=revive,command=lambda:save(True))
+    revive_toggle.pack(anchor="w",pady=(0,5))
+    if not cfg.endurance:revive_toggle.configure(state="disabled")
     ttk.Label(page,text=tr("Отсчёт показывает возможное время эффекта, а не наличие перка. Функция экспериментальная; одобрения BHVR нет.",
         "Countdowns estimate a possible duration, not whether a perk is equipped. Experimental; not approved by BHVR."),
         style="Muted.TLabel",wraplength=760).pack(anchor="w",pady=(0,8))
