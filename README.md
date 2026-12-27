@@ -1,44 +1,44 @@
-# DBD Tracker | Dead by Daylight Match Tracker
+<img src="assets/logo.png" alt="DBD Tracker logo" width="100" align="right">
 
-<img src="assets/brand-banner.webp" alt="DBD Tracker banner" width="760">
+# DBD Tracker
 
-**Your matches, your stats, your data.**
+**Dead by Daylight match tracker for Windows.**
+
+Free and open source. Build your personal match history, discover recurring opponents and see which perks, characters and builds actually appear in your games.
 
 [![Windows tests](https://github.com/awsyoo/dbd-tracker/actions/workflows/tests.yml/badge.svg)](https://github.com/awsyoo/dbd-tracker/actions/workflows/tests.yml)
 [![MIT license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Windows](https://img.shields.io/badge/platform-Windows-0078D4.svg)](#quick-start)
+[![Latest release](https://img.shields.io/github/v/release/awsyoo/dbd-tracker)](https://github.com/awsyoo/dbd-tracker/releases/latest)
 
-English · [Русский](README.ru.md)
+**[Install for Windows](#quick-start)** · [Releases](https://github.com/awsyoo/dbd-tracker/releases) · [Русский](README.ru.md)
 
-Free, open-source match tracker for **Dead by Daylight** on Windows. Remember who you played with, discover your most-used perks, and track your performance over time without manually filling spreadsheets.
+**One key after each match:** open MATCH SCOREBOARD → press F9 → review → save.
 
-**Finish a match → press F9 on MATCH SCOREBOARD → review → save.**
+## Main features
 
-[Install DBD Tracker](#quick-start) · [Stable releases](https://github.com/awsyoo/dbd-tracker/releases) · [Report a bug or suggest a feature](https://github.com/awsyoo/dbd-tracker/issues/new/choose) · [Changelog](CHANGELOG.md) · [Roadmap](ROADMAP.md)
+| Match tracking & analysis | Players & loadouts |
+| :--- | :--- |
+| **[Automatic scoreboard recognition](#record-your-first-match)**<br>Capture nicknames, characters, outcomes, scores and perks in one keypress. | **[Player profiles & repeat encounters](#players)**<br>See who you played with or against, how often and when. |
+| **[Survivor & killer statistics](#personal-statistics)**<br>Escape rates, kills, best escape and 3+ kill streaks, scores and trends. | **[Perks & builds](#perks-and-builds)**<br>Compare your builds and other players' picks, including anonymous participants. |
+| **[Match history](#local-match-history)**<br>Search, filter, edit and delete saved matches. | **[Characters](#characters) & [killer matchups](#personal-statistics)**<br>See character usage and your results against specific killers. |
+| **[Activity & play sessions](#personal-statistics)**<br>Hourly heatmap, session summaries and map results. | **[Interactive encounter graph](docs/encounter-graph.md)**<br>Explore shared matches and connections between players. |
 
-> Early beta. English and Russian desktop interfaces are available in Settings (Language / Язык). Perk and character names follow the selected language in the review screen, CSV and Google Sheets, including past matches. Sheet names and column headers remain in Russian for compatibility. Recognition may need manual correction.
+## Optional in-game tools
 
-Legendary outfit names are grouped under the base character. See the [character catalog](docs/character-names.md).
+| Tool | What it does |
+| :--- | :--- |
+| **[Map callouts](docs/map-overlay.md)** | Clock overlays with adjustable position, size and opacity; experimental map detection. |
+| **[Unhook timers](docs/hook-timers.md)** | Estimated Will to Live (Decisive Strike) and base Endurance countdowns. |
+| **[Twitch streamer badges](docs/streamers.md)** | Possible matching channels and live status beside visible lobby nicknames. |
+| **[Match timeline](docs/timeline.md)** | Record visible HUD events and inspect them in a filterable timeline. |
 
-The desktop interface uses a high-contrast dark theme with keyboard-friendly match review.
+These experimental modules are optional and have independent capture limits. Timeline recording is off by default. Map artwork is not bundled.
 
-## What you can track
+**Local by default.** No account, cloud OCR, Ollama or Google Sheets required. SQLite keeps your history on your PC; CSV export and Google Sheets sync are optional. The tracker does not read game memory or automate gameplay. Hidden nicknames are not retained.
 
-| Feature | What you get |
-| --- | --- |
-| Match history | Local searchable history, role filters, view, edit and delete matches |
-| Player encounters | Repeat encounters, allies and opponents, first and last seen |
-| Perks and builds | Your own and other players' perks, pairs and triples, including anonymous participants |
-| Personal statistics | Survivor/killer dashboards, character usage, best escape and 3+ kill streaks |
-| Encounter graph | Interactive network of observed shared matches with player profiles and filters |
-| Activity heatmap | Local weekday/hour summaries based on saved scoreboard timestamps |
-| Play sessions | Automatic grouping by saved match timestamps, configurable gap and role-specific streaks |
-| Against killers | Personal escape and team results by opposing killer, including anonymous opponents |
-| Map statistics | Per-role map results, filters and manually editable map metadata |
-| Performance | Configurable capture limits, CPU, memory and recognition timings |
-| Your data | Local SQLite database, CSV exports and optional Google Sheets sync |
+> Early beta: recognition may require manual correction. English and Russian interfaces are available; perk and character names follow the selected language. Google Sheets headers remain in Russian for compatibility. Legendary outfits are grouped under the [base character](docs/character-names.md).
 
-**Local by default.** Screenshot recognition runs on your PC. No cloud OCR, Ollama, game-memory reading or gameplay automation. Google Sheets is an optional export destination; no Google account is needed for local tracking. Hidden nicknames are not retained.
+[Changelog](CHANGELOG.md) · [Roadmap](ROADMAP.md) · [Report a bug or suggest a feature](https://github.com/awsyoo/dbd-tracker/issues/new/choose)
 
 ## Quick start
 
