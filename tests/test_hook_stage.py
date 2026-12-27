@@ -99,7 +99,10 @@ class HookStageTests(unittest.TestCase):
         canvas=Mock()
         draw_slot(canvas,100,100,76,None,None,hook=HookFace(2,30,True,False,.5))
         texts=[c.kwargs['text'] for c in canvas.create_text.call_args_list]
-        self.assertEqual(texts,["II ‖","~30"])
+        self.assertEqual(texts,["‖","~30"])
+        canvas.reset_mock()
+        draw_slot(canvas,100,100,76,None,None,hook=HookFace(1,36,False,True,.52))
+        self.assertEqual([c.kwargs['text'] for c in canvas.create_text.call_args_list],["~36"])
 
     def test_controller_only_uses_bar_for_confirmed_hook(self):
         def vec(i):

@@ -92,12 +92,16 @@ def draw_slot(canvas,x,y,d,ds,endurance,scale=100,min_x=0,now=0.,hook=None):
         stroke=max(1,round(r*.14));ring=max(2,r-stroke-1)
         circle(canvas,cx,y,ring,outline=TRACK,width=stroke)
         arc(canvas,cx,y,ring,hook.fraction,color,stroke)
-        label=("I" if hook.stage==1 else "II")+(" ‖" if hook.paused else "")
-        canvas.create_text(cx,y-r*.35,text=label,font=("Segoe UI",-max(5,round(r*.47)),"bold"),fill=color)
+        if hook.paused:
+            canvas.create_text(cx,y-r*.38,text="‖",font=("Segoe UI",-max(5,round(r*.48)),"bold"),fill=color)
         # Approximate reading, even when the rate has been measured.
         seconds=math.ceil(hook.remaining)
         display="~"+str(seconds)
-        canvas.create_text(cx,y+r*.25,text=display,font=("Segoe UI",-max(5,round(r*(.55 if seconds<100 else .43))),"bold"),fill="#ffffff")
+        # No stage label: the game's own hook ticks already communicate it.
+        size=.55 if hook.paused else .71
+        if seconds>=100:size*=.8
+        canvas.create_text(cx,y+(r*.25 if hook.paused else 0),text=display,
+                           font=("Segoe UI",-max(5,round(r*size)),"bold"),fill="#ffffff")
 
 class TimerWindow:
     def __init__(self,root):
