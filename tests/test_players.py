@@ -183,7 +183,12 @@ class PlayersTests(unittest.TestCase):
                     directory,profile=[w for w in walk(win) if isinstance(w,ttk.Treeview)]
                     selected=next(i for i in directory.get_children() if directory.item(i,"values")[0]=="DemoScout")
                     self.assertEqual(int(directory.item(selected,"values")[1]),2)
+                    # The directory controls must remain reachable even on compact displays.
+                    original_geometry=root.geometry()
+                    width,height=root.minsize()
+                    root.geometry(f"{width}x{height}");root.update()
                     directory.selection_set(selected);root.update();click(win,"Открыть профиль");root.update()
+                    root.geometry(original_geometry);root.update()
                     self.assertEqual(len(profile.get_children()),2)
                     self.assertTrue(any(w.cget("textvariable") and str(root.getvar(w.cget("textvariable")))==tracker.perk_display_name("Windows of Opportunity",language) for w in walk(win) if isinstance(w,ttk.Label)))
                     click(win,"Открыть матч");root.update()

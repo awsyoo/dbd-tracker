@@ -100,6 +100,12 @@ def open_players(parent, fetch, language, character, date, perks, open_match, *,
     notice = tk.StringVar(master=win)
     ttk.Label(footer,textvariable=notice,style="Muted.TLabel").pack(side="left",padx=12)
 
+    # Reserve space for the controls before assigning the remaining height to the table.
+    for widget in (tree.master, nav, footer): widget.pack_forget()
+    footer.pack(side="bottom",fill="x",pady=(12,0))
+    nav.pack(side="bottom",fill="x",pady=(8,0))
+    tree.master.pack(fill="both",expand=True)
+
     def current_player():
         selected = tree.selection()
         return state["visible"][int(selected[0])] if selected and int(selected[0]) < len(state["visible"]) else None
@@ -185,7 +191,8 @@ def open_players(parent, fetch, language, character, date, perks, open_match, *,
     pn=ttk.Button(profile_nav,text=L("Далее ›"),command=lambda:profile_turn(1));pn.pack(side="right")
     pp=ttk.Button(profile_nav,text=L("‹ Назад"),command=lambda:profile_turn(-1));pp.pack(side="right",padx=8)
     detail = tk.StringVar(master=win)
-    ttk.Label(history_panel,textvariable=detail,wraplength=900,justify="left").pack(anchor="w",pady=(10,6))
+    detail_label=ttk.Label(history_panel,textvariable=detail,wraplength=900,justify="left")
+    detail_label.pack(anchor="w",pady=(10,6))
     perk_frame = ttk.Frame(history_panel); perk_frame.pack(fill="x")
     perk_vars = [tk.StringVar(master=win) for _ in range(4)]
     for i,var in enumerate(perk_vars):
@@ -201,6 +208,12 @@ def open_players(parent, fetch, language, character, date, perks, open_match, *,
     if open_timeline:timeline_button.pack(side="right",padx=4)
     identity_button=ttk.Button(action,text=T("Уточнить личность","Set identity"),command=lambda:edit_identity())
     if set_identity:identity_button.pack(side="left",padx=(0,6))
+    for widget in (hist.master, profile_nav, detail_label, perk_frame, action): widget.pack_forget()
+    action.pack(side="bottom",fill="x",pady=(12,0))
+    perk_frame.pack(side="bottom",fill="x")
+    detail_label.pack(side="bottom",anchor="w",pady=(10,6))
+    profile_nav.pack(side="bottom",fill="x",pady=(6,0))
+    hist.master.pack(fill="both",expand=True)
     state["profile_visible"] = []
 
     def selected_encounter():
