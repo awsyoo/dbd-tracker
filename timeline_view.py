@@ -21,7 +21,7 @@ LABELS={
  "resume":("Возобновление","Resumed"),"hooked":("Повешение выжившего","Survivor hooked"),"unhook":("Снятие с крюка","Unhooked"),
  "downed":("Падение","Downed"),"carried":("Переноска","Carried"),"dead":("Смерть","Death"),
  "free":("Обычный портрет","Portrait visible"),"recovered":("Поднятие с земли","Recovered"),
- "released":("Освобождение","Released"),"generator":("Генератор","Generator"),"score":("Очки","Score"),
+ "released":("Освобождение","Released"),"dropped":("Опущен на землю","Dropped"),"generator":("Генератор","Generator"),"score":("Очки","Score"),
  "hooked_interval":("На крюке","On hook"),"downed_interval":("На земле","Dying"),
  "carried_interval":("Переноска","Carried"),
 }
@@ -42,7 +42,7 @@ for key,ru,eng in [
 COLORS={"repair_interval":theme.OK,"self_heal_interval":theme.OK,"heal_other_interval":theme.OK,"hook_stage":"#A886DB","hatch_open":theme.OK,"hatch_closed":theme.KILLER,"repair_start":theme.OK,"self_heal_start":theme.OK,"heal_other_start":theme.OK,"deep_wound":"#D9A34B","deep_wound_end":theme.OK,"chase_start":"#D9A34B","chase_end":theme.OK,"chase_interval":"#D9A34B","exit_ready":theme.OK,"gate_open":theme.KILLER,"injured":theme.UNCERTAIN_TEXT,"injured_interval":theme.UNCERTAIN_TEXT,"healed":theme.OK,"escaped":theme.OK,"sacrificed":theme.KILLER,"generators_complete":theme.OK,"hooked":"#A886DB","hooked_interval":"#A886DB","unhook":theme.OK,
         "generator":theme.OK,"downed":theme.KILLER,"downed_interval":theme.KILLER,
         "dead":"#E16A70","carried":"#D9A34B","carried_interval":"#D9A34B","score":"#E3BC78",
-        "gap":"#E3BC78","recovered":theme.OK,"released":theme.OK}
+        "gap":"#E3BC78","recovered":theme.OK,"released":theme.OK,"dropped":theme.KILLER}
 
 def clock(ms):
     seconds=max(0,int(ms))//1000
@@ -133,7 +133,11 @@ def open_timeline(parent,match_id,data,language,embedded=False,on_back=None,back
         return e["participant_id"]+1 if e["participant_id"] is not None else 5 if e.get("category")=="score" or e["type"]=="score" else 0
     def label(e):return display_label(e,data,ru)
     def detail(e):
-        return f"{clock(e['timestamp_ms'])}  ·  {label(e)}"+(f"  ·  {clock(e['duration_ms'])}" if e["duration_ms"] is not None else "")+("  ·  "+L("неполный интервал","incomplete interval") if e["payload"].get("complete") is False else "")
+        p=e["payload"]
+        note=(L("пропущена промежуточная фаза","intermediate state not observed") if p.get("missing_intermediate") else
+              L("подтверждено последовательностью","confirmed by sequence") if p.get("sequence_confirmed") else
+              L("приблизительное время перехода","approximate transition time") if p.get("approximate") else "")
+        return f"{clock(e['timestamp_ms'])}  ·  {label(e)}"+(f"  ·  {clock(e['duration_ms'])}" if e["duration_ms"] is not None else "")+("  ·  "+L("неполный интервал","incomplete interval") if p.get("complete") is False else "")+("  ·  "+note if note else "")
     def filtered():
         q=query.get().strip().casefold()
         return [e for e in events if lane_index(e) in lane_filter and event_group(e) in group_filter and event_key(e) in event_filter and (not q or q in label(e).casefold())]

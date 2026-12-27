@@ -112,12 +112,34 @@ def trend_buckets(matches,days,now):
         result.append(Bucket(bucket_start,bucket_end,summarize(grouped.get(i,[]))))
     return result
 
+def best_streaks(matches,now):
+    """Role-specific consecutive observed wins, ordered by saved timestamp/id."""
+    ordered=[]
+    for m in matches:
+        dt=timestamp(m.date,now)
+        if dt is not None and dt.timestamp()<=now.timestamp():
+            ordered.append((dt.timestamp(),m.id,m))
+    current={"survivor":0,"killer":0}
+    best=dict(current)
+    for _,_,m in sorted(ordered,key=lambda item:item[:2]):
+        role=m.role
+        if role not in current:
+            # Unknown role may have been a loss for either sequence.
+            current={"survivor":0,"killer":0}
+            continue
+        won=m.my_outcome=="escaped" if role=="survivor" else 3<=(m.dead or 0)<=4 and m.known>=3
+        current[role]=current[role]+1 if won else 0
+        best[role]=max(best[role],current[role])
+    return best["survivor"],best["killer"]
+
 @dataclass(frozen=True)
 class Dashboard:
     summary: Summary
     activity: tuple[Summary,Summary,Summary]
     trend: tuple[Bucket,...]
     undated: int
+    best_escape_streak: int=0
+    best_kill_streak: int=0
 
 def build_stats(matches,days=None,now=None):
     if days not in PERIODS:raise ValueError("Unsupported statistics period")
@@ -128,4 +150,4 @@ def build_stats(matches,days=None,now=None):
     trend=tuple(trend_buckets(selected,days,now))
     summary=summarize(selected)
     activity=tuple(summarize(filter_matches(matches,p,now)) for p in (None,7,30))
-    return Dashboard(summary,activity,trend,summary.total-sum(b.summary.total for b in trend))
+    return Dashboard(summary,activity,trend,summary.total-sum(b.summary.total for b in trend),*best_streaks(selected,now))

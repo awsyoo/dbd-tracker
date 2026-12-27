@@ -1,6 +1,7 @@
 # Personal settings, local match history, and credentials.
 *.json
 !config.example.json
+!assets/counter-digit-templates.json
 *.json.tmp
 *.sqlite*
 *.db*

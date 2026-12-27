@@ -1,4 +1,6 @@
 """Optional local clock-map module. No game memory, input hooks or game files."""
+from capture_broker import CaptureCancelled
+from contextlib import nullcontext
 from dataclasses import asdict, dataclass
 from pathlib import Path
 import json
@@ -8,6 +10,7 @@ import threading
 import queue
 import time
 import sys
+from capture_rates import poll_delay
 from PIL import Image
 from map_catalog import BY_ID, MAPS, match_map, match_filename, normalize
 
@@ -116,7 +119,7 @@ def _ocr_map(text, *, fuzzy=True):
             return BY_ID["rpd"+direction+"wing"]
     return None
 
-def detect_map(lines):
+def map_candidates(lines):
     # A long banner can be split into consecutive OCR boxes. Accept the
     # joined text only when it exactly matches a known name or alias.
     matches={m.id for text,confidence in lines
@@ -124,7 +127,27 @@ def detect_map(lines):
     for (first,a),(second,b) in zip(lines,lines[1:]):
         if min(a,b)>=.80 and (m:=_ocr_map(first+" "+second,fuzzy=False)):
             matches.add(m.id)
+    return matches
+
+def detect_map(lines):
+    matches=map_candidates(lines)
     return next(iter(matches)) if len(matches)==1 else None
+
+def read_map_banner(read,image):
+    from ocr_filters import local_text_contrast
+    lines=read(image)
+    matches=map_candidates(lines)
+    # Only retry a visible text candidate, not every blank/gameplay frame.
+    if not matches and lines:
+        matches=map_candidates([(t,c) for t,c in read(local_text_contrast(image)) if c>=.88])
+    return next(iter(matches)) if len(matches)==1 else None
+
+def read_end_label(read,image):
+    from ocr_filters import local_text_contrast
+    lines=read(image)
+    if detect_end(lines):return True
+    if not lines:return False
+    return detect_end([(t,c) for t,c in read(local_text_contrast(image)) if c>=.90])
 
 def detect_end(lines):
     return any(conf>=.82 and normalize(text) in ("continue","продолжить") for text,conf in lines)
@@ -151,14 +174,15 @@ class DetectionState:
         return self.current
 
 class Ocr:
-    def __init__(self, model_folder, language):
+    def __init__(self, model_folder, language, pool=None):
         from rapidocr_onnxruntime import RapidOCR
         kwargs={"intra_op_num_threads":1,"inter_op_num_threads":1}
         if language=="ru":
             model=Path(model_folder)/"cyrillic.onnx";keys=Path(model_folder)/"cyrillic.txt"
             if not model.is_file() or not keys.is_file():raise RuntimeError("Russian OCR requires a local Cyrillic model and dictionary")
             kwargs.update(rec_model_path=str(model),rec_keys_path=str(keys))
-        self.engine=RapidOCR(**kwargs)
+        self.engine=(pool.get((str(Path(model_folder).resolve()),language),lambda:RapidOCR(**kwargs))
+                     if pool is not None else RapidOCR(**kwargs))
     def read(self,image):
         import cv2
         import numpy as np
@@ -167,12 +191,22 @@ class Ocr:
         result,_=self.engine(array,use_cls=False,text_score=.65)
         return [(str(text).strip(),float(conf)) for _,text,conf in result or []]
 
+    def read_control(self,image):
+        """Single visible button label, without general text detection."""
+        import cv2
+        import numpy as np
+        array=cv2.cvtColor(np.asarray(image.convert("RGB")),cv2.COLOR_RGB2BGR)
+        result,_=self.engine(array,use_det=False,use_cls=False)
+        return [(str(text).strip(),float(conf)) for text,conf in result or []]
+
+
 class OverlayController:
     """Tk owns the state/UI; only one worker reads small crops at a time."""
-    def __init__(self,root,home,find_window,blocked=lambda:False):
+    def __init__(self,root,home,find_window,blocked=lambda:False, capture_broker=None,ocr_pool=None):
         self.root=root; self.home=Path(home)/"overlays";self.path=self.home/"settings.json"
         self.settings=OverlaySettings.load(self.path);self.library=MapLibrary(self.home/"maps")
-        self.find_window=find_window;self.blocked=blocked;self.state=DetectionState()
+        self.find_window=find_window;self.blocked=blocked;self.state=DetectionState();self.capture_broker=capture_broker;self.ocr_pool=ocr_pool
+        self.phase=lambda:"unknown";self.capture_interval=lambda:.8;self.last_phase="unknown";self.map_hint=lambda:None
         self.generation=0;self.results=queue.Queue();self.worker=None;self.timer=None;self.ocr=None;self.ocr_language=None
         self.last_scan=0.;self.last_end_scan=0.;self.error="";self.game=None;self.window=None;self.preview_until=0.;self.manual=None
         self.listeners=[];self.closed=False;self.suspended=False
@@ -215,28 +249,40 @@ class OverlayController:
     def _scan(self,generation,rect,language,check_end):
         try:
             from PIL import ImageGrab
-            if self.ocr is None or self.ocr_language!=language:
-                self.ocr=Ocr(self.home/"models",language);self.ocr_language=language
             # Revalidate foreground and exact rectangle before reading any pixels.
             if generation!=self.generation or self.blocked():return
             game=self.find_window()
             if game is None or game.bbox!=rect:return
-            shot=ImageGrab.grab(bbox=region(rect,"map"),all_screens=True)
-            if generation!=self.generation or self.blocked() or self.find_window()!=game:return
-            lines=self.ocr.read(shot)
+            def active():return not self.closed and generation==self.generation and not self.blocked() and self.find_window()==game and self.phase() in ("unknown","loading","match") and (self.capture_broker is None or (self.settings.enabled and self.settings.automatic and not self.suspended))
+            if not active():return
+            if self.ocr is None or self.ocr_language!=language:
+                self.ocr=Ocr(self.home/"models",language,self.ocr_pool) if self.ocr_pool is not None else Ocr(self.home/"models",language);self.ocr_language=language
+            map_box=region(rect,"map")
+            end_box=region(rect,"end") if check_end else None
+            bounds=tuple((min if i<2 else max)(map_box[i],end_box[i]) for i in range(4)) if end_box else map_box
+            if not active():return
+            shot=(self.capture_broker.capture(game,"maps",bounds,active)[0] if self.capture_broker is not None
+                  else ImageGrab.grab(bbox=bounds,all_screens=True))
+            def crop(box):return shot.crop(tuple(v-bounds[i%2] for i,v in enumerate(box)))
+            if not active():return
+            with (self.ocr_pool.guard(active) if self.ocr_pool is not None else nullcontext()):
+                map_id=read_map_banner(self.ocr.read,crop(map_box))
             # None means not sampled, not a negative end-screen observation.
             end=None
-            if check_end:
-                if generation!=self.generation or self.blocked():return
-                game=self.find_window()
-                if game is None or game.bbox!=rect:return
-                shot=ImageGrab.grab(bbox=region(rect,"end"),all_screens=True)
-                if generation!=self.generation or self.blocked() or self.find_window()!=game:return
-                end=detect_end(self.ocr.read(shot))
-            self.results.put((generation,detect_map(lines),end,""))
+            if end_box:
+                if not active():return
+                with (self.ocr_pool.guard(active) if self.ocr_pool is not None else nullcontext()):
+                    end=read_end_label(self.ocr.read,crop(end_box))
+            if not active():return
+            self.results.put((generation,map_id,end,""))
+        except CaptureCancelled:return
         except Exception as exc:self.results.put((generation,None,False,str(exc)[:180]))
+    def scan_interval(self,seeking):
+        return self.capture_interval() if seeking else max(1.25,self.capture_interval())
+
     def tick(self):
         self.timer=None
+        interval=None
         if self.closed:return
         now=time.monotonic()
         try:
@@ -252,15 +298,25 @@ class OverlayController:
                                self.state.pending==map_id and self.state.hits>=2)
                     if self.state.current!=old or confirmed:self.manual=None
                 self.notify()
-            if self.settings.enabled and not self.suspended and not self.blocked() and sys.platform=="win32":
+            phase=self.phase()
+            if phase in ("menu","lobby","results") and self.last_phase in ("match","loading"):
+                self.finish_match()
+            # A confirmed intro is already two OCR observations. No need to read it twice again.
+            hint=self.map_hint()
+            if phase in ("loading","match") and self.settings.automatic and hint and self.state.current!=hint:
+                self.state.current=hint;self.state.pending=hint;self.state.hits=2;self.manual=None;self.notify()
+            if phase!="unknown":self.last_phase=phase
+            if self.settings.enabled and not self.suspended and not self.blocked() and sys.platform=="win32" and phase in ("unknown","loading","match"):
                 self.game=self.find_window()
             else:self.game=None
-            if self.game and self.settings.automatic and not self.error:
+            if (not self.settings.enabled or not self.settings.automatic) and (self.worker is None or not self.worker.is_alive()):
+                self.ocr=None;self.ocr_language=None
+            if self.game and self.settings.automatic and not self.error and (phase!="match" or not self.state.current or self.manual is not None):
                 # Manual selection is a fallback, not a lock. Look for the next
                 # banner even when an earlier map is still visible.
                 seeking=(not self.state.current or self.manual is not None or
                          (self.state.pending is not None and self.state.pending!=self.state.current))
-                interval=.8 if seeking else 1.25
+                interval=self.scan_interval(seeking)
                 if now-self.last_scan>=interval and (self.worker is None or not self.worker.is_alive()):
                     self.last_scan=now
                     check_end=bool(self.state.current) and now-self.last_end_scan>=2.5
@@ -284,4 +340,6 @@ class OverlayController:
             if self.window:self.window.hide()
             self.notify()
         finally:
-            if not self.closed:self.timer=self.root.after(250,self.tick)
+            if not self.closed:
+                delay=poll_delay(100,self.last_scan,interval,time.monotonic()) if interval is not None else 250
+                self.timer=self.root.after(delay,self.tick)

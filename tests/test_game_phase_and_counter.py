@@ -1,0 +1,123 @@
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import Mock,patch
+from PIL import Image
+from game_phase import PhaseState,Evidence,phase_from_controls,probe,PhaseController
+from recognition_cache import ExactFeatures
+from timeline import Recorder,Observation
+from tracker import Store
+from timeline_capture import HudSchedule,TimelineController,read_observation
+from hook_timers import suggested_profile
+from digit_counter import recognize_counter,recognize_counter_alternate,templates,accepted
+
+
+def lines(*words):return [(w,.98) for w in words]
+
+
+class PhaseTests(unittest.TestCase):
+    def test_confirmation_and_unknown_reopens_all_modules(self):
+        s=PhaseState()
+        s.observe(Evidence("lobby"),1)
+        self.assertEqual(s.current(1),"unknown")
+        s.observe(Evidence("lobby"),2)
+        self.assertEqual(s.current(2),"lobby")
+        self.assertTrue(s.allows("streamers",2))
+        self.assertFalse(s.allows("maps",2))
+        self.assertFalse(s.allows("timeline",2))
+        s.observe(Evidence("match"),3)
+        self.assertEqual(s.current(3),"unknown")
+        self.assertTrue(s.allows("timeline",3))
+        s.observe(Evidence("match"),4)
+        self.assertTrue(s.allows("timers",4))
+        self.assertFalse(s.allows("streamers",4))
+        self.assertEqual(s.current(8),"unknown")
+        s.observe(Evidence(),9)
+        self.assertTrue(s.allows("streamers",9))
+
+    def test_loading_phase_does_not_confirm_conflicting_map_names(self):
+        s=PhaseState()
+        s.observe(Evidence("loading","a"),1)
+        s.observe(Evidence("loading","b"),2)
+        self.assertEqual(s.current(2),"loading")
+        self.assertIsNone(s.map_id)
+        s.observe(Evidence("loading","b"),3)
+        self.assertEqual(s.map_id,"b")
+
+    def test_localized_controls_require_independent_evidence(self):
+        self.assertEqual(phase_from_controls(lines("PLAY")).phase,"menu")
+        self.assertEqual(phase_from_controls(lines("ГОТОВО"),lines("НАЗАД")).phase,"lobby")
+        self.assertEqual(phase_from_controls(lines("READY")).phase,"unknown")
+        self.assertEqual(phase_from_controls(lines("CONTINUE")).phase,"unknown")
+        self.assertEqual(phase_from_controls(lines("CONTINUE"),heading=lines("MATCH","SCOREBOARD")).phase,"results")
+
+    def test_gameplay_probe_needs_objectives_and_does_not_ocr(self):
+        rect=(0,0,1920,1080)
+        capture=lambda box:Image.new("RGB",(box[2]-box[0],box[3]-box[1]))
+        read=Mock(return_value=[])
+        with patch("game_phase.classify_state",return_value=("free",.9)),patch("game_phase.hud_objectives",return_value=("generator",None,"killer")):
+            e=probe(rect,capture,read,[],ExactFeatures())
+            self.assertEqual(e.phase,"match");read.assert_not_called()
+        with patch("game_phase.classify_state",return_value=("free",.9)),patch("game_phase.hud_objectives",return_value=(None,None,None)):
+            self.assertEqual(probe(rect,capture,read,[],ExactFeatures(),False).phase,"unknown")
+
+    def test_phase_does_not_start_capture_when_all_modules_disabled(self):
+        root=Mock();find=Mock()
+        p=PhaseController(root,Path("."),find,lambda:False,lambda:False,lambda:[],lambda:"en",Mock())
+        with patch("game_phase.sys.platform","win32"),patch("game_phase.threading.Thread") as worker:
+            p.tick()
+            find.assert_not_called();worker.assert_not_called()
+        p.close()
+
+    def test_confirmed_results_finish_timeline_without_new_ocr(self):
+        with tempfile.TemporaryDirectory() as d:
+            find=Mock()
+            c=TimelineController(Mock(),Store(Path(d)/"db.sqlite").path,Path(d),find,lambda:False,lambda:True,lambda:[],lambda:"en")
+            c.phase=lambda:"results";c.recorder.begin(10,"map")
+            c.tick()
+            self.assertEqual(c.recorder.status,"finished")
+            find.assert_not_called()
+            self.assertEqual(c.store.live(c.recorder.id)["status"],"finished")
+
+
+class SamplingTests(unittest.TestCase):
+    def test_schedule_and_skipped_groups(self):
+        s=HudSchedule();all_groups=s.due(10,True);s.mark(10,all_groups)
+        self.assertEqual(s.due(10.2,True),frozenset({"chase"}))
+        self.assertIn("activity",s.due(10.4,True))
+        self.assertNotIn("objectives",s.due(10.4,True))
+        self.assertIn("objectives",s.due(10.6,True))
+
+    def test_skipped_fields_do_not_reset_confirmation(self):
+        r=Recorder();r.begin(1,"map")
+        states=("injured","free","free","free")
+        def observed(now,n,deep):
+            return Observation(now,True,states,n,deep_wounds=(deep,False,False,False),sampled=frozenset({"activity","objectives"}))
+        r.observe(observed(2,5,False));r.observe(observed(2.6,5,False))
+        r.observe(observed(3,4,True))
+        r.observe(Observation(3.2,True,states,sampled=frozenset({"chase"})))
+        r.observe(observed(3.6,4,True))
+        self.assertEqual(r.gen,4)
+        self.assertEqual(sum(e.type=="generator" for e in r.events),1)
+        self.assertEqual(sum(e.type=="deep_wound" for e in r.events),1)
+
+    def test_slow_groups_do_not_call_detectors_when_not_due(self):
+        rect=(0,0,1920,1080);profile=suggested_profile()
+        capture=lambda box:Image.new("RGB",(box[2]-box[0],box[3]-box[1]))
+        ocr=Mock()
+        with patch("timeline_capture.classify_state",return_value=("free",.9)),patch("timeline_capture.hud_objectives") as objectives,patch("timeline_capture.activity") as activity,patch("timeline_capture.hook_ticks") as hooks:
+            o,_,_=read_observation(3,rect,capture,ocr,[profile],True,False,False,False,False,False,{("role",profile):"survivor"},sampled={"chase"})
+        self.assertTrue(o.valid)
+        objectives.assert_not_called();activity.assert_not_called();hooks.assert_not_called();ocr.read.assert_not_called()
+
+
+class CounterTests(unittest.TestCase):
+    def test_templates_all_digits_and_reject_blank(self):
+        self.assertEqual(set(templates()),set(range(1,6)))
+        self.assertIsNone(recognize_counter(Image.new("RGB",(52,80),"gray")))
+        self.assertIsNone(accepted([(.8,2),(.75,3)]))
+        self.assertEqual(accepted([(.85,2),(.60,3)]),2)
+
+    def test_alternate_disagreement_does_not_guess(self):
+        with patch("digit_counter.rank",side_effect=[[(.48,3),(.42,5)],[(.8,5),(.5,3)]]):
+            self.assertIsNone(recognize_counter_alternate(None,None))

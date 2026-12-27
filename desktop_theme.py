@@ -171,6 +171,14 @@ def apply_theme(root):
     style.map("Tab.TButton",background=[("active",FIELD)],foreground=[("active",TEXT)],bordercolor=[("focus",FOCUS)])
     style.configure("TabActive.TButton",background=FIELD,foreground=TEXT,bordercolor=FIELD,lightcolor=FIELD,darkcolor=FIELD,padding=(12,7),font=("Segoe UI Semibold",10))
     style.map("TabActive.TButton",bordercolor=[("focus",FOCUS)],background=[("active",FIELD)])
+    style.configure("Settings.TNotebook",background=BG,borderwidth=0,tabmargins=(0,0,0,4))
+    style.configure("Settings.TNotebook.Tab",background=BG,foreground=MUTED,padding=(12,7),
+                    bordercolor=BG,lightcolor=BG,darkcolor=BG)
+    style.map("Settings.TNotebook.Tab",background=[("selected",FIELD),("active",SURFACE)],
+              foreground=[("selected",TEXT),("active",TEXT)])
+    style.configure("Capture.Horizontal.TScale",background=ACCENT,troughcolor=FIELD,bordercolor=BG,
+                    lightcolor=ACCENT,darkcolor=ACCENT)
+    style.map("Capture.Horizontal.TScale",background=[("active",ACCENT_HOVER)])
     style.configure("TEntry",fieldbackground=FIELD,foreground=TEXT,insertcolor=TEXT,
                     padding=(8,5),bordercolor=BORDER,lightcolor=FIELD,darkcolor=FIELD)
     style.map("TEntry",bordercolor=[("focus",FOCUS)],fieldbackground=[("disabled",SURFACE)])

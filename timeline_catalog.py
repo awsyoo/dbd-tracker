@@ -68,7 +68,7 @@ SEMANTIC_GROUPS={
     "players":("disconnect_score",),
 }
 STATE_GROUPS={
-    "combat":("injured","downed","carried","released","free","deep_wound","deep_wound_end"),
+    "combat":("injured","downed","carried","released","dropped","free","deep_wound","deep_wound_end"),
     "chase":("chase_start","chase_end","chase"),
     "hooks":("hooked","unhook","hook_stage"),
     "support":("healed","recovered","self_heal_start","self_heal_end","heal_other_start","heal_other_end","self_heal","heal_other","mend_self","mend_self_start","mend_self_end","recover_dying","recover_dying_start","recover_dying_end"),

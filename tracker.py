@@ -24,9 +24,10 @@ import numpy as np
 from PIL import Image
 from localization import EN, language_of, translate
 import desktop_theme as theme
+from capture_rates import normalize_rates, interval as capture_interval
 from scripts.update_app import latest_release, validate_checkout
 
-VERSION = "0.9.10"
+VERSION = "0.9.18"
 ROOT = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
 
 def choose_home(root=ROOT):
@@ -45,7 +46,7 @@ APP_HOME = choose_home()
 DATA = APP_HOME / "data"
 CONFIG = APP_HOME / "config.json"
 DEFAULT_CONFIG = {"my_nickname": "", "spreadsheet_id": "", "service_account_file": "",
-                  "auto_review_min_confidence": 0.80, "language": "en", "auto_check_updates": True, "auto_sync_google": False, "timeline_enabled": False}
+                  "auto_review_min_confidence": 0.80, "language": "en", "auto_check_updates": True, "auto_sync_google": False, "timeline_enabled": False, "capture_fps": normalize_rates()}
 
 # Perk names are identifiers only; source: DBD Toolbox, patch 10.3.2b (2026-12-19).
 # No game images, descriptions, or match data are bundled.
@@ -463,6 +464,7 @@ def config(path=None, require_nick=True):
     cfg["auto_check_updates"]=cfg.get("auto_check_updates") is not False
     cfg["auto_sync_google"]=cfg.get("auto_sync_google") is True
     cfg["timeline_enabled"]=cfg.get("timeline_enabled") is True
+    cfg["capture_fps"]=normalize_rates(cfg.get("capture_fps"))
     if require_nick and not cfg["my_nickname"]:
         raise ValueError("Сначала запусти трекер и укажи свой ник.")
     return cfg
@@ -480,6 +482,7 @@ def validate_settings(cfg, home=None):
     out["auto_check_updates"]=out.get("auto_check_updates") is not False
     out["auto_sync_google"]=out.get("auto_sync_google") is True
     out["timeline_enabled"]=out.get("timeline_enabled") is True
+    out["capture_fps"]=normalize_rates(out.get("capture_fps"))
     nick = out.get("my_nickname", "").strip()
     if not nick:
         raise ValueError("Укажи свой ник из итоговой таблицы игры.")
@@ -510,7 +513,12 @@ def settings_dialog(parent,cfg):
     win.configure(bg=theme.BG)
     win.resizable(False,False)
     if parent.winfo_viewable():win.transient(parent)
-    frame=ttk.Frame(win,padding=24);frame.grid(sticky="nsew")
+    notebook=ttk.Notebook(win,style="Settings.TNotebook");notebook.pack(fill="both",expand=True,padx=16,pady=(16,0))
+    frame=ttk.Frame(notebook,padding=12)
+    notebook.add(frame,text="Основные" if language_of(cfg)=="ru" else "General")
+    from capture_rate_view import CaptureRateView
+    rates=CaptureRateView(notebook,cfg,language_of(cfg))
+    notebook.add(rates,text="Производительность" if language_of(cfg)=="ru" else "Performance")
     ttk.Label(frame,text=L("Настройки"),style="Heading.TLabel").grid(row=0,column=0,columnspan=2,sticky="w",pady=(0,17))
     nickname=tk.StringVar(master=win,value=cfg.get("my_nickname",""))
     sheet=tk.StringVar(master=win,value=cfg.get("spreadsheet_id",""))
@@ -540,14 +548,14 @@ def settings_dialog(parent,cfg):
     answer=[]
     def commit(event=None):
         try:
-            result=validate_settings({**cfg,"my_nickname":nickname.get(),"spreadsheet_id":sheet.get(),"service_account_file":key.get(),"language":"ru" if lang.get()=="Русский" else "en","auto_check_updates":auto_update.get(),"auto_sync_google":auto_sync.get(),"timeline_enabled":timeline_enabled.get()})
+            result=validate_settings({**cfg,"my_nickname":nickname.get(),"spreadsheet_id":sheet.get(),"service_account_file":key.get(),"language":"ru" if lang.get()=="Русский" else "en","auto_check_updates":auto_update.get(),"auto_sync_google":auto_sync.get(),"timeline_enabled":timeline_enabled.get(),"capture_fps":rates.values()})
             save_config(result)
         except (ValueError,OSError) as exc:
             messagebox.showerror("DBD Tracker",translate("ru" if lang.get()=="Русский" else "en",str(exc)),parent=win)
             return
         answer.append(result)
         win.destroy()
-    foot=ttk.Frame(frame);foot.grid(row=14,column=0,columnspan=2,sticky="e",pady=(14,0))
+    foot=ttk.Frame(win);foot.pack(anchor="e",padx=16,pady=14)
     ttk.Button(foot,text=L("Сохранить / Save"),command=commit,style="Accent.TButton").pack(side="left",padx=5)
     ttk.Button(foot,text=L("Отмена / Cancel"),command=win.destroy).pack(side="left",padx=5)
     win.bind("<Return>",commit);win.bind("<Escape>",lambda _:win.destroy())
@@ -1199,6 +1207,23 @@ class PerkReferences:
         return sorted(zip(names,map(float,scores)),key=lambda p:(-p[1],p[0]))
 
     def suggest(self, image, role):
+        accepted,ranked=self._suggest_once(image,role)
+        if accepted or not ranked or image.width<48 or image.height<48:
+            return accepted,ranked
+        # A row-wide diamond alignment is not exact for every individual icon.
+        # Retry only uncertain slots, with two modest central crops; both must
+        # pass the normal thresholds and agree with the original shortlist.
+        w,h=image.size
+        trials=[self._suggest_once(image.crop((i,i,w-i,h-i)),role) for i in (1,2)]
+        names=[name for name,_ in trials]
+        if names[0] and names[0]==names[1] and names[0] in {name for name,_ in ranked[:2]}:
+            accepted=names[0]
+        best=dict(ranked)
+        for _,candidates in trials:
+            for name,score in candidates:best[name]=max(best.get(name,-1),score)
+        return accepted,sorted(best.items(),key=lambda p:(p[0]!=accepted,-p[1],p[0]))
+
+    def _suggest_once(self, image, role):
         feature=scoreboard_feature(image)
         ranked=self.rank(feature,role)
         if {("shape",role),("frame",role)} <= self._model_modes:
@@ -1430,10 +1455,15 @@ def choose_row(candidates, my_nick, threshold=0.80):
            for c in candidates if c[0] and c[1].strip()]
     if not valid:
         # If only the character is visible, preserve it for quick review.
-        name=next((canonical_character(c[0]) for c in candidates if c[0]),"")
+        names=[canonical_character(c[0]) for c in candidates if c[0]]
+        name=next((n for n in names if n in CHARACTERS),names[0] if names else "")
         return name,"",0.0,"skip",["ник не прочитан"]
+    # A split or joined character name may be misread as part of a nickname.
+    # Prefer candidates with an exact catalog identity, not fuzzy nick guesses.
+    known=[c for c in valid if c[0] in CHARACTERS]
     # Our exact known nickname is much more reliable than a competing OCR typo.
     own=[c for c in valid if text_key(c[1])==text_key(my_nick) and c[2]>=0.65]
+    if known:valid=known+[c for c in own if c not in known]
     ranked=own or valid
     def votes(c):
         return sum(text_key(d[1])==text_key(c[1]) for d in valid)
@@ -1443,7 +1473,7 @@ def choose_row(candidates, my_nick, threshold=0.80):
     count=len(agreeing)
     # Match character by majority independently of nickname and standardize
     # names such as THEXENOMORPH to THE XENOMORPH.
-    same_char=max(valid,key=lambda c:(sum(char_key(d[0])==char_key(c[0]) for d in valid),c[4],c[2]))
+    same_char=max(valid,key=lambda c:(c[0] in CHARACTERS,sum(char_key(d[0])==char_key(c[0]) for d in valid),c[4],c[2]))
     name=canonical_character(same_char[0])
     status=classify(name,nick,bot,my_nick)
     reasons=[]
@@ -1505,10 +1535,18 @@ def prefix_split(text):
 # No external assets or game files are used. Unfamiliar glyphs remain unknown.
 ICON_REFERENCES = {'escaped': [[0.584, 0.502, 0.333, 0.502, 0.416, 0.502, 0.0, 0.0, 0.333, 0.125, 0.0, 0.753, 0.584, 1.0, 0.749, 0.376, 0.0, 0.875, 0.333, 0.749, 0.584, 0.0, 0.251, 0.753, 0.333, 0.0, 0.169, 0.0, 0.333, 0.753, 0.416, 0.502, 0.333, 0.502, 0.584, 0.376, 0.438], [0.416, 0.251, 0.251, 0.416, 0.251, 0.416, 0.082, 0.0, 0.416, 0.082, 0.0, 0.502, 0.416, 0.627, 0.918, 0.416, 0.0, 0.667, 0.0, 0.875, 0.584, 0.169, 0.0, 0.835, 0.251, 0.125, 0.251, 0.0, 0.0, 0.918, 0.333, 0.251, 0.333, 0.502, 0.502, 0.667, 0.467], [0.502, 0.502, 0.416, 0.251, 0.333, 1.0, 0.0, 0.0, 0.502, 0.125, 0.0, 1.0, 0.251, 0.753, 0.667, 0.502, 0.0, 1.0, 0.169, 0.875, 0.667, 0.125, 0.0, 1.0, 0.416, 0.0, 0.333, 0.0, 0.0, 1.0, 0.416, 0.251, 0.416, 0.502, 0.502, 0.502, 0.438], [0.416, 0.251, 0.251, 0.416, 0.376, 0.835, 0.082, 0.0, 0.416, 0.251, 0.0, 0.502, 0.502, 0.376, 0.918, 0.502, 0.0, 0.667, 0.0, 0.753, 0.584, 0.251, 0.0, 0.667, 0.251, 0.251, 0.251, 0.082, 0.0, 0.584, 0.251, 0.251, 0.333, 0.502, 0.251, 0.502, 0.467]], 'dead': [[0.0, 0.051, 0.478, 0.478, 0.102, 0.0, 0.0, 0.353, 0.278, 0.639, 0.6, 0.761, 0.161, 0.349, 0.439, 0.478, 0.302, 0.961, 0.639, 0.0, 0.0, 0.0, 0.0, 0.278, 0.8, 0.102, 0.0, 0.0, 0.0, 0.0, 0.761, 0.0, 0.0, 0.0, 0.0, 0.0, 0.653], [0.416, 1.0, 1.0, 0.875, 0.667, 0.125, 0.667, 0.333, 0.89, 0.667, 0.667, 1.0, 0.749, 0.627, 0.667, 0.875, 0.502, 0.627, 0.333, 0.502, 0.251, 0.627, 0.416, 0.251, 0.0, 0.835, 0.11, 0.0, 0.443, 0.0, 0.0, 0.251, 0.502, 0.376, 0.667, 0.0, 0.477], [0.125, 1.0, 1.0, 1.0, 0.749, 0.376, 0.667, 0.443, 1.0, 0.835, 0.667, 1.0, 1.0, 0.584, 0.753, 0.627, 0.502, 0.875, 0.0, 0.835, 0.251, 0.627, 0.667, 0.376, 0.0, 0.443, 0.0, 0.0, 0.443, 0.0, 0.0, 0.169, 0.502, 0.376, 0.667, 0.0, 0.445]]}
 
-def outcome_descriptor(image):
+def outcome_descriptor(image, relative=None):
     a=np.asarray(image.convert("RGB"),dtype=np.float32)
     gray=a.mean(2)
-    mask=(gray>=145)&((a.max(2)-a.min(2))<75)
+    if relative is None:
+        mask=(gray>=145)&((a.max(2)-a.min(2))<75)
+    else:
+        # Local contrast rather than a fixed white level, for dimmed rows.
+        baseline,peak=np.percentile(gray,(50,97))
+        if peak-baseline<12:return None
+        neutral=(a.max(2)-a.min(2))<max(15,(peak-baseline)*.65)
+        mask=(gray>=baseline+relative*(peak-baseline))&neutral
+        if not .025<=mask.mean()<=.40:return None
     ys,xs=np.where(mask)
     if len(xs)<35: return None
     x0,x1=int(np.percentile(xs,2)),int(np.percentile(xs,98))+1
@@ -1519,13 +1557,20 @@ def outcome_descriptor(image):
     return np.r_[small.flatten(),(x1-x0)/(y1-y0)*.7]
 
 def detect_outcome(icon):
-    f=outcome_descriptor(icon)
-    if f is None:return "unknown"
-    scores=sorted((min(float(np.linalg.norm(f-np.asarray(v))) for v in refs),name)
-                   for name,refs in ICON_REFERENCES.items())
-    if scores[0][0] <= 1.10 and scores[1][0]-scores[0][0]>=0.35:
-        return scores[0][1]
-    return "unknown"
+    def classify_feature(f,limit,margin):
+        if f is None:return "unknown"
+        scores=sorted((min(float(np.linalg.norm(f-np.asarray(v))) for v in refs),name)
+                       for name,refs in ICON_REFERENCES.items())
+        return scores[0][1] if scores[0][0]<=limit and scores[1][0]-scores[0][0]>=margin else "unknown"
+    result=classify_feature(outcome_descriptor(icon),1.10,.35)
+    if result!="unknown":return result
+    # Dimmed rows need two agreeing contrast masks, not relaxed distances.
+    votes=[classify_feature(outcome_descriptor(icon,t),1.10,.35) for t in (.50,.60)]
+    return votes[0] if votes[0]==votes[1] else "unknown"
+
+def scoreboard_title(boxes):
+    title=char_key(" ".join(b[2] for b in boxes))
+    return "SCOREBOARD" in title or ("ТАБЛИЦА" in title and ("РЕЗУЛЬТАТОВ" in title or "МАТЧА" in title))
 
 class Reader:
     def __init__(self, cfg):
@@ -1536,6 +1581,21 @@ class Reader:
         self.cfg = cfg
         self.references = PerkReferences()
         self.ocr = RapidOCR(intra_op_num_threads=2, inter_op_num_threads=2)
+        self._cyrillic=None
+        self._cyrillic_attempted=False
+
+    def cyrillic(self):
+        if not self._cyrillic_attempted:
+            self._cyrillic_attempted=True
+            model=DATA/"overlays"/"models"/"cyrillic.onnx"
+            keys=model.with_suffix(".txt")
+            if model.is_file() and keys.is_file():
+                try:
+                    from rapidocr_onnxruntime import RapidOCR
+                    self._cyrillic=RapidOCR(intra_op_num_threads=2,inter_op_num_threads=1,rec_model_path=str(model),rec_keys_path=str(keys))
+                except Exception:
+                    pass
+        return self._cyrillic
 
     @staticmethod
     def sharpen(crop):
@@ -1543,12 +1603,12 @@ class Reader:
         base = cv2.GaussianBlur(gray, (0, 0), 3)
         return np.clip((gray.astype(float)-base.astype(float))*5 + 100, 0, 255).astype("uint8")
 
-    def boxes(self, crop):
+    def boxes(self, crop, engine=None):
         if crop.ndim == 2:
             crop = cv2.cvtColor(crop, cv2.COLOR_GRAY2BGR)
         enlarged = cv2.resize(crop, None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
         enlarged = cv2.copyMakeBorder(enlarged, 12,12,12,12, cv2.BORDER_CONSTANT, value=(100,100,100))
-        result, _ = self.ocr(enlarged, use_cls=False, text_score=0.45)
+        result, _ = (engine if engine is not None else self.ocr)(enlarged, use_cls=False, text_score=0.45)
         boxes = []
         for box, txt, conf in result or []:
             x0 = (min(p[0] for p in box)-12)/3
@@ -1572,6 +1632,18 @@ class Reader:
         name, initial = prefix_split(first[2])
         if not initial:
             name = canonical_character(first[2].strip(" ,;."))
+        # RapidOCR sometimes separates the character's first and last names.
+        # Extend only a contiguous initial run that exactly matches the catalog.
+        if canonical_character(name) not in CHARACTERS:
+            for end in range(i+1,min(i+4,len(boxes))):
+                if boxes[end][0]-boxes[end-1][1]>24:break
+                joined=" ".join(b[2] for b in boxes[i:end+1])
+                candidate,tail=prefix_split(joined)
+                if canonical_character(candidate) in CHARACTERS:
+                    name,initial=candidate,tail
+                    first=(first[0],boxes[end][1],joined,min(b[3] for b in boxes[i:end+1]))
+                    i=end
+                    break
         bot = bool(re.search(r"(?:^|\s)BOT\s*$", initial, flags=re.I))
         initial = strip_bot_badge(initial)
         parts = [initial] if initial else []
@@ -1593,15 +1665,23 @@ class Reader:
         return canonical_character(name), nick, confidence if nick else 0., bot, not bool(initial)
 
     def read(self, image):
+        from ocr_filters import filtered_bgr
         # Reference layout measured on the two supplied 2048px screenshots.
         w,h = image.size
         if not 1.74 <= w/h <= 1.82:
             raise ValueError(f"Нужен экран 16:9, получено {w}×{h}. Проверь настройки игры.")
         normalized_image=image.convert("RGB").resize((2048,1148),Image.Resampling.LANCZOS)
         a = cv2.cvtColor(np.asarray(normalized_image),cv2.COLOR_RGB2BGR)
-        title_boxes = self.boxes(a[86:165,78:395])
-        title = " ".join(b[2] for b in title_boxes).upper().replace(" ","")
-        if "SCOREBOARD" not in title:
+        title_crop=a[75:180,65:460]
+        title_boxes=self.boxes(title_crop)
+        if not scoreboard_title(title_boxes):
+            title_boxes=self.boxes(self.sharpen(title_crop))
+        if not scoreboard_title(title_boxes):
+            title_boxes=self.boxes(filtered_bgr(title_crop))
+        if not scoreboard_title(title_boxes):
+            cyrillic=self.cyrillic()
+            if cyrillic is not None:title_boxes=self.boxes(title_crop,cyrillic)
+        if not scoreboard_title(title_boxes):
             raise ValueError("Не найден MATCH SCOREBOARD. Открой итоговую таблицу после завершения матча.")
         rows=[]
         for idx in range(5):
@@ -1613,6 +1693,16 @@ class Reader:
             # min_nickname_confidence=0.97. The new option is opt-in tuning.
             threshold=float(self.cfg.get("auto_review_min_confidence",0.80))
             name,nick,conf,status,reasons=choose_row(candidates,self.cfg["my_nickname"],threshold)
+            if reasons or status=="skip" or name not in CHARACTERS:
+                # A larger text crop can recover clipped glyphs, especially
+                # when the UI is scaled. Do not merge partial nickname guesses.
+                wider=a[y-17:y+19,264:775]
+                candidates.append(self.parse_boxes(self.boxes(wider)))
+                candidates.append(self.parse_boxes(self.boxes(filtered_bgr(wider))))
+                cyrillic=self.cyrillic()
+                if cyrillic is not None:
+                    candidates.extend(self.parse_boxes(self.boxes(v,cyrillic)) for v in (wider,self.sharpen(wider)))
+                name,nick,conf,status,reasons=choose_row(candidates,self.cfg["my_nickname"],threshold)
             score_crop=a[y+41:y+71,755:876]
             score_text, score_conf=self.direct(score_crop)
             def read_score(value):
@@ -1622,7 +1712,7 @@ class Reader:
             if score is None or score_conf<0.60:
                 score_boost=self.sharpen(score_crop)
                 alternatives=[(score,score_conf)]
-                for variant in (score_boost,255-score_boost):
+                for variant in (score_boost,255-score_boost,filtered_bgr(score_crop)):
                     t,p=self.direct(variant)
                     alternatives.append((read_score(t),p))
                 readable=[v for v in alternatives if v[0] is not None]
@@ -2736,9 +2826,15 @@ def find_game_window(require_foreground=False):
             pass
         return True
 
-    u.EnumWindows.argtypes = [callback_type, wintypes.LPARAM]
-    u.EnumWindows.restype = wintypes.BOOL
-    u.EnumWindows(visit, 0)
+    if require_foreground:
+        # For continuous overlays, only the foreground window can possibly
+        # qualify. Never enumerate unrelated processes/windows on every poll.
+        if not foreground:return None
+        visit(foreground,0)
+    else:
+        u.EnumWindows.argtypes = [callback_type, wintypes.LPARAM]
+        u.EnumWindows.restype = wintypes.BOOL
+        u.EnumWindows(visit, 0)
     selected = select_game_window(windows, foreground)
     if require_foreground:
         return selected if selected is not None and selected.hwnd == foreground else None
@@ -2831,16 +2927,33 @@ def run_gui(cfg, store, *, preview_driver=None):
     from overlay_view import open_overlay
     from hook_timers import TimerController
     from hook_timer_view import open_timers
-    overlay=OverlayController(root,DATA,lambda:find_game_window(require_foreground=True),busy.is_set)
-    timers=TimerController(root,DATA,lambda:find_game_window(require_foreground=True),busy.is_set)
+    from capture_broker import CaptureBroker
+    from recognition_cache import OCRPool
+    captures=CaptureBroker();ocr_pool=OCRPool()
+    overlay=OverlayController(root,DATA,lambda:find_game_window(require_foreground=True),busy.is_set,captures,ocr_pool)
+    timers=TimerController(root,DATA,lambda:find_game_window(require_foreground=True),busy.is_set,captures)
     from lobby_streamers import StreamerController
     from streamer_view import open_streamers
-    streamers=StreamerController(root,DATA,lambda:find_game_window(require_foreground=True),busy.is_set,CHARACTERS,lambda:cfg.get("my_nickname",""),store.encounter_counts,store.remember_twitch)
+    streamers=StreamerController(root,DATA,lambda:find_game_window(require_foreground=True),busy.is_set,CHARACTERS,lambda:cfg.get("my_nickname",""),store.encounter_counts,store.remember_twitch,captures,ocr_pool=ocr_pool)
     from timeline_capture import TimelineController
     try:
-        timeline=TimelineController(root,store.path,DATA/"overlays"/"models",lambda:find_game_window(require_foreground=True),busy.is_set,lambda:cfg.get("timeline_enabled",False),lambda:list(timers.settings.profiles.values()),lambda:overlay.settings.game_language)
+        timeline=TimelineController(root,store.path,DATA/"overlays"/"models",lambda:find_game_window(require_foreground=True),busy.is_set,lambda:cfg.get("timeline_enabled",False),lambda:list(timers.settings.profiles.values()),lambda:overlay.settings.game_language,captures,ocr_pool)
+        from game_phase import PhaseController
+        def enabled_modules():
+            return (overlay.settings.enabled and overlay.settings.automatic and not overlay.suspended,
+                    timers.settings.enabled and bool(timers.settings.profiles) and not timers.calibrating,
+                    streamers.settings.enabled and not streamers.suspended,
+                    timeline.enabled())
+        phases=PhaseController(root,DATA/"overlays"/"models",lambda:find_game_window(require_foreground=True),busy.is_set,
+                               lambda:any(enabled_modules()),lambda:list(timers.settings.profiles.values()),lambda:overlay.settings.game_language,captures,ocr_pool)
+        overlay.phase=timers.phase=streamers.phase=timeline.phase=phases.current
+        for module,controller in (("maps",overlay),("timers",timers),("streamers",streamers),("timeline",timeline),("phase",phases)):
+            controller.capture_interval=lambda module=module:capture_interval(cfg,module)
+        overlay.map_hint=timeline.map_hint=phases.map_hint
+        # A confirmed independent phase now gates lobby checks; timeline is not required.
+        captures.can_share=lambda:sum(on and phases.allows(module) for on,module in zip(enabled_modules(),("maps","timers","streamers","timeline")))>=1
     except Exception:
-        shutdown_gui(root,stop,(overlay,timers,streamers))
+        shutdown_gui(root,stop,(overlay,timers,streamers,captures))
         raise
     live_timeline_window=None
     timeline_page=None
@@ -3631,7 +3744,8 @@ def run_gui(cfg, store, *, preview_driver=None):
         except Exception as exc:events.put(("complete",L(str(exc)),False))
     def pump():
         nonlocal update_checking,pending_update
-        if stop.is_set():return
+        if stop.is_set():captures.close();return
+        captures.prune(busy.is_set())
         try:
             while True:
                 e=events.get_nowait()
@@ -3674,12 +3788,12 @@ def run_gui(cfg, store, *, preview_driver=None):
             root.update_idletasks()
             preview_driver(root,open_demo,edit_settings)
         finally:
-            shutdown_gui(root,stop,(overlay,timers,streamers,timeline))
+            shutdown_gui(root,stop,(overlay,timers,streamers,timeline,phases,captures))
         return None
     store.export(DATA,language_of(cfg))
     threading.Thread(target=hotkey_loop,daemon=True).start()
     root.after(100,pump)
-    overlay.start();timers.start();streamers.start();timeline.start()
+    phases.start();overlay.start();timers.start();streamers.start();timeline.start()
     if cfg.get("spreadsheet_id") and cfg.get("auto_sync_google",False):
         root.after(400,manual_sync)
     if cfg.get("auto_check_updates",True):root.after(1500,check_updates)
@@ -3687,7 +3801,7 @@ def run_gui(cfg, store, *, preview_driver=None):
     try:
         root.mainloop()
     finally:
-        shutdown_gui(root,stop,(overlay,timers,streamers,timeline))
+        shutdown_gui(root,stop,(overlay,timers,streamers,timeline,phases,captures))
     return update_tag
 
 def main():

@@ -3,7 +3,8 @@ from functools import lru_cache
 import json
 from pathlib import Path
 import numpy as np
-from PIL import Image
+from PIL import Image,ImageOps,ImageFilter
+from digit_counter import counter_box,recognize_counter_robust,recognize_counter_resampled
 from hook_timers import descriptor, core_box, observe_icon, classify_observation, builtin_references, score_bank
 
 @lru_cache(maxsize=1)
@@ -13,12 +14,35 @@ def references():
         return {k:np.asarray(v,dtype=np.float32) for k,v in data['references'].items()} if data['version']==1 else {}
     except (OSError,ValueError,KeyError,TypeError):return {}
 
+def hook_skull_shape(image):
+    """Distinguish the curved hook from the wide, central skull silhouette."""
+    a=np.asarray(image.convert("RGB").resize((36,36),Image.Resampling.BILINEAR),dtype=np.float32)
+    low=a.min(2)
+    lo,hi=np.percentile(low,[40,95])
+    if hi-lo<10:return None
+    mask=low>lo+.56*(hi-lo)
+    n=mask.sum()
+    if not .03*mask.size<=n<=.50*mask.size:return None
+    left=mask[:16,:18].sum()/n
+    bottomleft=mask[18:,:18].sum()/n
+    right=mask[:16,18:].sum()/n
+    centre=mask[6:17,6:24].sum()/n
+    if left<.04 and bottomleft>.15 and right>.24 and centre<.26:return "hooked"
+    if left>.12 and centre>.32:return "sacrificed"
+    return None
+
 def classify_state(image):
     obs=observe_icon(image);refs=references()
     scores={k:score_bank(obs.vector,refs.get(k,())) for k in ('free','injured','downed','carried','hooked','sacrificed','dead','escaped')}
     base,confidence=classify_observation(obs,builtin_references())
     ranked=sorted(scores,key=scores.get,reverse=True)
     best,runner=ranked[:2];s=scores[best]
+    # Terminal observations cannot be undone by the recorder. Check the actual
+    # silhouette when a hook or skull is the strongest reference candidate.
+    if best in ("hooked","sacrificed") and s>=.75:
+        shape=hook_skull_shape(image)
+        if shape and scores[shape]>=.75:
+            return shape,min(scores[shape],.95)
     if s>=.77 and s-scores[runner]>=.025:
         if best!='free' or base not in ('hooked','downed','carried','dead','escaped','sacrificed'):
             return best,s
@@ -41,36 +65,55 @@ def deep_wound(image):
                for i in range(1,len(row)-2))
 
 def chase_marker(image,history=None):
-    """Side tendrils only; the permanent obsession outline is not chase evidence.
-    For obsession, require motion of the long side arms, not brightness alone.
-    """
+    """Require paired side arms; static obsession brackets are not a chase."""
     a=np.asarray(image.convert('RGB').resize((126,95)),dtype=np.int16)
     low=a.min(2);sat=a.max(2)-low
-    mask=(low>60)&(sat<29)&(low>np.median(low)+22)
+    median=float(np.median(low))
+    mask=(low>60)&(sat<29)&(low>median+22)
     bright=(low>140)&(sat<35)
-    # Reject the circular killer-specific chains independently of the side arms.
-    if bright[:32,25:101].sum()>55 and bright[65:,25:101].sum()>55:return None
-    upper_left=mask[5:48,3:42].sum();upper_right=mask[5:48,84:123].sum()
-    lower_left=mask[50:90,3:42].sum();lower_right=mask[50:90,84:123].sum()
-    # Long brackets extend along both sides. Once detected, retain the classification
-    # through dim or animated frames; only reset on entering a new match/profile.
-    long_arms=upper_left>=35 and upper_right>=35
+    if bright[:32,40:86].sum()>55 and bright[65:,40:86].sum()>55:
+        if history is not None:history.clear()
+        return None
+    sides=[];upper=[];lower=[];brightness=[];positions=[];heights=[]
+    for m,l in ((mask,low),(mask[:,::-1],low[:,::-1])):
+        u=m[5:48,3:42];v=m[50:90,3:42]
+        upper.append(int(u.sum()));lower.append(int(v.sum()))
+        sides.append(m[5:90,3:42])
+        ys,xs=np.nonzero(v)
+        brightness.append(float(np.median(l[50:90,3:42][v])) if len(xs) else 0.)
+        positions.append(float(xs.mean()) if len(xs) else 0.)
+        heights.append(len(np.unique(ys)))
+    long_arms=min(upper)>=35 or (max(upper)>=100 and min(lower)>=55 and max(positions)>=10)
     if history is not None:
-        history["obsession"]=history.get("obsession",False) or long_arms
+        # Two clear short/empty observations can release a stale obsession
+        # classification. Missing or occluded observations do not start a chase.
+        if long_arms:
+            history["obsession"]=True;history["short_frames"]=0
+        elif history.get("obsession"):
+            history["short_frames"]=history.get("short_frames",0)+1
+            if history["short_frames"]>=2:history.clear()
     obsession=long_arms or (history is not None and history.get("obsession",False))
     if obsession:
-        sides=np.concatenate((mask[5:90,3:42],mask[5:90,84:123]),axis=1)
         old=history.get("sides") if history is not None else None
-        if history is not None:history["sides"]=sides
-        if old is None:return False
-        # Movement must change both sides substantially; static obsession brackets
-        # or minor background/brightness variation do not count.
-        diff=np.logical_xor(sides,old)
-        union=np.logical_or(sides,old)
-        motion=[diff[:,i:j].sum()/max(1,union[:,i:j].sum()) for i,j in ((0,39),(39,78))]
-        bilateral=all(q>=.45 for q in motion)
-        return bool(bilateral and upper_left>=35 and upper_right>=35 and lower_left>=40 and lower_right>=35)
-    return bool(lower_left>=40 and lower_right>=30)
+        previous=history.get("arm_luma") if history is not None else None
+        was_active=history.get("active",False) if history is not None else False
+        if history is not None:
+            history["sides"]=sides;history["arm_luma"]=min(brightness)
+        paired=long_arms and min(lower)>=35 and min(heights)>=10
+        motion=old is not None and all(
+            np.logical_xor(a,b).sum()/max(1,np.logical_or(a,b).sum())>=.25
+            for a,b in zip(sides,old))
+        # Active obsession arms are much brighter on both sides. Motion alone
+        # occurs on scenery and the passive brackets, so cannot start a chase.
+        strong=min(brightness)>=150
+        brightened=previous is not None and min(brightness)>=max(150,previous*1.35)
+        active=bool(paired and strong and (motion or brightened or was_active))
+        if history is not None:history["active"]=active
+        return active
+    # Short arms stay near the outer border on at least one side, have
+    # vertical extent, and contain pale strokes stronger than dim scenery.
+    return bool(min(lower)>=30 and max(lower)>=40 and min(heights)>=10
+                and any(x<=12 and lum>=80 for x,lum in zip(positions,brightness)))
 
 
 def gate_ready(image):
@@ -88,7 +131,18 @@ def collapse_bar(image):
     red=a[:,:,0];rdiff=red[3:-3]-np.maximum(red[:-6],red[6:])
     gold=(a[:,:,0]>a[:,:,2]*1.55)&(a[:,:,0]>a[:,:,1]*1.03)&(a[:,:,0]>100)
     ridge=(gold[3:-3]&((red[3:-3]-np.minimum(red[:-6],red[6:]))>20))
-    return bool(np.max(ridge.mean(1))>=.58 or np.max((diff>22).mean(1))>=.58 or np.max(((rdiff>38)&(red[3:-3]>a[3:-3,:,1]*1.4)).mean(1))>=.58)
+    if np.max(ridge.mean(1))>=.58 or np.max((diff>22).mean(1))>=.58 or np.max(((rdiff>38)&(red[3:-3]>a[3:-3,:,1]*1.4)).mean(1))>=.58:
+        return True
+    # Dim HUD: require a continuous thin ridge, adjusting for the observed
+    # brightness. Never stretch a nearly black frame into positive evidence.
+    peak=float(np.percentile(a.max(2),98))
+    if peak<18 or peak>120:return False
+    scale=max(.22,peak/160)
+    neutral=(a[3:-3].max(2)-a[3:-3].min(2))<max(8,30*scale)
+    warm=(red[3:-3]>a[3:-3,:,2]*1.4)
+    gold_edge=(red[3:-3]>max(12,70*scale))&warm&(red[3:-3]>a[3:-3,:,1]*1.03)&((red[3:-3]-np.minimum(red[:-6],red[6:]))>max(5,15*scale))
+    adaptive=((diff>max(4,17.6*scale))&neutral)|((rdiff>max(4,24*scale))&warm)|gold_edge
+    return bool(np.max(adaptive.mean(1))>=.66)
 
 def match_feature(image,prefix,labels,threshold=.77,margin=.035):
     v=descriptor(image);refs=references()
@@ -121,7 +175,22 @@ def activity(image):
     v=activity_shape(inner);refs=references()
     ranks=sorted(((score_bank(v,refs.get("activity_symbol_"+k,())),k) for k in ACTIVITY_TYPES),reverse=True)
     if (ranks[0][0]>=.82 and ranks[0][0]-ranks[1][0]>=.06) or (ranks[0][0]>=.78 and ranks[0][0]-ranks[1][0]>=.12):return ranks[0][1]
-    return match_feature(image,"activity_",("repair","heal_other","self_heal","idle"),.78,.04)
+    direct=match_feature(image,"activity_",("repair","heal_other","self_heal","idle"),.78,.04)
+    if direct and direct!="idle":return direct
+    # Only retry ambiguous silhouettes. Remove slowly varying scenery, then
+    # require two independent filters to agree on the symbol, never guess.
+    if ranks[0][0]>=.72 and ranks[0][0]-ranks[1][0]>=.025:
+        low=np.asarray(inner.convert("RGB"),dtype=np.int16).min(2)
+        bg=np.asarray(Image.fromarray(low.astype(np.uint8)).filter(ImageFilter.GaussianBlur(3)),dtype=np.int16)
+        detail=Image.fromarray(np.clip((low-bg)*3,0,255).astype(np.uint8))
+        v=activity_shape(detail)
+        refined=sorted(((score_bank(v,refs.get("activity_symbol_"+k,())),k) for k in ACTIVITY_TYPES),reverse=True)
+        a,b=ranks[0],refined[0]
+        gap=a[0]-ranks[1][0];detail_gap=b[0]-refined[1][0]
+        if a[1]==b[1] and ((a[0]>=.80 and gap>=.075 and b[0]>=.75 and detail_gap>=.025) or
+                           (b[0]>=.78 and detail_gap>=.05)):
+            return a[1]
+    return direct
 
 def hook_ticks(image):
     a=np.asarray(image.convert("L").resize((31,31)),dtype=np.float32)
@@ -137,25 +206,62 @@ def objective(image):
     return match_feature(image,"objective_",("generator","exit","hatch"),.77,.045)
 
 
-def hud_objectives(crop,x,y,d,with_role=False):
+def objective_descriptor(image):
+    v=descriptor(image)
+    if v is not None:return v
+    gray=image.convert("L")
+    lo,hi=np.percentile(np.asarray(gray),[5,95])
+    if hi-lo<9:return None
+    return descriptor(ImageOps.autocontrast(gray,cutoff=2))
+
+
+def fractional_crop(image,box):
+    """Sample the same physical HUD region without rounding both edges."""
+    a,b,c,e=box
+    return image.transform((max(1,round(c-a)),max(1,round(e-b))),
+                           Image.Transform.EXTENT,box,Image.Resampling.BILINEAR)
+
+
+def hud_objectives(crop,x,y,d,with_role=False,features=None,read_digit=True,alternate_crop=None):
     """Isolated door, hatch, generator glyphs for both HUD layouts."""
-    def glyph(cx,half=.33):
-        return crop((x+d*(cx-half),y+d*.88,x+d*(cx+half),y+d*1.57))
     def score(im,label):
-        return score_bank(descriptor(im),references().get(label,()))
-    candidates=[]
-    for role,exit_x,gen_x,digit_x,hatch_x in (("killer",.95,1.43,.82,1.80),("survivor",0,.52,-.20,1.08)):
-        ex=score(glyph(exit_x),"objective_icon_exit")
-        ge=score(glyph(gen_x,.40),"objective_icon_generator")
-        ha=score(glyph(hatch_x),"objective_icon_hatch")
-        candidates.append((max(ex,ge),ex,ge,ha,digit_x,role))
-    _,ex,ge,ha,digit_x,role=max(candidates,key=lambda q:q[0])
-    def result(obj,digit):return (obj,digit,role if obj else None) if with_role else (obj,digit)
-    if ex>=.78 and ex-ge>=.035:
-        # Hatch may independently remain available alongside exits.
-        return result("hatch" if ha>=.78 else "exit",None)
-    if ge>=.77 and ge-ex>=.025:
-        im=glyph(digit_x,.24)
-        digit=match_feature(im,"counter_",tuple(str(i) for i in range(1,6)),.94,.09)
-        return result("generator",int(digit) if digit is not None else None)
-    return result(None,None)
+        vector=features.read(objective_descriptor,im) if features is not None else objective_descriptor(im)
+        return score_bank(vector,references().get(label,()))
+    def sample(source):
+        def glyph(cx,half=.33):
+            return source((x+d*(cx-half),y+d*.88,x+d*(cx+half),y+d*1.57))
+        candidates=[]
+        for role,exit_x,gen_x,hatch_x in (("killer",.95,1.43,1.80),("survivor",0,.52,1.08)):
+            ex=score(glyph(exit_x),"objective_icon_exit")
+            ge=score(glyph(gen_x,.40),"objective_icon_generator")
+            # Hatch is relevant only when exits are plausible. Save the
+            # extra descriptor in the common generator/empty-HUD case.
+            ha=score(glyph(hatch_x),"objective_icon_hatch") if ex>=.78 and ex-ge>=.035 else -1.
+            candidates.append((max(ex,ge),ex,ge,ha,role))
+        return max(candidates,key=lambda q:q[0])
+    def identify(candidate):
+        _,ex,ge,ha,role=candidate
+        if ex>=.78 and ex-ge>=.035:return ("hatch" if ha>=.78 else "exit"),role
+        if ge>=.77 and ge-ex>=.025:return "generator",role
+        return None,None
+    primary=sample(crop)
+    obj,role=identify(primary)
+    # Rounding pixel edges has a disproportionately large effect on small
+    # icons. Retry only an almost-matching objective, never a blank region.
+    if obj is None and alternate_crop is not None and d<85 and primary[0]>=.70:
+        secondary=sample(alternate_crop)
+        alternative,layout=identify(secondary)
+        # Require the same most likely role AND broad icon class, and do
+        # not infer absence of the hatch from a weak alternate exit sample.
+        if layout==primary[-1] and ((alternative=="generator" and primary[2]>=primary[1]) or
+                                    (alternative=="hatch" and primary[1]>=primary[2]) or
+                                    (alternative=="exit" and primary[1]>=.75 and primary[1]>=primary[2])):
+            obj,role=alternative,layout
+    digit=None
+    if obj=="generator" and read_digit:
+        box=counter_box(x,y,d,role)
+        im=crop(box)
+        digit=features.read(recognize_counter_robust,im) if features is not None else recognize_counter_robust(im)
+        if digit is None and alternate_crop is not None and d<85:
+            digit=recognize_counter_resampled(im,alternate_crop(box))
+    return (obj,digit,role) if with_role else (obj,digit)

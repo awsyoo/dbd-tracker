@@ -29,7 +29,9 @@ def open_live_timeline(parent,controller,language,embedded=False,set_enabled=Non
         slots.columnconfigure(i,weight=1)
         label=tk.Label(slots,bg=theme.SURFACE,fg=theme.MUTED,anchor="w",justify="left",wraplength=180)
         label.grid(row=0,column=i,sticky="ew",padx=5);portrait.append(label)
-    info=tk.StringVar(master=win);ttk.Label(body,textvariable=info,style="Muted.TLabel",wraplength=820).pack(anchor="w",pady=7)
+    info=tk.StringVar(master=win);ttk.Label(body,textvariable=info,style="Muted.TLabel",wraplength=820).pack(anchor="w",pady=(7,2))
+    perf=tk.StringVar(master=win)
+    ttk.Label(body,textvariable=perf,style="Muted.TLabel",wraplength=820).pack(anchor="w",pady=(0,5))
     groups={k:v[not ru] for k,v in GROUPS.items()}
     group_combo,group_filter=multiselect(body,groups,L("Группы","Groups"),lambda:state.update(key=None),set(groups)-{"technical","unknown"},ru=ru)
     group_combo.pack(anchor="w",pady=(0,7))
@@ -47,7 +49,7 @@ def open_live_timeline(parent,controller,language,embedded=False,set_enabled=Non
     state={"key":None,"data":None,"snap":None,"timer":None}
     verdicts={"correct":L("Верно","Correct"),"incorrect":L("Ошибка","Incorrect"),"missing":L("Пропуск","Missing")}
     labels={"disabled":L("Отключено","Disabled"),"busy":L("Пауза: обработка матча","Paused: processing match"),
-        "unfocused":L("Ожидание активного окна DBD","Waiting for DBD foreground"),"error":L("Ошибка распознавания","Recognition error"),
+        "unfocused":L("Ожидание активного окна DBD","Waiting for DBD foreground"),"phase_wait":L("Ожидание матча","Waiting for match"),"error":L("Ошибка распознавания","Recognition error"),
         "finished":L("Матч завершён","Match finished"),"interrupted":L("Запись прервана","Interrupted"),
         "scanning":L("Поиск HUD","Looking for HUD"),"hud_missing":L("HUD не подтверждён","HUD not confirmed"),
         "confirming":L("Подтверждение начала матча","Confirming match start"),"recording":L("Запись идёт","Recording")}
@@ -71,7 +73,7 @@ def open_live_timeline(parent,controller,language,embedded=False,set_enabled=Non
         snap=state["snap"] or {};data=state["data"] or {}
         # No screenshots or network transmission; copy only on request.
         export={"status":snap.get("status"),"session":snap.get("session_id"),"error":snap.get("error"),
-                "diagnostics":snap.get("diagnostic"),"states":snap.get("states"),"scans":snap.get("scan_count"),**data}
+                "phase":snap.get("phase"),"objectives":snap.get("objectives"),"diagnostics":snap.get("diagnostic"),"performance":snap.get("performance"),"capture_totals":snap.get("capture_totals"),"states":snap.get("states"),"scans":snap.get("scan_count"),**data}
         win.clipboard_clear();win.clipboard_append(json.dumps(export,ensure_ascii=False,indent=2,default=str))
         detail.set(L("Диагностика скопирована (может содержать ники).","Diagnostics copied (may contain names)."))
     ttk.Button(header,text=L("Копировать диагностику","Copy diagnostics"),command=copy).pack(side="right",padx=10)
@@ -85,10 +87,19 @@ def open_live_timeline(parent,controller,language,embedded=False,set_enabled=Non
         try:
             snap=controller.live_status();state["snap"]=snap;obs=snap["observation"];mode=snap["status"]
             enabled.set(controller.enabled())
+            p=snap.get("performance") or {}
+            perf.set((L("Последние проверки: ","Recent scans: ")+str(p["samples"])+
+                      f" · {p['mean_ms']:.0f} "+L("мс в среднем","ms average")+
+                      f" · P95 {p['p95_ms']:.0f} "+L("мс","ms")+
+                      f" · "+L("Захват","Capture")+f" {p['capture_ms']:.1f} "+L("мс","ms")+
+                      f" · OCR {p['ocr_ms']:.1f} "+L("мс","ms")+
+                      f" · "+L("Повторы OCR из кэша","OCR cache hits")+f": {p['ocr_cache_hits']} · "+L("Общие кадры","Shared frames")+f": {p.get('shared_grabs',0)}") if p else "")
             elapsed.set(clock(snap.get("elapsed_ms") or snap.get("duration_ms") or 0).split(".")[0])
             current.configure(text=labels.get(mode,mode),fg=theme.OK if mode=="recording" else theme.MISSING_TEXT if mode=="error" else theme.UNCERTAIN_TEXT)
             age=f"{snap['age']:.1f}s" if snap["age"] is not None else "—"
-            status.set(L("Захват и распознавание остановлены. Сохранённая история доступна.","Capture and recognition stopped. Saved history remains available.") if mode=="disabled" else L("Последняя проверка: ","Last scan: ")+age+f" · {snap['scan_count']} "+L("проверок","scans")+(f" · {snap['error']}" if snap["error"] else ""))
+            phase_labels={"menu":L("Меню","Menu"),"lobby":L("Лобби","Lobby"),"loading":L("Загрузка","Loading"),"match":L("Матч","Match"),"results":L("Результаты","Results"),"unknown":L("Не определён","Unknown")}
+            phase_label=phase_labels.get(snap.get("phase"),phase_labels["unknown"])
+            status.set(L("Захват и распознавание остановлены. Сохранённая история доступна.","Capture and recognition stopped. Saved history remains available.") if mode=="disabled" else L("Последняя проверка: ","Last scan: ")+age+f" · {snap['scan_count']} "+L("проверок","scans")+f" · "+L("Этап: ","Phase: ")+phase_label+(f" · {snap['error']}" if snap["error"] else ""))
             for i,widget in enumerate(portrait):
                 raw=obs.states[i] if obs else None;stable=snap["states"][i]
                 rawname=LABELS.get(raw,(L("Не распознано","Unknown"),L("Не распознано","Unknown")))[not ru]
@@ -101,8 +112,16 @@ def open_live_timeline(parent,controller,language,embedded=False,set_enabled=Non
                     if obs.hook_counts[i]:extra.append(L("Крюков: ","Hooks: ")+str(obs.hook_counts[i]))
                     if obs.chases[i]:extra.append(L("Погоня","Chase"))
                 widget.configure(text=f"{name}\n{rawname}{confidence}{suffix}"+("\n"+" · ".join(extra) if extra else ""),fg=theme.OK if raw and raw==stable and mode=="recording" else theme.UNCERTAIN_TEXT if raw else theme.MUTED)
-            gen=obs.generators if obs else None
-            info.set(L("Генераторы: ","Generators: ")+str(gen if gen is not None else "—")+L(" · подтверждено: "," · confirmed: ")+str(snap["generators"] if snap["generators"] is not None else "—")+ (L(" · Выходы доступны"," · Exits available") if obs and obs.exit_ready else ""))
+            objective=snap.get("objectives") or {}
+            gen=objective.get("generators")
+            confirmed=snap["generators"]
+            items=[L("Генераторы: ","Generators: ")+str(gen if gen is not None else "—"),
+                   L("Подтверждено: ","Confirmed: ")+str(confirmed if confirmed is not None else "—")]
+            if objective.get("source"):items.append(L("Форма","Shape") if objective["source"]=="shape" else "OCR")
+            if objective.get("exit_ready"):items.append(L("Выходы доступны","Exits available"))
+            if objective.get("hatch_open"):items.append(L("Люк открыт","Hatch open"))
+            if objective.get("collapse"):items.append(L("Коллапс","Endgame collapse"))
+            info.set(" · ".join(items))
             key=(snap["session_id"],snap["revision"])
             if key!=state["key"]:
                 data=controller.store.live(snap["session_id"]);state["data"]=data;state["key"]=key

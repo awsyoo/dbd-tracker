@@ -1,4 +1,6 @@
 """Opt-in, pre-match Twitch badges from visible floating survivor labels only."""
+from capture_broker import CaptureCancelled
+from contextlib import nullcontext
 from dataclasses import dataclass, asdict
 from pathlib import Path
 from difflib import SequenceMatcher
@@ -8,6 +10,7 @@ import re
 import sys
 import threading
 import time
+from capture_rates import poll_delay
 import unicodedata
 
 from map_overlay import atomic_bytes
@@ -157,9 +160,9 @@ def preprocess(image):
 
 
 class LobbyOCR:
-    def __init__(self, model_folder, language):
+    def __init__(self, model_folder, language, pool=None):
         from map_overlay import Ocr
-        self.reader = Ocr(model_folder, language).engine
+        self.reader = (Ocr(model_folder,language,pool) if pool is not None else Ocr(model_folder,language)).engine
 
     def read_zone(self, image, zone, mask=False, scale=2):
         import cv2
@@ -167,7 +170,10 @@ class LobbyOCR:
         w,h=image.size
         l,t,r,b=(round(v*s) for v,s in zip(zone,(w,h,w,h)))
         crop=image.crop((l,t,r,b))
-        if mask:
+        if mask=="local":
+            from ocr_filters import local_text_contrast
+            crop=local_text_contrast(crop)
+        elif mask:
             crop=preprocess(crop)
         arr=cv2.cvtColor(np.asarray(crop.convert("RGB")),cv2.COLOR_RGB2BGR)
         arr=cv2.resize(arr,None,fx=scale,fy=scale,interpolation=cv2.INTER_CUBIC)
@@ -234,6 +240,11 @@ class LobbyOCR:
             for line in expanded:
                 if not any(abs(line.center-old.center)<.008 and abs(line.box[1]-old.box[1])<.006 for old in lines):
                     lines.append(line)
+        if lines and sum(bool(catalog.match(line.text)) for line in lines if line.confidence>=.72)<4:
+            contrast=self.read_zone(image,zone,mask="local",scale=1.7)
+            for line in contrast:
+                if line.confidence>=.88 and not any(abs(line.center-old.center)<.008 and abs(line.box[1]-old.box[1])<.006 for old in lines):
+                    lines.append(line)
         return True,pair_labels(lines,catalog,my_nick,audit)
 
 
@@ -280,7 +291,7 @@ class Settings:
 
 
 class StreamerController:
-    def __init__(self, root, home, find_window, blocked, catalog, my_nick, encounter_counts=lambda names:{}, remember_twitch=lambda values:None):
+    def __init__(self, root, home, find_window, blocked, catalog, my_nick, encounter_counts=lambda names:{}, remember_twitch=lambda values:None,capture_broker=None,confirmed_gameplay=lambda:False,ocr_pool=None):
         self.root=root
         self.home=Path(home)/"overlays"
         self.path=self.home/"streamers.json"
@@ -289,6 +300,7 @@ class StreamerController:
         self.my_nick=my_nick
         self.find_window=find_window
         self.blocked=blocked
+        self.capture_broker=capture_broker;self.confirmed_gameplay=confirmed_gameplay;self.ocr_pool=ocr_pool;self.phase=lambda:"unknown";self.capture_interval=lambda:1.
         self.presence=Presence()
         self.journal=LobbyJournal()
         self.members=LobbyMembership()
@@ -440,8 +452,13 @@ class StreamerController:
             threading.Thread(target=revoke_local,daemon=True).start()
         self.status="connect";self.notify()
 
+    def scan_interval(self):
+        interval=self.capture_interval()
+        return interval if self.lobby or self.phase()=="lobby" else max(3.,interval)
     def start(self):
-        if not self.closed and self.timer is None:self.timer=self.root.after(200,self.tick)
+        if not self.closed and self.timer is None:
+            delay=poll_delay(100,self.last_scan,self.scan_interval(),time.monotonic()) if self.game else 250
+            self.timer=self.root.after(delay,self.tick)
 
     def finish_match(self):
         self.clear()
@@ -462,14 +479,19 @@ class StreamerController:
     def _scan(self,generation,game,language):
         try:
             from PIL import ImageGrab
+            def active():return not self.closed and generation==self.generation and not self.blocked() and self.find_window()==game and (self.capture_broker is None or (self.settings.enabled and not self.suspended and self.phase() in ("unknown","lobby") and not self.confirmed_gameplay()))
+            if not active():return
             if self.ocr is None or self.ocr_language!=language:
-                self.ocr=LobbyOCR(self.home/"models",language);self.ocr_language=language
-            if self.closed or self.blocked() or self.find_window()!=game or generation!=self.generation:return
-            image=ImageGrab.grab(bbox=game.bbox,all_screens=True)
-            if self.closed or self.blocked() or self.find_window()!=game or generation!=self.generation:return
+                self.ocr=LobbyOCR(self.home/"models",language,self.ocr_pool) if self.ocr_pool is not None else LobbyOCR(self.home/"models",language);self.ocr_language=language
+            if not active():return
+            image=(self.capture_broker.capture(game,"streamers",game.bbox,active)[0] if self.capture_broker is not None
+                   else ImageGrab.grab(bbox=game.bbox,all_screens=True))
+            if not active():return
             audit=[]
-            lobby,players=self.ocr.scan(image,self.catalog,self.my_nick(),audit)
-            self.messages.put(("scan",generation,lobby,players,audit,self.ocr.gate_reason))
+            with (self.ocr_pool.guard(active) if self.ocr_pool is not None else nullcontext()):
+                lobby,players=self.ocr.scan(image,self.catalog,self.my_nick(),audit)
+            if active():self.messages.put(("scan",generation,lobby,players,audit,self.ocr.gate_reason))
+        except CaptureCancelled:return
         except Exception:self.messages.put(("scan_error",generation))
 
     def _lookup(self,generation,batch,resolver):
@@ -550,14 +572,16 @@ class StreamerController:
                     self.members.finished(batch,{n:("error","") for n in batch})
                     if self.journal.active:self.members.apply(self.journal)
                 self.notify()
-            active=self.settings.enabled and not self.suspended and not self.blocked() and sys.platform=="win32"
+            active=self.settings.enabled and not self.suspended and not self.blocked() and sys.platform=="win32" and self.phase() in ("unknown","lobby") and not self.confirmed_gameplay()
+            if not self.settings.enabled and (self.scan_worker is None or not self.scan_worker.is_alive()):
+                self.ocr=None;self.ocr_language=None
             game=self.find_window() if active else None
             if game!=self.game:
                 self.clear("paused" if not game else "waiting",preserve=True);self.game=game;self.notify()
             if game:
-                if now-self.last_frame>6:
+                if now-self.last_frame>max(6.,2.5*self.capture_interval()):
                     if self.lobby:self.clear("stale",preserve=True);self.notify()
-                if now-self.last_scan>=(1.0 if self.lobby else 3.0) and (self.scan_worker is None or not self.scan_worker.is_alive()):
+                if now-self.last_scan>=self.scan_interval() and (self.scan_worker is None or not self.scan_worker.is_alive()):
                     self.last_scan=now
                     self.scan_worker=threading.Thread(target=self._scan,args=(self.generation,game,self.settings.language),daemon=True)
                     self.scan_worker.start()

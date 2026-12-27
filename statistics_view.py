@@ -190,8 +190,8 @@ def open_dashboard(parent,fetch_matches,language,*,embedded=False,open_heatmap=N
         rate=tk.StringVar(master=win);metrics[(role,"rate")]=rate
         tk.Label(panel,textvariable=rate,bg=theme.SURFACE,fg=theme.TEXT,font=("Segoe UI",29,"bold")).grid(row=1,column=0,sticky="w",pady=(2,0))
         ttk.Label(panel,text=L("Процент побегов" if role=="survivor" else "Процент убийств"),style="SurfaceMuted.TLabel").grid(row=2,column=0,columnspan=2,sticky="w",pady=(0,8))
-        rows=(("matches","Матчей"),("known","С известным итогом"),("wins","Побеги"),("deaths","Смерти"),("disconnects","Выходы"),("score","Средние очки")) if role=="survivor" else (
-              ("matches","Матчей"),("known","С полным итогом"),("kills","Убийств (полные матчи)"),("average","Среднее убийств"),("three_four","3–4 убийства, %"),("score","Средние очки"))
+        rows=(("matches","Матчей"),("known","С известным итогом"),("wins","Побеги"),("deaths","Смерти"),("disconnects","Выходы"),("score","Средние очки"),("streak","Лучшая серия побегов")) if role=="survivor" else (
+              ("matches","Матчей"),("known","С полным итогом"),("kills","Убийств (полные матчи)"),("average","Среднее убийств"),("three_four","3–4 убийства, %"),("score","Средние очки"),("streak","Лучшая серия 3+ убийств"))
         for i,(key,label) in enumerate(rows,3):
             ttk.Label(panel,text=L(label),style="SurfaceMuted.TLabel").grid(row=i,column=0,sticky="w",pady=1)
             var=tk.StringVar(master=win);metrics[(role,key)]=var
@@ -207,6 +207,7 @@ def open_dashboard(parent,fetch_matches,language,*,embedded=False,open_heatmap=N
             ttk.Label(panel,text=L("Выходы и неизвестные исходы не входят в процент побегов."),style="SurfaceMuted.TLabel",wraplength=320).grid(row=10,column=0,columnspan=2,sticky="w",pady=(7,0))
     role_panel("survivor",0,BLUE);role_panel("killer",1,RED)
     ttk.Label(content,text=L("Убийства учитываются только в матчах с известными исходами всех четырёх выживших."),style="Muted.TLabel",wraplength=900).pack(anchor="w",pady=(5,10))
+    ttk.Label(content,text=L("Серии: выбранный период, отдельно по ролям. Неизвестный исход прерывает серию; три подтверждённых убийства достаточны."),style="Muted.TLabel",wraplength=900).pack(anchor="w",pady=(0,10))
     chart_activity=TrendChart(content,language)
     chart_activity.pack(fill="x",pady=(2,12))
     chart_performance=TrendChart(content,language,performance=True)
@@ -228,9 +229,9 @@ def open_dashboard(parent,fetch_matches,language,*,embedded=False,open_heatmap=N
         for role,rs in (("survivor",s.survivor),("killer",s.killer)):
             fields={"matches":number(rs.matches),"known":f"{rs.known} / {rs.matches}","score":number(round(rs.avg_score)) if rs.avg_score is not None else "—"}
             if role=="survivor":
-                fields.update(rate=percent(rs.escape_rate,language),wins=number(rs.wins),deaths=number(rs.deaths),disconnects=number(rs.disconnects))
+                fields.update(rate=percent(rs.escape_rate,language),wins=number(rs.wins),deaths=number(rs.deaths),disconnects=number(rs.disconnects),streak=number(stats.best_escape_streak))
             else:
-                fields.update(rate=percent(rs.kill_rate,language),kills=number(rs.kills),average=decimal(rs.kills_per_match,language),three_four=percent(rs.three_four_rate,language))
+                fields.update(rate=percent(rs.kill_rate,language),kills=number(rs.kills),average=decimal(rs.kills_per_match,language),three_four=percent(rs.three_four_rate,language),streak=number(stats.best_kill_streak))
             for key,value in fields.items():metrics[(role,key)].set(value)
         for value,count in zip(distribution,s.killer.distribution):value.set(number(count) if s.killer.known else "—")
         chart_activity.set_data(stats.trend);chart_performance.set_data(stats.trend)

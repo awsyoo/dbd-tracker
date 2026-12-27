@@ -8,9 +8,12 @@ import queue
 import sys
 import threading
 import time
+from capture_rates import poll_delay
 import numpy as np
 from PIL import Image
 from map_overlay import atomic_bytes
+from capture_broker import CaptureCancelled
+from recognition_cache import ExactFeatures
 
 ROLES=("killer","survivor")
 STATES=("free","hooked","downed","carried","dead","injured","escaped","sacrificed")
@@ -90,21 +93,22 @@ def core_box(centre):
     half=d*.31
     return round(x-half),round(y-half),round(x+half),round(y+half)
 
+# Reuse geometry and accumulate all 16 histograms in one NumPy operation.
+_YY,_XX=np.ogrid[:36,:36]
+_HUD_CIRCLE=(_XX-17.5)**2+(_YY-17.5)**2<=16**2
+_HIST_OFFSETS=((_YY//9)*4+(_XX//9))*8
+
 def descriptor(image):
-    """Coarse gradient histogram. No raw screenshot or pixel template is stored."""
+    """Coarse gradient histogram. Same 128-dimensional feature as before."""
     gray=np.asarray(image.convert("L").resize((36,36),Image.Resampling.BILINEAR),dtype=np.float32)
     if gray.std()<8:return None
-    gy,gx=np.gradient(gray); magnitude=np.hypot(gx,gy)
-    yy,xx=np.ogrid[:36,:36]
-    magnitude[(xx-17.5)**2+(yy-17.5)**2>16**2]=0
+    gy,gx=np.gradient(gray);magnitude=np.hypot(gx,gy)
+    magnitude[~_HUD_CIRCLE]=0
     angle=(np.arctan2(gy,gx)+np.pi)%np.pi
     bins=np.minimum(7,(angle*8/np.pi).astype(int))
-    values=[]
-    for y in range(0,36,9):
-        for x in range(0,36,9):
-            hist=np.bincount(bins[y:y+9,x:x+9].ravel(),weights=magnitude[y:y+9,x:x+9].ravel(),minlength=8)
-            values.extend(hist/(np.linalg.norm(hist)+1e-6))
-    vec=np.asarray(values,dtype=np.float32)
+    hist=np.bincount((bins+_HIST_OFFSETS).ravel(),weights=magnitude.ravel(),minlength=128).reshape(16,8)
+    hist/=np.sqrt(np.sum(hist*hist,axis=1,keepdims=True))+1e-6
+    vec=hist.ravel().astype(np.float32)
     norm=np.linalg.norm(vec)
     return vec/norm if norm>.01 else None
 
@@ -136,7 +140,7 @@ def observe_icon(image):
     vec=descriptor(image)
     if vec is None:return HudObservation(None)
     rgb=np.asarray(image.convert("RGB").resize((36,36),Image.Resampling.BILINEAR),dtype=np.float32)
-    yy,xx=np.ogrid[:36,:36];rgb=rgb[(xx-17.5)**2+(yy-17.5)**2<=16**2]
+    rgb=rgb[_HUD_CIRCLE]
     r,g,b=rgb.T;light=rgb.mean(1);sat=rgb.max(1)-rgb.min(1)
     white=float(((light>max(110,float(np.median(light))+38))&(sat<35)).mean())
     warm=float(((r>g*1.10)&(g>b*1.025)&(g>50)&(r<g*2.4)&(sat>13)&(sat<120)).mean())
@@ -147,7 +151,7 @@ def observe_icon(image):
 
 def score_bank(vec,rows):
     if vec is None or len(rows)==0:return -1.
-    return float(np.max(np.asarray(rows,dtype=np.float32)@vec))
+    return float(np.max(np.einsum("ij,j->i",np.asarray(rows,dtype=np.float32),vec,optimize=False)))
 
 def classify_observation(observation,refs,baseline=()):
     if not isinstance(observation,HudObservation):
@@ -284,25 +288,27 @@ class Slot:
         return remaining(self.ds_start,DS_SECONDS,cfg.ds),remaining(self.end_start,ENDURANCE_SECONDS,cfg.endurance)
 
 class TimerController:
-    def __init__(self,root,home,find_window,blocked=lambda:False):
+    def __init__(self,root,home,find_window,blocked=lambda:False,capture_broker=None):
         self.root=root;self.path=Path(home)/"overlays"/"hook-timers.json"
         self.settings=TimerSettings.load(self.path)
-        self.find_window=find_window;self.blocked=blocked
+        self.find_window=find_window;self.blocked=blocked;self.capture_broker=capture_broker;self.phase=lambda:"unknown";self.capture_interval=lambda:SAMPLE_INTERVAL
         self.slots={role:[Slot() for _ in range(4)] for role in ROLES}
         self.active=None;self.generation=0;self.suspended=False;self.error=""
-        self.worker=None;self.last_scan=0.;self.timer=None;self.closed=False
+        self.worker=None;self.last_scan=0.;self.last_render=-1e9;self.timer=None;self.closed=False
         self.results=queue.Queue();self.window=None;self.last_game=None;self.last_seen=0.
         self.preview_slot=None;self.preview_until=0.;self.calibrating=False
         self.status="waiting" if self.settings.enabled else "disabled"
         self.last_states={role:[None]*4 for role in ROLES}
+        self._reference_cache=None;self.hud_misses=0;self.features=ExactFeatures()
 
     def save(self,reset=False):
         self.settings.save(self.path)
+        self._reference_cache=None
         if reset:self.finish_match()
         self.error=""
 
     def finish_match(self):
-        self.generation+=1;self.active=None;self.preview_until=0.;self.last_game=None
+        self.generation+=1;self.active=None;self.preview_until=0.;self.last_game=None;self.hud_misses=0;self.features=ExactFeatures()
         self.last_states={role:[None]*4 for role in ROLES}
         for slots in self.slots.values():
             for slot in slots:slot.reset()
@@ -349,23 +355,30 @@ class TimerController:
             region=(max(l,min(v[0] for v in flat)),max(t,min(v[1] for v in flat)),
                     min(r,max(v[2] for v in flat)),min(b,max(v[3] for v in flat)))
             if region[0]>=region[2] or region[1]>=region[3]:return
-            shot=ImageGrab.grab(bbox=region,all_screens=True)
+            def active():return not self.closed and self.settings.enabled and self.phase() in ("unknown","match") and generation==self.generation and not self.blocked() and self.find_window()==game
+            shot=(self.capture_broker.capture(game,"timers",region,active)[0] if self.capture_broker is not None
+                  else ImageGrab.grab(bbox=region,all_screens=True))
             if generation!=self.generation or self.blocked() or self.find_window()!=game:return
-            result={role:[observe_icon(shot.crop((x-region[0],y-region[1],u-region[0],v-region[1])))
-                          for x,y,u,v in group] for role,group in boxes.items()}
+            # Identical calibrated layouts share features, but slots retain their own state.
+            features=self.features
+            unique={bbox:features.read(observe_icon,shot.crop((bbox[0]-region[0],bbox[1]-region[1],bbox[2]-region[0],bbox[3]-region[1])))
+                    for bbox in dict.fromkeys(flat)}
+            result={role:[unique[bbox] for bbox in group] for role,group in boxes.items()}
             self.results.put((generation,result,""))
+        except CaptureCancelled:return
         except Exception as exc:self.results.put((generation,{},str(exc)[:150]))
 
     def _observe(self,result,now):
-        refs={}
-        preset=builtin_references()
-        for name in STATES:
-            local=self.settings.references.get(name,())
-            stock=preset.get(name)
-            # Preserve legacy annotations but do not require them.
-            rows=[np.asarray(v,dtype=np.float32) for v in local]
-            if stock is not None:rows.extend(stock)
-            refs[name]=np.asarray(rows,dtype=np.float32)
+        if self._reference_cache is None:
+            refs={};preset=builtin_references()
+            for name in STATES:
+                local=self.settings.references.get(name,())
+                stock=preset.get(name)
+                rows=[np.asarray(v,dtype=np.float32) for v in local]
+                if stock is not None:rows.extend(stock)
+                refs[name]=np.asarray(rows,dtype=np.float32)
+            self._reference_cache=refs
+        refs=self._reference_cache
         choices=[]
         for role,vecs in result.items():
             slots=self.slots[role];score=0.
@@ -387,11 +400,17 @@ class TimerController:
                     self.active=choices[0][1]
         if self.active is None and self.settings.profile_mode in result:
             self.active=self.settings.profile_mode
+        self.hud_misses=0 if any(any(s is not None for s in self.last_states[role]) for role in result) else min(3,self.hud_misses+1)
+
+    def scan_interval(self,now):
+        if self.error:return max(1.,self.capture_interval())
+        if self.hud_misses>=3 and not self._has_active_timer(now):return max(.60,self.capture_interval())
+        return self.capture_interval()
 
     def tick(self):
         self.timer=None
         if self.closed:return
-        now=time.monotonic()
+        now=time.monotonic();game=None;render=None;profiles={};ready=False
         try:
             while True:
                 try:generation,result,error=self.results.get_nowait()
@@ -399,8 +418,10 @@ class TimerController:
                 if generation!=self.generation:continue
                 self.error=error
                 if not error:self._observe(result,now)
+            phase=self.phase()
             game=None
-            if (sys.platform=="win32" and self.settings.enabled
+            if phase not in ("unknown","match") and self.last_game is not None:self.finish_match()
+            if (phase in ("unknown","match") and sys.platform=="win32" and self.settings.enabled
                     and not self.calibrating and not self.blocked()):
                 game=self.find_window()
             if game:
@@ -415,7 +436,7 @@ class TimerController:
             elif not ready:self.status="missing_signatures"
             elif game:self.status="tracking"
             else:self.status="waiting"
-            interval=1. if self.error else SAMPLE_INTERVAL
+            interval=self.scan_interval(now)
             if (game and profiles and ready and now-self.last_scan>=interval
                     and (self.worker is None or not self.worker.is_alive())):
                 self.last_scan=now
@@ -437,10 +458,14 @@ class TimerController:
             if render:
                 from hook_timer_window import TimerWindow
                 if self.window is None:self.window=TimerWindow(self.root)
-                self.window.show(render[0],render[1],self.settings.scale,self.settings.opacity,render[2])
+                if not self.window.visible or now-self.last_render>=.08:
+                    self.window.show(render[0],render[1],self.settings.scale,self.settings.opacity,render[2])
+                    self.last_render=now
             elif self.window:self.window.hide()
         except Exception as exc:
             self.error=str(exc)[:150]
             if self.window:self.window.hide()
         finally:
-            if not self.closed:self.timer=self.root.after(40 if self.settings.enabled or now<self.preview_until else 250,self.tick)
+            if not self.closed:
+                delay=poll_delay(80,self.last_scan,self.scan_interval(now),time.monotonic()) if game and profiles and ready else 80 if render or game else 250
+                self.timer=self.root.after(delay,self.tick)

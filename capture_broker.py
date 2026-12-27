@@ -1,0 +1,80 @@
+"""Share fresh visible game frames across background consumers, never F9."""
+import threading
+import time
+
+
+class CaptureCancelled(RuntimeError):
+    pass
+
+
+class CaptureBroker:
+    def __init__(self, grab=None, clock=time.monotonic, max_age=.13, can_share=lambda:True):
+        self._grab=grab
+        self._clock=clock
+        self.max_age=max_age
+        self.can_share=can_share
+        self._lock=threading.Lock()
+        self._frame=None
+        self._counts=(0,0)  # native, shared
+        self._closed=False
+
+    def capture(self, game, consumer, box, valid):
+        """Return an independent crop and whether a native grab was necessary.
+
+        A consumer never receives the same snapshot twice; independent
+        confirmations still require independent frames. Validate focus/cancel
+        inside the lock, since a worker may have waited for another capture.
+        """
+        with self._lock:
+            def check():
+                if self._closed or not valid():
+                    self._frame=None
+                    raise CaptureCancelled("Capture cancelled")
+            check()
+            a,b,c,d=game.bbox
+            x,y,r,t=box
+            if not (a<=x<r<=c and b<=y<t<=d):raise ValueError("Invalid shared capture bounds")
+            if self._grab is None:
+                from PIL import ImageGrab
+                grab=ImageGrab.grab
+            else:grab=self._grab
+            # Single active module: avoid allocating the full game image just
+            # to consume a tiny crop, and retain nothing for hypothetical peers.
+            if not self.can_share():
+                self._frame=None
+                image=grab(bbox=box,all_screens=True)
+                check()
+                native,shared=self._counts;self._counts=(native+1,shared)
+                return image,True
+            now=self._clock()
+            frame=self._frame
+            if frame is not None and frame[0]==game and now-frame[1]<=self.max_age and consumer not in frame[3]:
+                _,_,image,used=frame
+                native=False
+            else:
+                self._frame=None
+                image=grab(bbox=game.bbox,all_screens=True)
+                used=set()
+                self._frame=(game,now,image,used)
+                native=True
+            check()
+            used.add(consumer)
+            native_count,shared_count=self._counts
+            self._counts=(native_count+int(native),shared_count+int(not native))
+            return image.crop((x-a,y-b,r-a,t-b)),native
+
+    def prune(self, blocked=False):
+        """Release the one cached image promptly without blocking the UI."""
+        if not self._lock.acquire(blocking=False):return
+        try:
+            if self._frame is not None and (blocked or self._clock()-self._frame[1]>self.max_age):
+                self._frame=None
+        finally:self._lock.release()
+
+    def close(self):
+        self._closed=True
+        self.prune(True)
+
+    def stats(self):
+        native,shared=self._counts
+        return {"native_grabs":native,"shared_grabs":shared,"requests":native+shared}

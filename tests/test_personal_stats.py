@@ -63,6 +63,23 @@ class PersonalStatsTests(unittest.TestCase):
         self.assertIsNone(build_stats([],None,NOW).summary.survivor.escape_rate)
         self.assertIsNone(build_stats([],None,NOW).summary.killer.avg_score)
 
+    def test_best_streaks_in_role_order_and_filtered_period(self):
+        matches=[match(1,days=12,outcome="escaped"),match(2,days=10,outcome="escaped"),
+                 match(3,"killer",days=9,dead=3,known=3),match(4,days=8,outcome="escaped"),
+                 match(5,"killer",days=6,dead=4,escaped=0,known=4),
+                 match(6,days=5,outcome="unknown"),match(7,days=4,outcome="escaped"),
+                 match(8,"killer",days=3,dead=2,known=3),
+                 match(9,"killer",days=2,dead=3,known=4),
+                 match(10,days=1,outcome="escaped")]
+        all_time=build_stats(reversed(matches),None,NOW)
+        self.assertEqual((all_time.best_escape_streak,all_time.best_kill_streak),(3,2))
+        recent=build_stats(matches,7,NOW)
+        self.assertEqual((recent.best_escape_streak,recent.best_kill_streak),(2,1))
+        # Unknown role breaks both; tied timestamps use the saved match ID.
+        items=[match(1,outcome="escaped"),match(2,"unknown"),match(3,outcome="escaped")]
+        self.assertEqual(build_stats(reversed(items),None,NOW).best_escape_streak,1)
+        self.assertEqual(build_stats([],None,NOW).best_kill_streak,0)
+
     def test_dates_are_grouped_in_viewers_local_timezone_and_bins_bounded(self):
         # UTC timestamp falls on the next calendar day in UTC+5.
         m=replace(match(1),date="2026-12-24T22:00:00+00:00")
