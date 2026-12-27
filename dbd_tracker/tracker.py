@@ -29,7 +29,7 @@ from dbd_tracker.capture_rates import normalize_rates, interval as capture_inter
 from dbd_tracker.map_stats import canonical_map_id,map_label,map_choices
 from scripts.update_app import latest_release, validate_checkout
 
-VERSION = "0.9.25"
+VERSION = "0.9.26"
 ROOT = (Path(sys.executable).resolve().parent if getattr(sys, "frozen", False)
         else Path(__file__).resolve().parents[1])
 
@@ -2985,6 +2985,16 @@ def capture_game():
     return ImageGrab.grab(bbox=selected.bbox, all_screens=True)
 
 
+def hotkey_messages(user32,stop,msg):
+    """Wait for posted messages with a bounded timeout so shutdown can unregister keys."""
+    while not stop.is_set():
+        # QS_ALLINPUT; wait without doing work while the queue is empty.
+        user32.MsgWaitForMultipleObjects(0,None,False,100,0x04FF)
+        while not stop.is_set() and user32.PeekMessageW(ctypes.byref(msg),None,0,0,1):
+            if msg.message==0x0012:return  # WM_QUIT
+            yield msg
+
+
 def shutdown_gui(root, stop, controllers):
     """Stop workers and native overlays while the Tcl interpreter still exists."""
     import tkinter as tk
@@ -3149,7 +3159,9 @@ def run_gui(cfg, store, *, preview_driver=None):
             try:history_window.refresh_history()
             except (sqlite3.Error,tk.TclError):pass
     def edit_settings(wizard=False):
-        nonlocal reader
+        nonlocal reader,stats_window,heatmap_window,map_stats_window,sessions_window,matchups_window,diagnostics_window
+        nonlocal players_window,graph_window,perk_window,characters_window,overview_window,history_window
+        nonlocal overlay_page,live_timeline_window,timeline_page
         if busy.is_set():
             messagebox.showinfo("DBD Tracker",L("Дождись завершения текущей операции."),parent=root)
             return
@@ -3187,6 +3199,9 @@ def run_gui(cfg, store, *, preview_driver=None):
             if overlay_page is not None and overlay_page.winfo_exists():overlay_page.destroy()
             if live_timeline_window is not None and live_timeline_window.winfo_exists():live_timeline_window.destroy()
             if timeline_page is not None and timeline_page.winfo_exists():timeline_page.destroy()
+            stats_window=heatmap_window=map_stats_window=sessions_window=matchups_window=diagnostics_window=None
+            players_window=graph_window=perk_window=characters_window=overview_window=history_window=None
+            overlay_page=live_timeline_window=timeline_page=None
             open_overview_page()
             if cfg.get("auto_sync_google",False):manual_sync()
             else:
@@ -3909,6 +3924,7 @@ def run_gui(cfg, store, *, preview_driver=None):
     open_overview_page()
     def recognize(image):
         nonlocal reader
+        if stop.is_set():return
         started=time.perf_counter()
         try:
             if reader is None: reader=Reader(cfg)
@@ -3927,9 +3943,7 @@ def run_gui(cfg, store, *, preview_driver=None):
         if not overlay_key:events.put(("overlay_key_error",))
         msg=wintypes.MSG()
         try:
-            while not stop.is_set():
-                result=u.GetMessageW(ctypes.byref(msg),None,0,0)
-                if result<=0: break
+            for msg in hotkey_messages(u,stop,msg):
                 if msg.message==0x0312 and msg.wParam==1 and not busy.is_set():
                     busy.set()
                     events.put(("capture_request",))
@@ -3939,6 +3953,7 @@ def run_gui(cfg, store, *, preview_driver=None):
             u.UnregisterHotKey(None,1)
             if overlay_key:u.UnregisterHotKey(None,2)
     def capture_worker():
+        if stop.is_set():return
         started=time.perf_counter()
         try:
             image=capture_game()
@@ -3996,7 +4011,8 @@ def run_gui(cfg, store, *, preview_driver=None):
             shutdown_gui(root,stop,(overlay,timers,streamers,timeline,phases,captures))
         return None
     store.export(DATA,language_of(cfg))
-    threading.Thread(target=hotkey_loop,daemon=True).start()
+    hotkey_worker=threading.Thread(target=hotkey_loop,daemon=True,name="dbd-hotkeys")
+    hotkey_worker.start()
     root.after(100,pump)
     phases.start();overlay.start();timers.start();streamers.start();timeline.start()
     if first_demo:root.after(400,open_demo)
@@ -4008,6 +4024,7 @@ def run_gui(cfg, store, *, preview_driver=None):
         root.mainloop()
     finally:
         shutdown_gui(root,stop,(overlay,timers,streamers,timeline,phases,captures))
+        hotkey_worker.join(timeout=.25)
     return update_tag
 
 def main():

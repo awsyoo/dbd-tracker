@@ -9,7 +9,7 @@ from PIL import Image, ImageTk
 from dbd_tracker.map_catalog import MAPS, BY_ID, SOURCE, normalize
 from dbd_tracker.map_overlay import fit_rect
 from dbd_tracker import desktop_theme as theme
-from dbd_tracker.ui_controls import search_field
+from dbd_tracker.ui_controls import search_field,bind_scrollwheel
 
 def open_overlay(parent, controller, language):
     tr=lambda ru,en:ru if language=="ru" else en
@@ -78,7 +78,7 @@ def open_overlay(parent, controller, language):
     ttk.Button(buttons,text=tr("Импорт папки","Import folder"),command=import_folder).pack(side="left",padx=(6,0))
     ttk.Button(more,text=tr("Выбрать для игры","Use in game"),command=lambda:controller.set_manual(current_selection())).pack(side="right")
     progress=tk.StringVar(master=page,value="")
-    cancel=threading.Event();messages=queue.Queue()
+    cancel=threading.Event();messages=queue.Queue();poll_job=[None]
     def download():
         if not messagebox.askyesno("Hens Classic",tr(
             "Загрузить отсутствующие карты Classic с сайта Hens только на этот компьютер? Авторские изображения не входят в релиз. Используй и распространяй их только с разрешения правообладателей.",
@@ -89,6 +89,7 @@ def open_overlay(parent, controller, language):
             try:messages.put(("done",download_missing(library,lambda i,n,name:messages.put(("progress",(i,n,name))),cancel.is_set)))
             except Exception as exc:messages.put(("error",str(exc)))
         def poll():
+            poll_job[0]=None
             try:
                 while True:
                     kind,result=messages.get_nowait()
@@ -104,12 +105,19 @@ def open_overlay(parent, controller, language):
                             progress.set(tr("Загрузка остановлена","Download stopped"))
                             messagebox.showerror("Hens Classic",result,parent=page)
                         return
-            except queue.Empty:page.after(150,poll)
-        threading.Thread(target=work,daemon=True).start();page.after(150,poll)
+            except queue.Empty:poll_job[0]=page.after(150,poll)
+        threading.Thread(target=work,daemon=True).start();poll_job[0]=page.after(150,poll)
     download_btn=ttk.Button(more,text=tr("Загрузить Classic","Download Classic"),style="Accent.TButton",command=download)
     download_btn.pack(side="left")
     ttk.Label(left,textvariable=progress,style="Muted.TLabel",wraplength=340).pack(before=frame,anchor="w")
-    page.bind("<Destroy>",lambda e:cancel.set() if e.widget is page else None,add="+")
+    def dispose_download(e):
+        if e.widget is page:
+            cancel.set()
+            if poll_job[0] is not None:
+                try:page.after_cancel(poll_job[0])
+                except tk.TclError:pass
+                poll_job[0]=None
+    page.bind("<Destroy>",dispose_download,add="+")
     ttk.Label(right,text=tr("Расположение на экране","Screen placement"),style="Section.TLabel").pack(anchor="w")
     canvas=tk.Canvas(right,bg="#101013",highlightthickness=1,highlightbackground=theme.LINE,height=188)
     canvas.pack(fill="x",pady=(8,5))
@@ -147,22 +155,34 @@ def open_overlay(parent, controller, language):
     ttk.Button(right,text=tr("Проверить оверлей (8 с)","Test overlay (8 s)"),style="Accent.TButton",command=test_overlay).pack(fill="x",pady=(4,0))
     ttk.Label(right,text=tr("Оверлей пропускает клики. F10 скрывает / возвращает; F9 сохраняет матч.","Clicks pass through. F10 toggles the overlay; F9 records a match."),style="Muted.TLabel",wraplength=340).pack(anchor="w",pady=(8,0))
 
+    preview_cache={"source":None,"image":None,"photo_key":None,"photo":None}
     def render(_=None):
         canvas.delete("all")
         w,h=max(1,canvas.winfo_width()),max(1,canvas.winfo_height())
         if w<10 or h<10:return
-        image=None
+        key=None
         if library.available(cfg.selected):
             try:
-                with Image.open(library.image_path(cfg.selected)) as im:image=im.convert("RGBA")
+                path=library.image_path(cfg.selected);key=(path,path.stat().st_mtime_ns)
             except OSError:pass
+        if key!=preview_cache["source"]:
+            preview_cache.update(source=key,image=None,photo_key=None,photo=None)
+            if key:
+                try:
+                    with Image.open(key[0]) as im:
+                        image=im.convert("RGBA");image.thumbnail((840,840),Image.Resampling.LANCZOS)
+                    preview_cache["image"]=image
+                except OSError:preview_cache["source"]=None
+        image=preview_cache["image"]
         bounds=fit_rect((0,0,w,h),image.size if image else (180,160),cfg.size,cfg.x,cfg.y)
         x,y,iw,ih=bounds
         if image:
-            image=image.resize((iw,ih),Image.Resampling.LANCZOS)
-            image.putalpha(image.getchannel("A").point(lambda a:round(a*cfg.opacity/100)))
-            canvas.photo=ImageTk.PhotoImage(image,master=canvas)
-            canvas.create_image(x,y,image=canvas.photo,anchor="nw")
+            photo_key=(key,iw,ih,cfg.opacity)
+            if preview_cache["photo_key"]!=photo_key:
+                resized=image.resize((iw,ih),Image.Resampling.LANCZOS)
+                resized.putalpha(resized.getchannel("A").point(lambda a:round(a*cfg.opacity/100)))
+                preview_cache.update(photo_key=photo_key,photo=ImageTk.PhotoImage(resized,master=canvas))
+            canvas.create_image(x,y,image=preview_cache["photo"],anchor="nw")
         else:
             canvas.create_rectangle(x,y,x+iw,y+ih,fill="#40314D",outline="#9272AB",width=1)
             canvas.create_text(x+iw/2,y+ih/2,text="12",fill="#EDE4F6")
@@ -202,5 +222,6 @@ def open_overlay(parent, controller, language):
     query.trace_add("write",refresh_tree);tree.bind("<<TreeviewSelect>>",select_map)
     controller.listeners.append(status)
     page.bind("<Destroy>",lambda e:controller.listeners.remove(status) if e.widget is page and status in controller.listeners else None,add="+")
+    bind_scrollwheel(side_canvas,right)
     refresh_tree();status()
     return page

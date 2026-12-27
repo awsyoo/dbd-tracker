@@ -120,7 +120,7 @@ The optional perk reference button (`Эталоны перков`) can import a 
 
 ## Performance and optional live tracking
 
-Use Settings → Performance to adjust each module's maximum capture rate with a slider or numeric input. F9 is independent of these settings. Choose the lower-CPU setup profile or lower rates and leave the timeline off on slower computers. Lower rates can miss short HUD events. The Diagnostics page shows actual capture frequency, memory, CPU and processing times, not a game FPS benchmark.
+Use Settings → Performance to adjust each module's maximum capture rate with a slider or numeric input. F9 is independent of these settings. Choose the lower-CPU setup profile or lower rates and leave the timeline off on slower computers. Lower rates can miss short HUD events. The Diagnostics page shows actual capture frequency, memory, CPU and processing times, not a game FPS benchmark. Copied diagnostics include the active Python thread count; the page stops refreshing when hidden.
 
 **Timeline:** recording HUD events is experimental and off by default. Enable it in Settings or Live match log (Ctrl+8). After saving with F9, open Timeline in match history. Filter multiple event categories using checkboxes, zoom the timeline and select events. Main statistics, sessions, player cards and heatmap do not require timeline data. See [timeline setup and limitations](docs/timeline.md).
 

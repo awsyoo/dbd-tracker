@@ -1,5 +1,5 @@
 import unittest
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageEnhance
 from dbd_tracker.scoreboard_layout import height_normalized, locate, FIRST, PITCH_X, PITCH_Y
 from dbd_tracker.tracker import refine_perk_candidate
 from dbd_tracker.hook_timers import suggested_profiles
@@ -24,6 +24,28 @@ class ScoreboardLayoutTests(unittest.TestCase):
                 self.assertAlmostEqual(layout.scale,scale,delta=.025)
                 self.assertAlmostEqual(layout.x,dx,delta=15)
                 self.assertAlmostEqual(layout.y,dy,delta=15)
+    def test_resolution_brightness_contrast_matrix(self):
+        cases=((540,.85,.5,.7),(720,.75,.55,.8),(1080,.85,.25,1),
+               (1080,1,1,1),(1440,1.15,.5,.8),(2160,1.2,1,.7),
+               (2160,.7,.25,1),(1080,1,.18,.6),(720,1.15,.5,1))
+        for height,scale,brightness,contrast in cases:
+            with self.subTest(height=height,scale=scale,brightness=brightness,contrast=contrast):
+                image=self.scene(2048,scale,20,30).resize((round(height*16/9),height),Image.Resampling.LANCZOS)
+                image=ImageEnhance.Contrast(image).enhance(contrast)
+                image=ImageEnhance.Brightness(image).enhance(brightness)
+                layout=locate(height_normalized(image))
+                self.assertTrue(layout.verified)
+                self.assertAlmostEqual(layout.scale,scale,delta=.025)
+                self.assertAlmostEqual(layout.x,20,delta=15)
+                self.assertAlmostEqual(layout.y,30,delta=15)
+
+    def test_uniform_frames_never_verify(self):
+        for height in (540,1080,2160):
+            for shade in ("#000000","#23222c","#b1a3bf"):
+                with self.subTest(height=height,shade=shade):
+                    frame=Image.new("RGB",(round(height*16/9),height),shade)
+                    self.assertFalse(locate(height_normalized(frame)).verified)
+
     def test_blank_and_letterbox(self):
         self.assertFalse(locate(Image.new("RGB",(2048,1148),"#22282d")).verified)
         original=self.scene(2048,1,0,0)

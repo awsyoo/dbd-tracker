@@ -476,6 +476,8 @@ class StreamerController:
         self.timer=None
         self.clear()
         if self.window:self.window.destroy();self.window=None
+        if self.scan_worker is None or not self.scan_worker.is_alive():self.ocr=None;self.ocr_language=None
+        self.listeners.clear()
 
     @measured_scan("streamers","capture_broker")
     def _scan(self,generation,game,language):
@@ -495,6 +497,8 @@ class StreamerController:
             if active():self.messages.put(("scan",generation,lobby,players,audit,self.ocr.gate_reason))
         except CaptureCancelled:return
         except Exception:self.messages.put(("scan_error",generation))
+        finally:
+            if self.closed:self.ocr=None;self.ocr_language=None
 
     def _lookup(self,generation,batch,resolver):
         names=tuple(batch)

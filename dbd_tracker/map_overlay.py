@@ -209,13 +209,13 @@ class OverlayController:
         self.find_window=find_window;self.blocked=blocked;self.state=DetectionState();self.capture_broker=capture_broker;self.ocr_pool=ocr_pool
         self.phase=lambda:"unknown";self.capture_interval=lambda:.8;self.last_phase="unknown";self.map_hint=lambda:None
         self.generation=0;self.results=queue.Queue();self.worker=None;self.timer=None;self.ocr=None;self.ocr_language=None
-        self.last_scan=0.;self.last_end_scan=0.;self.error="";self.game=None;self.window=None;self.preview_until=0.;self.manual=None
+        self.last_scan=0.;self.last_end_scan=0.;self.retry_at=0.;self.error="";self.game=None;self.window=None;self.preview_until=0.;self.manual=None
         self.listeners=[];self.closed=False;self.suspended=False
     def save(self):
         self.settings.save(self.path)
     def changed(self,reset=False):
         if reset:
-            self.generation+=1;self.state=DetectionState();self.manual=None;self.error="";self.suspended=False
+            self.generation+=1;self.state=DetectionState();self.manual=None;self.error="";self.retry_at=0.;self.suspended=False
         self.save()
         self.notify()
     def notify(self):
@@ -228,7 +228,7 @@ class OverlayController:
         self.state.pending=None;self.state.hits=0;self.state.end_hits=0;self.state.cooldown=0
         self.last_scan=0.;self.generation+=1;self.save();self.notify()
     def finish_match(self):
-        self.generation+=1;self.state.reset(time.monotonic());self.manual=None;self.preview_until=0
+        self.generation+=1;self.state.reset(time.monotonic());self.manual=None;self.preview_until=0;self.retry_at=0.;self.error=""
         if self.window:self.window.hide()
         self.notify()
     def toggle_visibility(self):
@@ -244,6 +244,8 @@ class OverlayController:
             except Exception:pass
             self.timer=None
         if self.window:self.window.destroy();self.window=None
+        if self.worker is None or not self.worker.is_alive():self.ocr=None;self.ocr_language=None
+        self.listeners.clear()
     def preview(self):
         self.preview_until=time.monotonic()+8
         self.notify()
@@ -279,6 +281,8 @@ class OverlayController:
             self.results.put((generation,map_id,end,""))
         except CaptureCancelled:return
         except Exception as exc:self.results.put((generation,None,False,str(exc)[:180]))
+        finally:
+            if self.closed:self.ocr=None;self.ocr_language=None
     def scan_interval(self,seeking):
         return self.capture_interval() if seeking else max(1.25,self.capture_interval())
 
@@ -292,7 +296,7 @@ class OverlayController:
                 try:generation,map_id,end,error=self.results.get_nowait()
                 except queue.Empty:break
                 if generation!=self.generation:continue
-                self.error=error
+                self.error=error;self.retry_at=now+3 if error else 0.
                 if not error:
                     old=self.state.current
                     self.state.observe(map_id,end,now)
@@ -313,7 +317,7 @@ class OverlayController:
             else:self.game=None
             if (not self.settings.enabled or not self.settings.automatic) and (self.worker is None or not self.worker.is_alive()):
                 self.ocr=None;self.ocr_language=None
-            if self.game and self.settings.automatic and not self.error and (phase!="match" or not self.state.current or self.manual is not None):
+            if self.game and self.settings.automatic and now>=self.retry_at and (phase!="match" or not self.state.current or self.manual is not None):
                 # Manual selection is a fallback, not a lock. Look for the next
                 # banner even when an earlier map is still visible.
                 seeking=(not self.state.current or self.manual is not None or
@@ -338,7 +342,7 @@ class OverlayController:
                 self.window.show(self.library.image_path(current),rect,self.settings)
             elif self.window:self.window.hide()
         except Exception as exc:
-            self.error=str(exc)[:180]
+            self.error=str(exc)[:180];self.retry_at=now+3
             if self.window:self.window.hide()
             self.notify()
         finally:

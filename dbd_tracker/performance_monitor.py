@@ -73,4 +73,4 @@ class ProcessSampler:
         now=self.clock();cpu=self.cpu();last=self.last;self.last=(now,cpu)
         cores=(cpu-last[1])/(now-last[0]) if last and now>last[0] else None
         return {"cpu_percent":100*cores/self.cores if cores is not None else None,
-                "cpu_cores":cores,"rss_bytes":memory_bytes(),"logical_cpus":self.cores}
+                "cpu_cores":cores,"rss_bytes":memory_bytes(),"logical_cpus":self.cores,"python_threads":threading.active_count()}

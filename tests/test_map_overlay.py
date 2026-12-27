@@ -10,6 +10,22 @@ from dbd_tracker.map_catalog import MAPS, match_map, match_filename
 from dbd_tracker.map_overlay import OverlaySettings,MapLibrary,DetectionState,detect_map,detect_end,fit_rect,region,OverlayController
 
 class MapOverlayTests(unittest.TestCase):
+    def test_transient_error_retries_after_backoff(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            game=Mock(bbox=(0,0,1920,1080))
+            controller=OverlayController(Mock(),tmp,lambda:game)
+            controller.settings.enabled=True;controller.settings.automatic=True
+            controller.results.put((0,None,False,"transient"))
+            with patch("dbd_tracker.map_overlay.sys.platform","win32"),patch("dbd_tracker.map_overlay.time.monotonic",return_value=100) as clock,patch("dbd_tracker.map_overlay.threading.Thread") as worker:
+                controller.tick()
+                self.assertEqual(controller.retry_at,103)
+                worker.assert_not_called()
+                clock.return_value=104
+                controller.tick()
+                worker.assert_called_once()
+            controller.close()
+
+
     def test_catalog_and_ambiguous_maps(self):
         self.assertEqual(sum(not m.old for m in MAPS),45)
         self.assertEqual(len(MAPS),58)

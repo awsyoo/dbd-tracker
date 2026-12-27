@@ -3,6 +3,8 @@ from dataclasses import dataclass
 import tkinter as tk
 from tkinter import ttk
 import unicodedata
+import sys
+import ctypes
 from dbd_tracker import desktop_theme as theme
 from PIL import Image,ImageDraw,ImageTk
 from dbd_tracker.statistics_view import number,percent
@@ -75,6 +77,14 @@ def navigation_icon(key,color,master):
     return ImageTk.PhotoImage(im.resize((18,18),Image.Resampling.LANCZOS),master=master)
 
 
+def palette_bounds(owner,workarea):
+    """Place the command palette within the owner's monitor, including negative coordinates."""
+    x,y,w,h=owner;l,t,r,b=workarea
+    width=max(1,min(570,r-l-50));height=max(1,min(360,b-t-80))
+    px=x+(w-width)//2;py=y+min(70,max(0,(h-height)//2))
+    return max(l,min(px,r-width)),max(t,min(py,b-height)),width,height
+
+
 class Workspace:
     """The sidebar remains mounted while lazily created pages retain their filters."""
     def __init__(self,root,L,logo,version,status,ref_status,can_open_commands):
@@ -88,7 +98,7 @@ class Workspace:
         ttk.Label(brand,image=logo,style="Sidebar.TLabel").pack(side="left",padx=(0,8))
         ttk.Label(brand,text="DBD Tracker",style="Brand.TLabel").pack(side="left")
         self.navigation=ttk.Frame(self.sidebar,style="Sidebar.TFrame");self.navigation.pack(fill="x")
-        self.tools=ttk.Frame(self.sidebar,style="Sidebar.TFrame");self.tools.pack(side="bottom",fill="x")
+        self.tools=ttk.Frame(self.sidebar,style="Sidebar.TFrame");self.tools.pack(side="bottom",fill="x",before=self.navigation)
         self.version=ttk.Label(self.tools,text=f"v{version}",style="SidebarMuted.TLabel")
         self.version.pack(side="bottom",anchor="w",padx=10,pady=(12,1))
         separator=tk.Frame(self.frame,bg=theme.LINE,width=1);separator.pack(side="left",fill="y")
@@ -133,7 +143,13 @@ class Workspace:
 
     def show(self,key,page):
         if page is None or not page.winfo_exists():return
-        self.pages[key]=page
+        self.pages={k:p for k,p in self.pages.items() if p.winfo_exists()}
+        if self.pages.get(key) is not page:
+            self.pages[key]=page
+            def remove(event):
+                if event.widget is page and self.pages.get(key) is page:
+                    self.pages.pop(key,None)
+            page.bind("<Destroy>",remove,add="+")
         for active,p in self.pages.items():
             if p.winfo_exists() and active!=key:p.pack_forget()
         page.pack(fill="both",expand=True)
@@ -155,10 +171,11 @@ class Workspace:
         if not self.can_open_commands():return "break"
         pop=tk.Toplevel(self.root);self.palette=pop
         pop.title(self.L("Команды"));pop.configure(bg=theme.BG);pop.transient(self.root)
-        width=min(570,pop.winfo_screenwidth()-50);height=min(360,pop.winfo_screenheight()-80)
-        x=max(0,self.root.winfo_rootx()+(self.root.winfo_width()-width)//2)
-        y=max(0,self.root.winfo_rooty()+min(70,max(0,(self.root.winfo_height()-height)//2)))
-        pop.geometry(f"{width}x{height}+{x}+{y}");pop.resizable(False,False);theme.dark_titlebar(pop)
+        from dbd_tracker.journal_view import cursor_workarea
+        owner=(self.root.winfo_rootx(),self.root.winfo_rooty(),self.root.winfo_width(),self.root.winfo_height())
+        x,y,width,height=palette_bounds(owner,cursor_workarea(self.root,owner[0]+owner[2]//2,owner[1]+owner[3]//2))
+        pop.geometry(f"{width}x{height}" if sys.platform=="win32" else f"{width}x{height}{x:+d}{y:+d}")
+        pop.resizable(False,False);theme.dark_titlebar(pop)
         frame=ttk.Frame(pop,padding=16);frame.pack(fill="both",expand=True)
         q=tk.StringVar(master=pop);entry=ttk.Entry(frame,textvariable=q,font=("Segoe UI",12))
         ttk.Label(frame,text=self.L("Найти раздел или действие"),style="Muted.TLabel").pack(anchor="w",pady=(0,6))
@@ -196,6 +213,14 @@ class Workspace:
         tree.bind("<Double-1>",invoke);pop.protocol("WM_DELETE_WINDOW",dismiss)
         refresh()
         if not pop.winfo_viewable():pop.wait_visibility()
+        if sys.platform=="win32":
+            from ctypes import wintypes as w
+            u=ctypes.windll.user32
+            u.GetAncestor.argtypes=[w.HWND,w.UINT];u.GetAncestor.restype=w.HWND
+            u.SetWindowPos.argtypes=[w.HWND,w.HWND,ctypes.c_int,ctypes.c_int,ctypes.c_int,ctypes.c_int,w.UINT]
+            u.SetWindowPos.restype=w.BOOL
+            hwnd=u.GetAncestor(pop.winfo_id(),2) or pop.winfo_id()
+            u.SetWindowPos(hwnd,None,x,y,0,0,0x0001|0x0004|0x0010)
         pop.grab_set();entry.focus_set()
         return "break"
 

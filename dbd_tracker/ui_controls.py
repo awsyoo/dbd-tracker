@@ -240,3 +240,67 @@ def search_field(parent,variable,clear_label,width=22):
             except tk.TclError:pass
     box.bind("<Destroy>",destroyed)
     return box,entry
+
+
+class VisibleRefresh:
+    """Run one Tk refresh job only while its page and ancestors are visible."""
+    def __init__(self,widget,callback):
+        self.widget=widget;self.callback=callback;self.job=None;self.closed=False
+        self.bindings=[]
+        parent=widget
+        while parent is not None:
+            for event,handler in (("<Map>",self._mapped),("<Unmap>",self._unmapped)):
+                identifier=parent.bind(event,handler,add="+")
+                self.bindings.append((parent,event,identifier))
+            parent=getattr(parent,"master",None)
+        widget.bind("<Destroy>",self._destroyed,add="+")
+        self.wake()
+
+    def _mapped(self,event):
+        if any(event.widget is w for w,_,_ in self.bindings):self.wake()
+
+    def _unmapped(self,event):
+        if any(event.widget is w for w,_,_ in self.bindings):self.cancel()
+
+    def wake(self):
+        if not self.closed and self.job is None:
+            self.job=self.widget.after_idle(self._run)
+
+    def _run(self):
+        self.job=None
+        if self.closed or not self.widget.winfo_viewable():return
+        delay=self.callback()
+        if not self.closed and self.widget.winfo_viewable() and self.job is None:
+            self.job=self.widget.after(max(1,int(delay)),self._run)
+
+    def cancel(self):
+        if self.job is not None:
+            try:self.widget.after_cancel(self.job)
+            except tk.TclError:pass
+            self.job=None
+
+    def _destroyed(self,event):
+        if event.widget is not self.widget:return
+        self.closed=True;self.cancel()
+        for widget,sequence,identifier in self.bindings:
+            try:
+                if widget.winfo_exists():widget.unbind(sequence,identifier)
+            except tk.TclError:pass
+        self.bindings.clear()
+
+
+def bind_scrollwheel(canvas,container):
+    """Scroll a settings panel with the wheel, preserving input control behaviour."""
+    def wheel(event):
+        delta=getattr(event,"delta",0)
+        if not delta:delta=120 if getattr(event,"num",0)==4 else -120
+        steps=max(1,abs(delta)//120)
+        canvas.yview_scroll(-steps if delta>0 else steps,"units")
+        return "break"
+    def visit(widget):
+        if not isinstance(widget,(ttk.Combobox,ttk.Scale,ttk.Spinbox,tk.Scale,tk.Spinbox)):
+            for event in ("<MouseWheel>","<Button-4>","<Button-5>"):
+                widget.bind(event,wheel,add="+")
+        for child in widget.winfo_children():visit(child)
+    visit(canvas)
+    if container not in canvas.winfo_children():visit(container)

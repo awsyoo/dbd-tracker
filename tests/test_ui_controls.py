@@ -27,6 +27,31 @@ class PopupLogicTests(unittest.TestCase):
 
 @unittest.skipUnless(sys.platform=="win32" or os.environ.get("DISPLAY"),"Requires desktop")
 class DropdownTests(unittest.TestCase):
+    def test_visible_refresh_stops_and_resumes_with_ancestor(self):
+        import tkinter as tk
+        from tkinter import ttk
+        from dbd_tracker.ui_controls import VisibleRefresh
+        root=tk.Tk()
+        try:
+            parent=ttk.Frame(root);parent.pack()
+            page=ttk.Frame(parent);page.pack()
+            callback=Mock(return_value=1000)
+            refresh=VisibleRefresh(page,callback)
+            root.update()
+            self.assertGreaterEqual(callback.call_count,1)
+            self.assertIsNotNone(refresh.job)
+            parent.pack_forget();root.update()
+            self.assertIsNone(refresh.job)
+            count=callback.call_count
+            refresh.wake();root.update()
+            self.assertEqual(callback.call_count,count)
+            parent.pack();root.update()
+            self.assertGreater(callback.call_count,count)
+            page.destroy();root.update()
+            self.assertTrue(refresh.closed);self.assertIsNone(refresh.job)
+        finally:root.destroy()
+
+
     def test_checkbox_click_search_escape_outside_and_unmap(self):
         import tkinter as tk
         from tkinter import ttk

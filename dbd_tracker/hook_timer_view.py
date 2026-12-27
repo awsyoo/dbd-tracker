@@ -7,6 +7,7 @@ from PIL import Image,ImageTk
 from dbd_tracker.hook_timers import HudProfile,ROLES,core_box,suggested_profile,adjust_box,builtin_references,observe_icon,classify_observation,timer_face,FADE_SECONDS,TimerFace
 from dbd_tracker.hook_timer_window import draw_slot
 from dbd_tracker import desktop_theme as theme
+from dbd_tracker.ui_controls import VisibleRefresh,bind_scrollwheel
 
 def calibrate_dialog(parent,controller,role,shot,language,on_saved):
     tr=lambda ru,en:ru if language=="ru" else en
@@ -142,12 +143,14 @@ def open_timers(parent,controller,language):
                 shot=im.convert("RGB")
             controller.calibrating=True;controller.finish_match();open_shot(shot,current_role())
         except Exception as exc:unlock();messagebox.showerror("DBD Tracker",str(exc),parent=page)
+    capture_job=[None]
     def capture():
         if sys.platform!="win32":messagebox.showinfo("DBD Tracker",tr("Захват доступен только в Windows.","Capture is available on Windows only."),parent=page);return
         chosen=current_role();controller.calibrating=True;controller.finish_match()
         capture_btn.configure(state="disabled");file_btn.configure(state="disabled")
         progress.set(tr("Переключись в игру. Снимок через 3 секунды.","Switch to DBD. Capture in 3 seconds."))
         def read():
+            capture_job[0]=None
             try:
                 from PIL import ImageGrab
                 game=controller.find_window()
@@ -156,7 +159,7 @@ def open_timers(parent,controller,language):
                 if controller.find_window()!=game:raise RuntimeError(tr("Окно изменилось.","Game window changed."))
                 page.winfo_toplevel().deiconify();open_shot(im,chosen)
             except Exception as exc:unlock();messagebox.showerror("DBD Tracker",str(exc),parent=page)
-        page.after(3000,read)
+        capture_job[0]=page.after(3000,read)
     buttons=ttk.Frame(left);buttons.pack(fill="x",pady=(2,4))
     capture_btn=ttk.Button(buttons,text=tr("Снимок HUD (3 с)","Capture HUD (3s)"),style="Accent.TButton",command=capture);capture_btn.pack(side="left")
     file_btn=ttk.Button(buttons,text=tr("Из файла","From file"),command=from_file);file_btn.pack(side="left",padx=6)
@@ -186,27 +189,30 @@ def open_timers(parent,controller,language):
     canvas=tk.Canvas(right,bg="#101013",height=225,highlightthickness=1,highlightbackground=theme.LINE)
     canvas.pack(fill="x",pady=(5,6))
     preview=[None,0.]
-    preview_job=[None]
+    preview_key=[None]
     def demo(index):
         preview[:]=[index,time.monotonic()]
         if cfg.profiles.get(current_role()) and not controller.blocked():controller.preview(index,current_role())
+        page.refresh_loop.cancel();page.refresh_loop.wake()
     test=ttk.Frame(right);test.pack(fill="x")
     for i in range(4):ttk.Button(test,text=str(i+1),width=3,command=lambda i=i:demo(i)).pack(side="left",padx=(0,4))
     ttk.Label(right,text=tr("Нажми номер слота для теста. F10 скрывает оба модуля, F9 сбрасывает таймеры.",
         "Select a slot to test it. F10 hides both modules; F9 resets timers."),style="Muted.TLabel",wraplength=280).pack(anchor="w",pady=(6,0))
     def render():
-        if not page.winfo_ismapped():
-            preview_job[0]=page.after(250,render);return
-        canvas.delete("all")
-        for i in range(4):
-            x,y,d=120,29+54*i,42
-            canvas.create_oval(x-d/2,y-d/2,x+d/2,y+d/2,fill="#34363c",outline="#62646c")
-            canvas.create_oval(x-6,y-12,x+6,y,fill="#8b8e99",outline="")
-            canvas.create_arc(x-14,y-2,x+14,y+22,start=0,extent=180,fill="#8b8e99",outline="")
-            canvas.create_text(x+36,y,text=str(i+1),fill="#a9acb4",anchor="w")
-            if preview[0]==i:
-                elapsed=time.monotonic()-preview[1]
-                if elapsed<8+FADE_SECONDS:
+        elapsed=time.monotonic()-preview[1]
+        animated=preview[0] is not None and elapsed<8+FADE_SECONDS
+        # Idle canvas is static. Only redraw when the visual state changes.
+        key=(preview[0],round(elapsed*12),cfg.scale) if animated else ("idle",)
+        if preview_key[0]!=key:
+            preview_key[0]=key
+            canvas.delete("all")
+            for i in range(4):
+                x,y,d=120,29+54*i,42
+                canvas.create_oval(x-d/2,y-d/2,x+d/2,y+d/2,fill="#34363c",outline="#62646c")
+                canvas.create_oval(x-6,y-12,x+6,y,fill="#8b8e99",outline="")
+                canvas.create_arc(x-14,y-2,x+14,y+22,start=0,extent=180,fill="#8b8e99",outline="")
+                canvas.create_text(x+36,y,text=str(i+1),fill="#a9acb4",anchor="w")
+                if animated and preview[0]==i:
                     draw_slot(canvas,x,y,d,timer_face(48-elapsed) if elapsed<8 else TimerFace(40.,max(0.,1+(8-elapsed)/FADE_SECONDS)),
                               timer_face(8-elapsed),cfg.scale,now=time.monotonic())
         labels={"disabled":tr("Таймеры выключены","Timers disabled"),"calibrate":tr("Настрой расположение HUD","Calibrate HUD placement"),
@@ -215,13 +221,14 @@ def open_timers(parent,controller,language):
         active_labels={"free":tr("портрет","portrait"),"hooked":tr("крюк","hook"),"downed":tr("на земле","downed"),"carried":tr("на плече","carried"),"dead":tr("выбыл","out"),"injured":tr("ранен","injured"),"escaped":tr("сбежал","escaped"),"sacrificed":tr("жертва","sacrificed")}
         details=" · ".join(f"{i+1}: {active_labels.get(name,'?')}" for i,name in enumerate(live))
         status.set(controller.error or (labels.get(controller.status,"")+(("\n"+details) if controller.status=="tracking" else "")))
-        preview_job[0]=page.after(80,render)
+        return 80 if animated else 500
     def destroy(e):
         if e.widget is page:
             controller.calibrating=False
-            if preview_job[0] is not None:
-                try:page.after_cancel(preview_job[0])
+            if capture_job[0] is not None:
+                try:page.after_cancel(capture_job[0])
                 except tk.TclError:pass
     page.bind("<Destroy>",destroy,add="+")
-    refresh();render()
+    bind_scrollwheel(left_canvas,left)
+    refresh();page.refresh_loop=VisibleRefresh(page,render)
     return page

@@ -3,11 +3,18 @@ import os
 import sys
 import unittest
 from unittest.mock import Mock
-from dbd_tracker.desktop_shell import Command, search_commands, Workspace
+from dbd_tracker.desktop_shell import Command, search_commands, Workspace, palette_bounds
 from dbd_tracker import desktop_theme as theme
 
 
 class WorkspaceSearchTests(unittest.TestCase):
+    def test_palette_stays_on_secondary_monitor(self):
+        for monitor,owner in (((-1920,0,0,1040),(-1800,100,1000,700)),((0,-1080,1920,0),(300,-1000,1000,700)),((0,0,800,600),(650,500,500,500))):
+            x,y,w,h=palette_bounds(owner,monitor)
+            self.assertGreaterEqual(x,monitor[0]);self.assertGreaterEqual(y,monitor[1])
+            self.assertLessEqual(x+w,monitor[2]);self.assertLessEqual(y+h,monitor[3])
+
+
     def test_search_is_case_insensitive_and_accepts_aliases(self):
         commands = [
             Command("history", "История матчей", Mock(), ("Match history", "matches")),
