@@ -244,7 +244,14 @@ class RegressionTests(unittest.TestCase):
             config=source/"config.json"
             tracker.save_config({"my_nickname":"TestSelf","spreadsheet_id":"Example_123","service_account_file":key.name},config)
             before=config.read_bytes()
+            overlay=source/"data"/"overlays"/"settings.json"
+            overlay.parent.mkdir(parents=True)
+            overlay.write_text('{"enabled":true}')
+            reference=source/"perk-references.json"
+            reference.write_text('{"samples":[]}')
             self.assertEqual(migrate(source,target),(1,True))
+            self.assertEqual((target/"data"/"overlays"/"settings.json").read_bytes(),overlay.read_bytes())
+            self.assertEqual((target/"perk-references.json").read_bytes(),reference.read_bytes())
             self.assertEqual(config.read_bytes(),before)
             self.assertEqual(tracker.Store(target/"data"/"dbd.sqlite").tables()["Матчи"][1][9],"4/4")
             new_config=tracker.config(target/"config.json")

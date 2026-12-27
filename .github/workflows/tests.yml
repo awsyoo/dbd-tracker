@@ -3,6 +3,7 @@ name: Tests
 on:
   push:
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -20,9 +21,42 @@ jobs:
       - run: python -m pip check
       - run: python -m unittest discover -s tests -v
 
+  installer:
+    timeout-minutes: 30
+    needs: unit
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            installer/requirements-build.txt
+      - run: python -m pip install -r requirements.txt -r installer/requirements-build.txt
+      - name: Install Inno Setup if needed
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc) -and !(Get-Command ISCC.exe -ErrorAction SilentlyContinue)) {
+            choco install innosetup --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "Inno Setup installation failed" }
+          }
+      - run: python scripts/build_installer.py
+      - name: Test clean install, OCR, upgrade and removal
+        shell: pwsh
+        run: ./installer/smoke-test.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: release/*-Setup.exe
+          if-no-files-found: error
+          retention-days: 7
+
   release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: unit
+    needs: installer
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -31,6 +65,10 @@ jobs:
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-installer
+          path: release
       - name: Publish version if not already released
         env:
           GH_TOKEN: ${{ github.token }}
@@ -44,5 +82,7 @@ jobs:
             echo "$tag is already published."
             exit 0
           fi
-          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+          asset="release/DBD-Tracker-$version-Windows-x64-Setup.exe"
+          test -s "$asset"
+          gh release create "$tag" "$asset" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "DBD Tracker $tag" --generate-notes --latest

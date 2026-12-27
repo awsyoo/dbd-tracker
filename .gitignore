@@ -51,3 +51,5 @@ perk-references.tmp
 *.credentials
 .idea/
 .vscode/
+
+.venv-build/

@@ -29,17 +29,19 @@ from dbd_tracker.capture_rates import normalize_rates, interval as capture_inter
 from dbd_tracker.map_stats import canonical_map_id,map_label,map_choices
 from scripts.update_app import latest_release, validate_checkout
 
-VERSION = "0.9.26"
-ROOT = (Path(sys.executable).resolve().parent if getattr(sys, "frozen", False)
-        else Path(__file__).resolve().parents[1])
+VERSION = "0.9.27"
+FROZEN = bool(getattr(sys, "frozen", False))
+# Bundled assets are in PyInstaller's _internal directory, not beside the exe.
+ROOT = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parents[1]
+INSTALL_ROOT = Path(sys.executable).resolve().parent if FROZEN else ROOT
 
-def choose_home(root=ROOT):
+def choose_home(root=INSTALL_ROOT, *, portable=not FROZEN):
     # Preserve older portable installations. Fresh installs keep data outside
     # the repository and the executable folder, so updates cannot erase it.
     override = os.environ.get("DBD_TRACKER_HOME")
     if override:
         return Path(override).expanduser().resolve()
-    if (root / "config.json").is_file() or (root / "data" / "dbd.sqlite").is_file():
+    if portable and ((root / "config.json").is_file() or (root / "data" / "dbd.sqlite").is_file()):
         return root
     if sys.platform == "win32":
         return Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "DBDTracker"
@@ -3412,16 +3414,20 @@ def run_gui(cfg, store, *, preview_driver=None):
         nonlocal update_checking
         if update_checking or (manual and busy.is_set()):
             return
-        if not (ROOT/".git").exists():
+        if not FROZEN and not (ROOT/".git").exists():
             if manual: messagebox.showinfo("DBD Tracker",L("Для обновления из приложения установи трекер через git clone."),parent=root)
             return
         update_checking=True
         if manual:status.set(L("Проверка обновлений..."))
         def worker():
             try:
-                tag=latest_release(VERSION)
-                # Validate without touching the checkout before offering an install.
-                if tag:validate_checkout(ROOT)
+                if FROZEN:
+                    from scripts.windows_update import latest_installer
+                    tag=latest_installer(VERSION)
+                else:
+                    tag=latest_release(VERSION)
+                    # Validate without touching the checkout before offering an install.
+                    if tag:validate_checkout(ROOT)
                 events.put(("update",tag,None,manual))
             except Exception as exc:
                 events.put(("update",None,str(exc),manual))
@@ -3432,18 +3438,31 @@ def run_gui(cfg, store, *, preview_driver=None):
             return False
         if root.state()=="iconic":
             return False
-        tag=pending_update
+        release=pending_update
         pending_update=None
+        tag=release.tag if FROZEN else release
         busy.set()
+        downloading=False
         try:
             if messagebox.askyesno("DBD Tracker",L("Доступна версия {tag}. Установить и перезапустить трекер?").format(tag=tag),parent=root):
+                if FROZEN:
+                    status.set(L("Загрузка установщика обновления..."))
+                    def download():
+                        try:
+                            from scripts.windows_update import download_installer
+                            events.put(("installer_ready",download_installer(release)))
+                        except Exception as exc:
+                            events.put(("installer_error",str(exc)))
+                    threading.Thread(target=download,daemon=True).start()
+                    downloading=True
+                    return False
                 update_tag=tag
                 stop.set()
                 root.quit()
                 return True
             status.set(L("Новая версия доступна."))
         finally:
-            busy.clear()
+            if not downloading:busy.clear()
         return False
     def save_worker(rows, learning=(), timeline_id=None, played_at=None,map_id=""):
         try:
@@ -3962,7 +3981,7 @@ def run_gui(cfg, store, *, preview_driver=None):
         except Exception as exc:events.put(("complete",L(str(exc)),False))
     capture_map=""
     def pump():
-        nonlocal update_checking,pending_update,capture_map
+        nonlocal update_checking,pending_update,capture_map,update_tag
         if stop.is_set():captures.close();return
         captures.prune(busy.is_set())
         try:
@@ -3995,6 +4014,13 @@ def run_gui(cfg, store, *, preview_driver=None):
                     if error and manual:status.set(L("Обновление не удалось: ")+error[:220])
                     elif tag:pending_update=tag
                     elif manual:status.set(L("Установлена последняя версия."))
+                elif e[0]=="installer_ready":
+                    update_tag=e[1]
+                    stop.set();root.quit()
+                    return
+                elif e[0]=="installer_error":
+                    busy.clear()
+                    status.set(L("Обновление не удалось: ")+e[1][:220])
                 elif e[0]=="complete":
                     finish(e[1],e[2])
                     if not e[2]:
@@ -4027,6 +4053,38 @@ def run_gui(cfg, store, *, preview_driver=None):
         hotkey_worker.join(timeout=.25)
     return update_tag
 
+def offer_portable_import():
+    """Only on a new installed profile; never merge or replace existing history."""
+    if CONFIG.exists() or (DATA/"dbd.sqlite").exists():
+        return True
+    import tkinter as tk
+    from tkinter import filedialog,messagebox
+    from scripts.migrate import migrate
+    root=tk.Tk();root.withdraw()
+    try:
+        ru=(ctypes.windll.kernel32.GetUserDefaultUILanguage() & 0x3ff)==0x19
+        tr=lambda r,e:r if ru else e
+        title="DBD Tracker"
+        if not messagebox.askyesno(title,tr(
+            "Раньше пользовался переносимой версией DBD Tracker? Закрой её и выбери старую папку, чтобы перенести данные.",
+            "Used the portable version before? Close it and choose its old folder to copy your data.",
+        ),parent=root):
+            return True
+        while True:
+            path=filedialog.askdirectory(parent=root,title=tr("Старая папка DBD Tracker","Previous DBD Tracker folder"),mustexist=True)
+            if not path:return False
+            try:
+                matches,_=migrate(path,APP_HOME)
+            except (OSError,ValueError,sqlite3.Error) as exc:
+                messagebox.showerror(title,str(exc),parent=root)
+                continue
+            messagebox.showinfo(title,tr(f"Перенесено матчей: {matches}. Оригиналы сохранены.",
+                                         f"Copied {matches} matches. Original files are unchanged."),parent=root)
+            return True
+    finally:
+        root.destroy()
+
+
 def main():
     p=argparse.ArgumentParser(description="Local DBD encounter tracker")
     p.add_argument("--image",type=Path,help="Recognize a saved screenshot without writing history")
@@ -4041,13 +4099,26 @@ def main():
         return
     if args.self_test:
         try:
-            Reader(dict(DEFAULT_CONFIG))
+            reader=Reader(dict(DEFAULT_CONFIG))
+            # Exercise inference as well as native library and model initialization.
+            reader.ocr(np.zeros((48,160,3),dtype=np.uint8),use_cls=False)
+            if FROZEN:
+                import tkinter as tk
+                from PIL import ImageTk
+                root=tk.Tk();root.withdraw()
+                try:
+                    theme.apply_theme(root)
+                    logo=ImageTk.PhotoImage(Image.open(ROOT/"assets"/"logo.png"),master=root)
+                    theme.set_app_icon(root,logo,ROOT/"assets"/"logo.ico")
+                    root.update_idletasks()
+                finally:root.destroy()
         except Exception as exc:
             if sys.stderr is not None:print(f"OCR initialization failed: {exc}",file=sys.stderr)
             raise SystemExit(1)
         print("OCR initialization OK")
         return
-    cfg=config(require_nick=bool(args.image or args.sync))
+    if args.image or args.sync:
+        cfg=config(require_nick=True)
     if args.image:
         rows=Reader(cfg).read(Image.open(args.image))
         print(json.dumps([asdict(r) for r in rows],ensure_ascii=False,indent=2))
@@ -4067,17 +4138,32 @@ def main():
     mutex=kernel.CreateMutexW(None,False,"Local\\DBDTracker-"+hashlib.sha256(str(APP_HOME).casefold().encode()).hexdigest()[:24])
     error=kernel.GetLastError()
     if not mutex:raise OSError("Could not create instance lock.")
+    installed_mutex=None
     try:
         if error==183:
             raise RuntimeError("DBD Tracker уже запущен / already running.")
+        if FROZEN:
+            installed_mutex=kernel.CreateMutexW(None,False,"Local\\DBDTrackerInstalled")
+            if not installed_mutex or kernel.GetLastError()==183:
+                raise RuntimeError("DBD Tracker already running.")
+            if not offer_portable_import():return
+        cfg=config(require_nick=False)
         update_tag=run_gui(cfg,Store(DATA/"dbd.sqlite"))
     finally:
+        if installed_mutex:kernel.CloseHandle(installed_mutex)
         kernel.CloseHandle(mutex)
     if update_tag:
-        python=Path(sys.executable).with_name("python.exe")
-        subprocess.Popen([str(python if python.is_file() else sys.executable),
-                          str(ROOT/"scripts"/"update_app.py"),update_tag],
-                         cwd=ROOT,creationflags=subprocess.CREATE_NEW_CONSOLE)
+        if FROZEN:
+            # Release the app mutex before the installer tries to replace files.
+            ctypes.windll.kernel32.SetDllDirectoryW(None)
+            env={**os.environ,"PYINSTALLER_RESET_ENVIRONMENT":"1"}
+            subprocess.Popen([str(update_tag),"/SILENT","/NORESTART","/restarttracker=1"],
+                             cwd=update_tag.parent,env=env)
+        else:
+            python=Path(sys.executable).with_name("python.exe")
+            subprocess.Popen([str(python if python.is_file() else sys.executable),
+                              str(ROOT/"scripts"/"update_app.py"),update_tag],
+                             cwd=ROOT,creationflags=subprocess.CREATE_NEW_CONSOLE)
 
 def run_cli():
     try:

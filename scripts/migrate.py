@@ -20,9 +20,10 @@ def migrate(source, destination):
 
     if not db_source.is_file() or not config_source.is_file():
         raise ValueError("В старой папке не найдены config.json и data/dbd.sqlite.")
-    if destination == tracker.ROOT or tracker.ROOT in destination.parents:
+    if destination == tracker.INSTALL_ROOT or tracker.INSTALL_ROOT in destination.parents:
         raise ValueError("Папка данных должна находиться вне репозитория.")
-    if source == destination or any(p.exists() for p in (db_dest, cfg_dest, key_dest)):
+    if (source == destination or source in destination.parents or destination in source.parents
+            or any(p.exists() for p in (db_dest, cfg_dest, key_dest))):
         raise ValueError("В папке назначения уже есть данные. Ничего не перезаписано.")
     cfg = tracker.config(config_source)
     key = tracker.credential_path(cfg["service_account_file"], source) if cfg["service_account_file"] else None
@@ -49,6 +50,27 @@ def migrate(source, destination):
         if copied_key:
             shutil.copyfile(key, staged / "service-account.json")
             files.append((staged / "service-account.json", key_dest))
+        # Keep locally imported maps, calibration, OCR models and learned perks.
+        # The primary SQLite file is copied via backup above, never as raw WAL data.
+        data_root = source / "data"
+        for original in data_root.rglob("*"):
+            if not original.is_file() or original.is_symlink() or original.name.startswith("dbd.sqlite"):
+                continue
+            if any(p.is_symlink() or getattr(p,"is_junction",lambda:False)()
+                   for p in original.parents if p != source and source in p.parents):
+                continue
+            relative = original.relative_to(source)
+            target = staged / "extras" / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(original,target)
+            files.append((target,destination / relative))
+        references=source / "perk-references.json"
+        if references.is_file() and not references.is_symlink():
+            target=staged / "perk-references.json"
+            shutil.copyfile(references,target)
+            files.append((target,destination / references.name))
+        if any(dest.exists() for _,dest in files):
+            raise ValueError("В папке назначения уже есть данные. Ничего не перезаписано.")
         try:
             for src, dest in files:
                 dest.parent.mkdir(parents=True, exist_ok=True)

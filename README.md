@@ -10,7 +10,7 @@ Free and open source. Build your personal match history, discover recurring oppo
 [![MIT license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Latest release](https://img.shields.io/github/v/release/awsyoo/dbd-tracker)](https://github.com/awsyoo/dbd-tracker/releases/latest)
 
-**[Install for Windows](#quick-start)** · [Releases](https://github.com/awsyoo/dbd-tracker/releases) · [Русский](README.ru.md)
+**[Download for Windows](https://github.com/awsyoo/dbd-tracker/releases/latest)** · [Installation](#quick-start) · [Releases](https://github.com/awsyoo/dbd-tracker/releases) · [Русский](README.ru.md)
 
 **One key after each match:** open MATCH SCOREBOARD → press F9 → review → save.
 
@@ -42,17 +42,15 @@ These experimental modules are optional and have independent capture limits. Tim
 
 ## Quick start
 
-1. Install [Git for Windows](https://git-scm.com/download/win) and [Python 3.12 x64](https://www.python.org/downloads/).
-2. Clone the repository:
+**Windows 10/11 (64-bit): no Python, Git or command line required.**
 
-   ```powershell
-   git clone https://github.com/awsyoo/dbd-tracker.git
-   cd dbd-tracker
-   ```
+1. [Download the Windows installer](https://github.com/awsyoo/dbd-tracker/releases/latest) and select the file ending in `Windows-x64-Setup.exe`.
+2. Run the installer, choose your language and optionally create a desktop shortcut.
+3. Launch **DBD Tracker** from the Start menu and follow the first-run wizard.
 
-3. Open the cloned folder and run `install.bat`.
-4. If upgrading an older installation, close it and run `migrate.bat` **before** starting the new version. Select the old folder to copy your local data and credentials without deleting the originals.
-5. Run `start.bat` and enter your in-game nickname. Google Sheets setup is optional.
+Already use DBD Tracker? Close the previous instance before installing. Data stored in `%LOCALAPPDATA%\DBDTracker` is reused automatically. If your old version stored data next to its BAT files, choose that previous folder when the new app offers to import it. Originals are preserved. No Google Sheets setup is required again if its settings and local credentials were migrated.
+
+The installer is not code-signed. Windows may show an unknown-publisher warning; download only from the official Releases page.
 
 The first-run setup wizard offers language, nickname, balanced or lower-CPU capture profiles, and a demo match. Leave timeline recording off if you only want post-match statistics. Automatic map detection can be disabled independently of the timeline. Older matches retain an unknown map until edited.
 
@@ -137,13 +135,15 @@ Keep the JSON key outside the repository. Your match history, configuration, ref
 
 ## Updates and troubleshooting
 
-The tracker checks for new stable GitHub releases at startup. Use **Updates** to check manually, or disable automatic checks in Settings. Confirm an available update to close the app, fast-forward a clean Git clone on the main branch to the official release tag, install dependencies and restart. Local history, settings and credentials are preserved. A ZIP source download does not support in-app updates; use the Git clone installation above.
+The installed app checks for new stable GitHub releases at startup and when you choose **Updates**. Confirm to download the matching installer, verify its SHA-256 digest, close the app and install/restart. Alternatively, download the latest installer from Releases and run it again. Settings, match history and credentials are kept outside the installation directory. Uninstall normally from Windows Settings; your data is retained.
 
-If automatic updating fails, close the tracker, run `update.bat`, then `start.bat`. For startup errors, use `start-debug.bat`.
+Source installations still support the clean Git clone update flow. If it fails, close the app and use `update.bat` followed by `start.bat`. Source startup errors can be diagnosed with `start-debug.bat`.
 
 To report a bug, open an issue with the app version and steps to reproduce. Do not attach unredacted screenshots, credentials, configuration or match history.
 
-Run unit tests locally after installation:
+For developers: install [Git for Windows](https://git-scm.com/download/win) and [Python 3.12 x64](https://www.python.org/downloads/), clone the repository, run `install.bat` and `start.bat`. To build the standalone installer, install Inno Setup 6 and run `installer/build.bat`. See [installer documentation](docs/windows-installer.md).
+
+Run unit tests from the source checkout:
 
 ```sh
 python -m unittest discover -s tests -v
