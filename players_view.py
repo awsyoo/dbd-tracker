@@ -6,6 +6,7 @@ import sqlite3
 import tkinter as tk
 from localization import translate
 import desktop_theme as theme
+from ui_controls import search_field
 from player_directory import build_players, filter_players, encounter_outcome
 from player_profile_view import loadouts_tab,graph_tab
 
@@ -72,8 +73,8 @@ def open_players(parent, fetch, language, character, date, perks, open_match, *,
     toolbar = ttk.Frame(listing); toolbar.pack(fill="x",pady=(0,9))
     query = tk.StringVar(master=win)
     ttk.Label(toolbar,text=L("Поиск")).pack(side="left",padx=(0,8))
-    search = ttk.Entry(toolbar,textvariable=query,width=26)
-    search.pack(side="left",fill="x",expand=True)
+    search_box,search=search_field(toolbar,query,L("Очистить"),26)
+    search_box.pack(side="left",fill="x",expand=True)
     options = {"": "Все игроки", "ally": "Союзники", "opponent": "Противники", "both": "Друг / враг", "unknown": "Не определено"}
     selection = tk.StringVar(master=win,value=L(options[""]))
     combo = ttk.Combobox(toolbar,values=[L(x) for x in options.values()],textvariable=selection,state="readonly",width=20)

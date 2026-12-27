@@ -2,6 +2,7 @@
 import tkinter as tk
 from tkinter import ttk
 import desktop_theme as theme
+from ui_controls import search_field
 from localization import translate
 from perk_analysis import build_analysis, sort_usage
 
@@ -10,7 +11,7 @@ MIN_OUTCOMES = 10
 
 
 def open_perk_analysis(parent, fetch, language, display_perk, search_perks, *, embedded=False):
-    L = lambda s: translate(language, s)
+    L = lambda s: ({"Пары":"Pairs","Тройки":"Triples","Пара":"Pair","Тройка":"Triple","Разница, п.п.":"Difference, pp"}.get(s,translate(language,s)) if language=="en" else s)
     win=theme.page_window(parent,L("DBD Tracker · Перки и билды"),(1240, 750),(790, 520),embedded)
     shell = ttk.Frame(win,padding=20);shell.pack(fill="both",expand=True)
     state = {"observations": (), "analysis": None, "tab": "perks", "page": 0,
@@ -68,18 +69,17 @@ def open_perk_analysis(parent, fetch, language, display_perk, search_perks, *, e
 
     toolbar = ttk.Frame(shell);toolbar.pack(fill="x",pady=(0,8))
     tabs={}
-    for key,label in (("perks","Перки"),("builds","Билды")):
+    for key,label in (("perks","Перки"),("pairs","Пары"),("triples","Тройки"),("builds","Билды")):
         b=ttk.Button(toolbar,text=L(label),command=lambda key=key:switch(key))
         b.pack(side="left",padx=(0,6));tabs[key]=b
     query=tk.StringVar(master=win)
     ttk.Label(toolbar,text=L("Поиск"),style="Muted.TLabel").pack(side="left",padx=(12,6))
-    search=ttk.Entry(toolbar,textvariable=query,width=30);search.pack(side="left",fill="x",expand=True)
-    ttk.Button(toolbar,text=L("Очистить"),style="Toolbar.TButton",command=lambda:query.set("")).pack(side="left",padx=(8,0))
-    cols=("name","confirmed","complete","pick","known","result")
+    search_box,search=search_field(toolbar,query,L("Очистить"),30);search_box.pack(side="left",fill="x",expand=True)
+    cols=("name","confirmed","complete","pick","known","result","delta")
     treebox=ttk.Frame(shell);treebox.pack(fill="both",expand=True)
     tree=ttk.Treeview(treebox,columns=cols,show="headings",selectmode="browse")
-    headings={"name":"Перк","confirmed":"Выборов","complete":"В полных","pick":"Частота выбора","known":"Исходов известно","result":"Побеги, %"}
-    widths={"name":390,"confirmed":85,"complete":95,"pick":125,"known":130,"result":125}
+    headings={"name":"Перк","confirmed":"Выборов","complete":"В полных","pick":"Частота выбора","known":"Исходов известно","result":"Побеги, %","delta":"Разница, п.п."}
+    widths={"name":390,"confirmed":85,"complete":95,"pick":125,"known":130,"result":125,"delta":105}
     for k in cols:
         tree.column(k,width=widths[k],minwidth=80,anchor="w" if k=="name" else "center",stretch=k=="name")
         tree.heading(k,command=lambda k=k:sort_by(k))
@@ -108,7 +108,7 @@ def open_perk_analysis(parent, fetch, language, display_perk, search_perks, *, e
     detail_stat_label.pack(anchor="w",pady=(5,0))
     foot=ttk.Frame(shell);foot.pack(fill="x")
     if not embedded:ttk.Button(foot,text=L("Закрыть"),command=close).pack(side="right")
-    foot_note=ttk.Label(foot,text=L("Жёлтый: от 1 до 9 известных исходов. Связь с результатом не доказывает эффективность перка."),style="Muted.TLabel",wraplength=900)
+    foot_note=ttk.Label(foot,text=L("Жёлтый: от 1 до 9 известных исходов. Разница в п. п. рассчитана по полным билдам при ≥10 исходах в каждой группе. Корреляция не доказывает эффективность."),style="Muted.TLabel",wraplength=900)
     foot_note.pack(side="left",fill="x",expand=True)
 
     def adapt_wrap(event):
@@ -133,8 +133,11 @@ def open_perk_analysis(parent, fetch, language, display_perk, search_perks, *, e
             detail_stat.set("")
             return
         detail_name.set(name_of(r))
-        detail_stat.set(L("Подтверждено: {count} · В полных билдах: {picked}/{total} · Исходов: {known}/{count}").format(
-            count=r.confirmed,picked=r.complete_picks,total=r.complete_total,known=r.known)+f"  |  {L(headings['result'])}: {pct(r.result_rate)}")
+        text=L("Подтверждено: {count} · В полных билдах: {picked}/{total} · Исходов: {known}/{count}").format(
+            count=r.confirmed,picked=r.complete_picks,total=r.complete_total,known=r.known)+f"  |  {L(headings['result'])}: {pct(r.result_rate)}"
+        if state["tab"] in ("pairs","triples"):
+            text+="\n"+(f"С сочетанием: {pct(r.complete_result_rate)} (n={r.complete_known}) · Без: {pct(r.comparison_rate)} (n={r.comparison_known})" if language=="ru" else f"With combo: {pct(r.complete_result_rate)} (n={r.complete_known}) · Without: {pct(r.comparison_rate)} (n={r.comparison_known})")
+        detail_stat.set(text)
     tree.bind("<<TreeviewSelect>>",show_detail)
 
     def render(reset=False):
@@ -142,7 +145,7 @@ def open_perk_analysis(parent, fetch, language, display_perk, search_perks, *, e
         if a is None:return
         old=chosen()
         if reset:state["page"]=0
-        rows=a.perks if state["tab"]=="perks" else a.builds
+        rows=getattr(a,state["tab"])
         q=query.get().strip()
         if q:
             # Both game languages and old names resolve to the same canonical perk.
@@ -158,7 +161,7 @@ def open_perk_analysis(parent, fetch, language, display_perk, search_perks, *, e
         chosen_id=None
         for i,r in enumerate(state["visible"]):
             group="missing" if r.known==0 else "small" if r.known<MIN_OUTCOMES else "normal"
-            tree.insert("","end",iid=str(i),values=(name_of(r),r.confirmed,r.complete_picks,pct(r.pick_rate),r.known,pct(r.result_rate)),tags=(f"{group}{i%2}",))
+            tree.insert("","end",iid=str(i),values=(name_of(r),r.confirmed,r.complete_picks,pct(r.pick_rate),r.known,pct(r.result_rate),("—" if r.difference is None else f"{r.difference*100:+.1f}")),tags=(f"{group}{i%2}",))
             if old and old.perks==r.perks:chosen_id=str(i)
         if state["visible"]:
             tree.selection_set(chosen_id or "0");tree.see(chosen_id or "0")
@@ -166,9 +169,9 @@ def open_perk_analysis(parent, fetch, language, display_perk, search_perks, *, e
                       L("Страница {page} из {pages}").format(page=state["page"]+1,pages=pages))
         prev.configure(state="normal" if state["page"] else "disabled")
         nxt.configure(state="normal" if state["page"]+1<pages else "disabled")
-        headings["name"]="Перк" if state["tab"]=="perks" else "Билд"
+        headings["name"]={"perks":"Перк","pairs":"Пара","triples":"Тройка","builds":"Билд"}[state["tab"]]
         headings["result"]="Побеги, %" if selected("role")=="survivor" else "Убийства, %"
-        tree.configure(displaycolumns=cols if state["tab"]=="perks" else tuple(k for k in cols if k!="complete"))
+        tree.configure(displaycolumns=tuple(k for k in cols if (k!="complete" or state["tab"]!="builds") and (k!="delta" or state["tab"] in ("pairs","triples"))))
         for k in cols:
             tree.heading(k,text=L(headings[k])+((" ▼" if state["desc"] else " ▲") if state["sort"]==k else ""))
         show_detail()

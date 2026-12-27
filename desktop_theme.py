@@ -191,6 +191,10 @@ def apply_theme(root):
     style.configure("TCheckbutton",background=BG,indicatorbackground=FIELD,
                     indicatorforeground=TEXT,indicatormargin=(0,0,6,0),padding=(0,4))
     style.map("TCheckbutton",background=[("active",BG)],indicatorbackground=[("selected",ACCENT)])
+    style.configure("Filter.TCheckbutton",background=BG,indicatorbackground=FIELD,
+                    indicatorforeground=TEXT,indicatormargin=(0,0,8,0),padding=(7,6),anchor="w")
+    style.map("Filter.TCheckbutton",background=[("active",FIELD),("focus",FIELD)],
+              indicatorbackground=[("selected",ACCENT)],indicatorforeground=[("selected","#FFFFFF")])
     for name in ("Vertical.TScrollbar","Horizontal.TScrollbar"):
         style.configure(name,background="#54575F",troughcolor=BG,bordercolor=BG,
                         lightcolor="#54575F",darkcolor="#54575F",arrowcolor=MUTED)

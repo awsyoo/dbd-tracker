@@ -1,6 +1,7 @@
 """Share fresh visible game frames across background consumers, never F9."""
 import threading
 import time
+from performance_monitor import PerformanceMonitor
 
 
 class CaptureCancelled(RuntimeError):
@@ -17,6 +18,7 @@ class CaptureBroker:
         self._frame=None
         self._counts=(0,0)  # native, shared
         self._closed=False
+        self.monitor=PerformanceMonitor(clock)
 
     def capture(self, game, consumer, box, valid):
         """Return an independent crop and whether a native grab was necessary.
@@ -25,6 +27,7 @@ class CaptureBroker:
         confirmations still require independent frames. Validate focus/cancel
         inside the lock, since a worker may have waited for another capture.
         """
+        started=time.perf_counter()
         with self._lock:
             def check():
                 if self._closed or not valid():
@@ -45,6 +48,7 @@ class CaptureBroker:
                 image=grab(bbox=box,all_screens=True)
                 check()
                 native,shared=self._counts;self._counts=(native+1,shared)
+                self.monitor.capture(consumer,True,(time.perf_counter()-started)*1000)
                 return image,True
             now=self._clock()
             frame=self._frame
@@ -61,7 +65,9 @@ class CaptureBroker:
             used.add(consumer)
             native_count,shared_count=self._counts
             self._counts=(native_count+int(native),shared_count+int(not native))
-            return image.crop((x-a,y-b,r-a,t-b)),native
+            result=image.crop((x-a,y-b,r-a,t-b))
+            self.monitor.capture(consumer,native,(time.perf_counter()-started)*1000)
+            return result,native
 
     def prune(self, blocked=False):
         """Release the one cached image promptly without blocking the UI."""

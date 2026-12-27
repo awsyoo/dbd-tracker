@@ -6,6 +6,7 @@ import tkinter as tk
 from tkinter import ttk
 
 import desktop_theme as theme
+from ui_controls import search_field
 from encounter_graph import GraphIndex, Viewport, bounded_view, edge_width, layout_graph, pair, period_bounds
 
 PAGE=60
@@ -24,7 +25,7 @@ def open_graph(parent,fetch,language,format_date,open_player,open_history):
     filters=ttk.Frame(win);filters.pack(fill="x")
     query=tk.StringVar(master=win)
     ttk.Label(filters,text=L("Игрок","Player")).pack(side="left",padx=(0,5))
-    search=ttk.Entry(filters,textvariable=query,width=22);search.pack(side="left",fill="x",expand=True,padx=(0,12))
+    search_box,search=search_field(filters,query,L("Очистить","Clear"),22);search_box.pack(side="left",fill="x",expand=True,padx=(0,12))
     presets={"all":L("Всё время","All time"),"7":L("7 дней","7 days"),"30":L("30 дней","30 days"),"90":L("90 дней","90 days"),"custom":L("Свой период","Custom range")}
     period=tk.StringVar(master=win,value=presets["all"])
     ttk.Label(filters,text=L("Период","Period")).pack(side="left",padx=(0,5))

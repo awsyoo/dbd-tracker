@@ -2,6 +2,7 @@
 import tkinter as tk
 from tkinter import ttk
 import desktop_theme as theme
+from ui_controls import CheckboxDropdown,search_field
 from timeline_catalog import GROUPS,event_group,event_label,notification_details
 
 LABELS={
@@ -69,24 +70,9 @@ def display_label(e,data,ru):
     return label
 
 def multiselect(parent,items,caption,on_change,initial=None,ru=True):
-    """A compact menu of independent checkboxes, including select/clear all."""
-    selected=set(items if initial is None else initial)
-    vars={k:tk.BooleanVar(master=parent,value=k in selected) for k in items}
-    button=ttk.Menubutton(parent)
-    menu=tk.Menu(button,tearoff=False);button.configure(menu=menu)
-    def sync():
-        selected.clear();selected.update(k for k,v in vars.items() if v.get())
-        button.configure(text=f"{caption} · {len(selected)}/{len(items)}")
-        on_change()
-    def choose(value):
-        for var in vars.values():var.set(value)
-        sync()
-    menu.add_command(label="Выбрать все" if ru else "Select all",command=lambda:choose(True))
-    menu.add_command(label="Снять все" if ru else "Clear all",command=lambda:choose(False))
-    menu.add_separator()
-    for k,label in items.items():menu.add_checkbutton(label=label,variable=vars[k],command=sync)
-    button.configure(text=f"{caption} · {len(selected)}/{len(items)}")
-    return button,selected
+    """Shared checkbox panel; preserve the selected set used by existing filters."""
+    button=CheckboxDropdown(parent,items,caption,on_change,initial,ru)
+    return button,button.selected
 
 def open_timeline(parent,match_id,data,language,embedded=False,on_back=None,back_label=None):
     ru=language=="ru";L=lambda a,b:a if ru else b
@@ -102,8 +88,15 @@ def open_timeline(parent,match_id,data,language,embedded=False,on_back=None,back
     from timeline import metrics
     summary=metrics(data)
     ttk.Label(panel,text=f"{clock(duration)}  ·  {len(events)} "+L("событий","events")+f"  ·  {summary['generators_observed']} "+L("генераторов зафиксировано","generators observed")+("  ·  "+L("Неполная запись","Partial recording") if data["partial"] else ""),style="Muted.TLabel").pack(anchor="w",pady=(5,12))
+    search_row=ttk.Frame(panel);search_row.pack(fill="x",pady=(0,6))
+    ttk.Label(search_row,text=L("Поиск событий","Find events"),style="Muted.TLabel").pack(side="left",padx=(0,8))
+    query=tk.StringVar(master=win);search,_=search_field(search_row,query,L("Очистить","Clear"),25)
+    search.pack(side="left",fill="x",expand=True)
+    ttk.Button(search_row,text=L("Сбросить фильтры","Reset filters"),command=lambda:reset_filters(),style="Toolbar.TButton").pack(side="right",padx=(8,0))
     controls=ttk.Frame(panel);controls.pack(fill="x")
-    query=tk.StringVar(master=win);ttk.Entry(controls,textvariable=query,width=22).pack(side="left")
+    count=tk.StringVar(master=win)
+    ttk.Label(panel,textvariable=count,style="Muted.TLabel").pack(anchor="w",pady=(5,0))
+
     lanes={0:L("Матч","Match"),**{i+1:player_label(data,i,ru) for i in range(4)},5:L("Мои действия","My actions")}
     groups={k:v[not ru] for k,v in GROUPS.items()}
     # Basic gameplay shown initially. Diagnostic notices and unknown OCR labels
@@ -116,7 +109,7 @@ def open_timeline(parent,match_id,data,language,embedded=False,on_back=None,back
     types=dict(sorted(types.items(),key=lambda item:item[1].casefold()))
     event_button,event_filter=multiselect(controls,types,L("События","Events"),lambda:refresh(),ru=ru);event_button.pack(side="left",padx=6)
     ttk.Button(controls,text=L("Весь матч","Fit match"),command=lambda:reset()).pack(side="right")
-    ttk.Button(controls,text=L("К событию","Fit selection"),command=lambda:fit_selected()).pack(side="right",padx=6)
+    fit_button=ttk.Button(controls,text=L("К событию","Fit selection"),command=lambda:fit_selected(),state="disabled");fit_button.pack(side="right",padx=6)
     canvas=tk.Canvas(panel,height=308,bg=theme.SURFACE,highlightthickness=1,highlightbackground=theme.BORDER)
     canvas.pack(fill="x",pady=(12,4))
     info=tk.StringVar(master=win,value=L("Выбери событие · колесо: масштаб · перетаскивание: перемещение","Select an event · wheel: zoom · drag: pan"))
@@ -126,8 +119,10 @@ def open_timeline(parent,match_id,data,language,embedded=False,on_back=None,back
     for key,label,width in [("time",L("Время","Time"),80),("lane",L("Игрок","Player"),130),("group",L("Группа","Group"),145),("event",L("Событие","Event"),260),("duration",L("Длительность","Duration"),95)]:
         tree.heading(key,text=label);tree.column(key,width=width,minwidth=55,stretch=key=="event")
     for name,color in COLORS.items():tree.tag_configure(name,foreground=color)
-    bar=ttk.Scrollbar(table,orient="vertical",command=tree.yview);tree.configure(yscrollcommand=bar.set)
-    tree.pack(side="left",fill="both",expand=True);bar.pack(side="right",fill="y")
+    bar=ttk.Scrollbar(table,orient="vertical",command=tree.yview)
+    horizontal=ttk.Scrollbar(table,orient="horizontal",command=tree.xview)
+    tree.configure(yscrollcommand=bar.set,xscrollcommand=horizontal.set)
+    horizontal.pack(side="bottom",fill="x");bar.pack(side="right",fill="y");tree.pack(side="left",fill="both",expand=True)
     state={"left":0.,"span":float(duration),"selected":None,"drag":None,"visible":[],"marks":[]};left=150
     def lane_index(e):
         return e["participant_id"]+1 if e["participant_id"] is not None else 5 if e.get("category")=="score" or e["type"]=="score" else 0
@@ -190,11 +185,20 @@ def open_timeline(parent,match_id,data,language,embedded=False,on_back=None,back
             canvas.create_text(tx,30,text=clock(e["timestamp_ms"]),fill="#191919",font=("Segoe UI",8,"bold"))
     def refresh(*_):
         state["visible"]=filtered();tree.delete(*tree.get_children())
+        n=len(state["visible"])
+        count.set(L(f"Событий: {n} из {len(events)}",f"Events: {n} of {len(events)}")+
+                  (L(" · Нет событий по фильтрам"," · No matching events") if not n else ""))
         for e in state["visible"]:
             tree.insert("","end",iid=str(e["id"]),values=(clock(e["timestamp_ms"]),lanes[lane_index(e)],groups[event_group(e)],label(e),clock(e["duration_ms"]) if e["duration_ms"] is not None else ""),tags=(e["type"],))
         if selected():tree.selection_set(str(state["selected"]))
         else:state["selected"]=None;info.set(L("Выбери событие","Select an event"))
+        fit_button.configure(state="normal" if selected() else "disabled")
         draw()
+    def reset_filters():
+        lane_button.set_selection(lanes,notify=False)
+        group_button.set_selection(set(groups)-{"technical","unknown"},notify=False)
+        event_button.set_selection(types,notify=False)
+        query.set("")
     def reset():state.update(left=0.,span=float(duration));draw()
     def clamp(offset,span):return max(0,min(offset,max(0,duration-span)))
     def fit_selected():
@@ -224,7 +228,9 @@ def open_timeline(parent,match_id,data,language,embedded=False,on_back=None,back
         state["drag"]=None
     def select(_):
         sel=tree.selection()
-        if not sel:return
+        if not sel:
+            fit_button.configure(state="disabled");return
+        fit_button.configure(state="normal")
         state["selected"]=int(sel[0]);e=selected()
         if not e:return
         t=e["timestamp_ms"]

@@ -131,7 +131,7 @@ class TrendChart(ttk.Frame):
             self.detail.set(detail)
 
 
-def open_dashboard(parent,fetch_matches,language,*,embedded=False,open_heatmap=None):
+def open_dashboard(parent,fetch_matches,language,*,embedded=False,open_heatmap=None,open_maps=None,open_sessions=None,open_matchups=None):
     L=lambda t:translate(language,t)
     win=theme.page_window(parent,L("DBD Tracker · Моя статистика"),(1180, 850),(760, 500),embedded)
     mast=ttk.Frame(win,padding=(20,14,20,8));mast.pack(fill="x")
@@ -142,7 +142,10 @@ def open_dashboard(parent,fetch_matches,language,*,embedded=False,open_heatmap=N
     selector=ttk.Combobox(mast,textvariable=selected,values=list(periods.values()),state="readonly",width=20)
     selector.pack(side="right",padx=(8,12))
     ttk.Label(mast,text=L("Период"),style="Muted.TLabel").pack(side="right")
-    if open_heatmap:ttk.Button(mast,text=L("Тепловая карта"),command=open_heatmap,style="Toolbar.TButton").pack(side="right",padx=(6,12))
+    if any((open_sessions,open_matchups,open_maps,open_heatmap)):
+        reports=ttk.Frame(win,padding=(20,0,20,8));reports.pack(fill="x")
+        for text,action in (("Игровые сессии",open_sessions),("Против убийц",open_matchups),("Карты",open_maps),("Тепловая карта",open_heatmap)):
+            if action:ttk.Button(reports,text=L(text),command=action,style="Toolbar.TButton").pack(side="left",padx=(0,8))
     ttk.Separator(win).pack(fill="x",padx=20)
     body=ttk.Frame(win,padding=(20,0,12,12));body.pack(fill="both",expand=True)
     scroll=ttk.Scrollbar(body,orient="vertical")

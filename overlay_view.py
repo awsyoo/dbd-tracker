@@ -9,6 +9,7 @@ from PIL import Image, ImageTk
 from map_catalog import MAPS, BY_ID, SOURCE, normalize
 from map_overlay import fit_rect
 import desktop_theme as theme
+from ui_controls import search_field
 
 def open_overlay(parent, controller, language):
     tr=lambda ru,en:ru if language=="ru" else en
@@ -36,7 +37,9 @@ def open_overlay(parent, controller, language):
     right.bind("<Configure>",lambda _:side_canvas.configure(scrollregion=side_canvas.bbox("all")))
     side_canvas.bind("<Configure>",lambda e:side_canvas.itemconfigure(window,width=e.width))
     ttk.Label(left,text=tr("Каталог карт","Map catalog"),style="Section.TLabel").pack(anchor="w")
-    query=tk.StringVar(master=page);search=ttk.Entry(left,textvariable=query);search.pack(fill="x",pady=(6,5))
+    query=tk.StringVar(master=page)
+    ttk.Label(left,text=tr("Поиск карты","Find map"),style="Muted.TLabel").pack(anchor="w",pady=(5,0))
+    search_box,search=search_field(left,query,tr("Очистить","Clear"),18);search_box.pack(fill="x",pady=(3,5))
     old=tk.BooleanVar(master=page,value=False)
     ttk.Checkbutton(left,text=tr("Старые варианты карт","Old map variants"),variable=old,command=lambda:refresh_tree()).pack(anchor="w",pady=(0,5))
     frame=ttk.Frame(left);frame.pack(fill="both",expand=True)

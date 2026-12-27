@@ -2,6 +2,7 @@
 import tkinter as tk
 from tkinter import ttk
 import desktop_theme as theme
+from ui_controls import search_field
 from localization import translate
 from character_stats import build_character_stats, sort_characters
 
@@ -79,9 +80,8 @@ def open_characters(parent, fetch, catalog, language, display_character, search_
     bar=ttk.Frame(listing);bar.pack(fill="x",pady=(0,8))
     query=tk.StringVar(master=win);unused=tk.BooleanVar(master=win)
     ttk.Label(bar,text=L("Поиск"),style="Muted.TLabel").pack(side="left",padx=(0,8))
-    search=ttk.Entry(bar,textvariable=query,width=24);search.pack(side="left",fill="x",expand=True)
+    search_box,search=search_field(bar,query,L("Очистить"),24);search_box.pack(side="left",fill="x",expand=True)
     ttk.Checkbutton(bar,text=L("Показать без матчей"),variable=unused,command=lambda:render()).pack(side="left",padx=10)
-    ttk.Button(bar,text=L("Очистить"),style="Toolbar.TButton",command=lambda:query.set("")).pack(side="left")
     cols=("name","matches","picks","share","known","rate","score","last")
     headings=("Персонаж","Матчей","Выборов","Частота выбора","Исходов известно","Побеги, %","Средние очки","Последняя встреча")
     tree=make_table(listing,cols,headings,(220,80,80,115,125,105,125,150))

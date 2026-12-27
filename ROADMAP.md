@@ -7,7 +7,7 @@ Ideas agreed for future development. These are planned improvements, not promise
 - [ ] Standalone Windows installer and executable, without installing Python or Git.
 - [x] Modern dark desktop interface matching the project branding (0.4.6).
 - [x] Unified workspace, persistent filters and searchable command menu (0.5.0).
-- [ ] Session tracking and customizable win streaks, with personal records.
+- [x] Play sessions derived from saved match timestamps, configurable gap and role-specific streaks (0.9.20).
 - [ ] Improve screenshot, nickname, outcome and perk recognition, with regression tests.
 - [x] Browse, edit and delete saved matches from inside the application (0.4.7).
 - [x] Built-in personal dashboards and charts, without requiring Google Sheets (0.4.8).
@@ -21,9 +21,13 @@ Ideas agreed for future development. These are planned improvements, not promise
 - [x] Interactive encounter graph with time and connection-strength filters, search and shared-match navigation (0.9.9).
 - [x] Weekday/hour activity heatmap, based on scoreboard save timestamps and independent of optional timeline capture (0.9.10).
 - [x] Analyze perk and build usage and outcomes, with sample-size caveats (0.4.10).
+- [x] Perk pair/triple usage and outcome comparisons with minimum sample sizes (0.9.19).
+- [x] Map-specific statistics independent of optional timeline capture (0.9.19).
+- [x] Live capture rates, process CPU and recognition performance diagnostics (0.9.19).
+- [x] First-run setup wizard and optional demo (0.9.19).
 - [ ] Local OBS overlay for streaks and session statistics, with privacy controls.
-- [ ] Optional post-match map, generator and hook metadata; notes.
-- [ ] Import and review historical screenshots in batches.
+- [ ] Optional post-match generator and hook metadata; notes.
+- [x] Personal survival statistics against individual killer characters, including anonymous opponents (0.9.20).
 - [ ] Streamline verified catalog updates after game patches.
 
 ## Later

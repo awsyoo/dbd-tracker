@@ -2,6 +2,12 @@
 from __future__ import annotations
 
 EN = {
+    "Игровые сессии":"Play sessions",
+    "Против убийц":"Against killers",
+    "Карты":"Maps",
+    "Статистика карт":"Map statistics",
+    "Диагностика":"Diagnostics",
+    "Первичная настройка":"Setup wizard",
     "Журнал матча": "Live match log",
     "Оверлеи": "Overlays",
     "F10 недоступна: клавиша занята.": "F10 unavailable: the hotkey is already in use.",
@@ -43,7 +49,7 @@ EN = {
     "В полных": "Complete picks",
     "Частота выбора": "Pick rate",
     "Исходов известно": "Known outcomes",
-    "Жёлтый: от 1 до 9 известных исходов. Связь с результатом не доказывает эффективность перка.": "Yellow: 1 to 9 known outcomes. Association with a result does not establish perk effectiveness.",
+    "Жёлтый: от 1 до 9 известных исходов. Разница в п. п. рассчитана по полным билдам при ≥10 исходах в каждой группе. Корреляция не доказывает эффективность.": "Yellow: 1–9 known outcomes. Difference in percentage points uses complete builds with ≥10 known outcomes in each group. Correlation does not prove effectiveness.",
     "Выбери перк или билд, чтобы увидеть подробности.": "Select a perk or build to view its details.",
     "Подтверждено: {count} · В полных билдах: {picked}/{total} · Исходов: {known}/{count}": "Confirmed: {count} · In complete builds: {picked}/{total} · Outcomes: {known}/{count}",
     "Нет данных для выбранных фильтров.": "No data for the selected filters.",

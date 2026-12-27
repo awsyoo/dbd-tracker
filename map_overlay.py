@@ -3,6 +3,7 @@ from capture_broker import CaptureCancelled
 from contextlib import nullcontext
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from performance_monitor import measured_scan
 import json
 import os
 import tempfile
@@ -246,6 +247,7 @@ class OverlayController:
     def preview(self):
         self.preview_until=time.monotonic()+8
         self.notify()
+    @measured_scan("maps","capture_broker")
     def _scan(self,generation,rect,language,check_end):
         try:
             from PIL import ImageGrab

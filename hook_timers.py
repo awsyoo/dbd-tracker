@@ -2,6 +2,7 @@
 from dataclasses import dataclass, asdict, field
 from pathlib import Path
 from functools import lru_cache
+from performance_monitor import measured_scan
 import json
 import math
 import queue
@@ -345,6 +346,7 @@ class TimerController:
         if now is None:now=time.monotonic()
         return {self.active:p[self.active]} if self.active in p and self._has_active_timer(now) else dict(p)
 
+    @measured_scan("timers","capture_broker")
     def _scan(self,generation,game,profiles):
         try:
             from PIL import ImageGrab

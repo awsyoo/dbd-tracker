@@ -13,6 +13,7 @@ import sqlite3
 import subprocess
 import sys
 import threading
+import time
 import unicodedata
 from contextlib import closing
 from dataclasses import dataclass, asdict, replace
@@ -25,9 +26,10 @@ from PIL import Image
 from localization import EN, language_of, translate
 import desktop_theme as theme
 from capture_rates import normalize_rates, interval as capture_interval
+from map_stats import canonical_map_id,map_label,map_choices
 from scripts.update_app import latest_release, validate_checkout
 
-VERSION = "0.9.18"
+VERSION = "0.9.21"
 ROOT = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
 
 def choose_home(root=ROOT):
@@ -46,7 +48,7 @@ APP_HOME = choose_home()
 DATA = APP_HOME / "data"
 CONFIG = APP_HOME / "config.json"
 DEFAULT_CONFIG = {"my_nickname": "", "spreadsheet_id": "", "service_account_file": "",
-                  "auto_review_min_confidence": 0.80, "language": "en", "auto_check_updates": True, "auto_sync_google": False, "timeline_enabled": False, "capture_fps": normalize_rates()}
+                  "auto_review_min_confidence": 0.80, "language": "en", "auto_check_updates": True, "auto_sync_google": False, "timeline_enabled": False, "map_tracking_enabled": True, "capture_fps": normalize_rates()}
 
 # Perk names are identifiers only; source: DBD Toolbox, patch 10.3.2b (2026-12-19).
 # No game images, descriptions, or match data are bundled.
@@ -464,6 +466,7 @@ def config(path=None, require_nick=True):
     cfg["auto_check_updates"]=cfg.get("auto_check_updates") is not False
     cfg["auto_sync_google"]=cfg.get("auto_sync_google") is True
     cfg["timeline_enabled"]=cfg.get("timeline_enabled") is True
+    cfg["map_tracking_enabled"]=cfg.get("map_tracking_enabled") is not False
     cfg["capture_fps"]=normalize_rates(cfg.get("capture_fps"))
     if require_nick and not cfg["my_nickname"]:
         raise ValueError("Сначала запусти трекер и укажи свой ник.")
@@ -482,6 +485,7 @@ def validate_settings(cfg, home=None):
     out["auto_check_updates"]=out.get("auto_check_updates") is not False
     out["auto_sync_google"]=out.get("auto_sync_google") is True
     out["timeline_enabled"]=out.get("timeline_enabled") is True
+    out["map_tracking_enabled"]=out.get("map_tracking_enabled") is not False
     out["capture_fps"]=normalize_rates(out.get("capture_fps"))
     nick = out.get("my_nickname", "").strip()
     if not nick:
@@ -545,10 +549,12 @@ def settings_dialog(parent,cfg):
     ttk.Checkbutton(frame,text=L("Автоматически синхронизировать Google Sheets"),variable=auto_sync).grid(row=12,column=0,columnspan=2,sticky="w",pady=3)
     timeline_enabled=tk.BooleanVar(master=win,value=cfg.get("timeline_enabled",False))
     ttk.Checkbutton(frame,text="Записывать хронологию (нагружает процессор)" if language_of(cfg)=="ru" else "Record timeline (CPU intensive)",variable=timeline_enabled).grid(row=13,column=0,columnspan=2,sticky="w",pady=3)
+    map_tracking=tk.BooleanVar(master=win,value=cfg.get("map_tracking_enabled",True))
+    ttk.Checkbutton(frame,text="Распознавать карты для статистики" if language_of(cfg)=="ru" else "Detect maps for statistics",variable=map_tracking).grid(row=14,column=0,columnspan=2,sticky="w",pady=3)
     answer=[]
     def commit(event=None):
         try:
-            result=validate_settings({**cfg,"my_nickname":nickname.get(),"spreadsheet_id":sheet.get(),"service_account_file":key.get(),"language":"ru" if lang.get()=="Русский" else "en","auto_check_updates":auto_update.get(),"auto_sync_google":auto_sync.get(),"timeline_enabled":timeline_enabled.get(),"capture_fps":rates.values()})
+            result=validate_settings({**cfg,"my_nickname":nickname.get(),"spreadsheet_id":sheet.get(),"service_account_file":key.get(),"language":"ru" if lang.get()=="Русский" else "en","auto_check_updates":auto_update.get(),"auto_sync_google":auto_sync.get(),"timeline_enabled":timeline_enabled.get(),"map_tracking_enabled":map_tracking.get(),"capture_fps":rates.values()})
             save_config(result)
         except (ValueError,OSError) as exc:
             messagebox.showerror("DBD Tracker",translate("ru" if lang.get()=="Русский" else "en",str(exc)),parent=win)
@@ -744,21 +750,19 @@ def bind_review_edit_shortcuts(entry):
 
 
 def make_perk_picker(parent, var, choices, width, tk, ttk, no_matches="Нет совпадений", role=None):
-    """Editable picker with a live list that does not take keyboard focus."""
+    """Editable single-choice picker with an anchored, keyboard-friendly list."""
+    from ui_controls import AnchoredPanel
     frame=ttk.Frame(parent)
     entry=tk.Entry(frame,textvariable=var,width=width,font=("Segoe UI",10),relief="flat",exportselection=False)
     bind_review_edit_shortcuts(entry)
     entry.pack(side="left",fill="x",expand=True,ipady=3)
     state={"popup":None,"list":None,"matches":[],"selecting":False}
     choices=list(choices)
+    def closed():
+        state.update(popup=None,list=None,matches=[])
     def close():
         popup=state["popup"]
-        state.update(popup=None,list=None,matches=[])
-        try:
-            if popup is not None and popup.winfo_exists():
-                popup.destroy()
-        except tk.TclError:
-            pass
+        if popup is not None:popup.close()
     def choose(index):
         if 0<=index<len(state["matches"]):
             name=state["matches"][index]
@@ -777,18 +781,18 @@ def make_perk_picker(parent, var, choices, width, tk, ttk, no_matches="Нет с
         matches=choices if all_choices else perk_search_choices(choices,var.get(),role)
         popup=state["popup"]
         if popup is None or not popup.winfo_exists():
-            popup=tk.Toplevel(frame)
-            popup.configure(bg=theme.BG)
-            popup.withdraw()
-            popup.overrideredirect(True)
-            popup.attributes("-topmost",True)
-            panel=ttk.Frame(popup,relief="solid",borderwidth=1);panel.pack(fill="both",expand=True)
+            popup=AnchoredPanel(frame,closed)
+            panel=ttk.Frame(popup);panel.pack(fill="both",expand=True)
             lb=tk.Listbox(panel,exportselection=False,activestyle="none",font=("Segoe UI",10),bg=theme.FIELD,fg=theme.TEXT,selectbackground=theme.SELECTION,selectforeground=theme.TEXT,relief="flat",borderwidth=0,highlightthickness=0)
             scroll=ttk.Scrollbar(panel,orient="vertical",command=lb.yview)
             lb.configure(yscrollcommand=scroll.set)
             lb.pack(side="left",fill="both",expand=True);scroll.pack(side="right",fill="y")
-            lb.bind("<ButtonRelease-1>",lambda e:choose(lb.nearest(e.y)))
-            lb.bind("<Return>",lambda e:choose(lb.curselection()[0]) if lb.curselection() else None)
+            def click(event):
+                i=lb.nearest(event.y);bounds=lb.bbox(i)
+                if bounds and bounds[1]<=event.y<bounds[1]+bounds[3]:choose(i)
+                return "break"
+            lb.bind("<ButtonRelease-1>",click)
+            lb.bind("<Return>",lambda e:(choose(lb.curselection()[0]),"break")[-1] if lb.curselection() else "break")
             lb.bind("<Escape>",lambda e:(close(),entry.focus_set(),"break")[-1])
             state.update(popup=popup,list=lb)
         lb=state["list"]
@@ -801,17 +805,12 @@ def make_perk_picker(parent, var, choices, width, tk, ttk, no_matches="Нет с
             lb.selection_set(selected);lb.activate(selected);lb.see(selected)
         lb.configure(height=min(9,max(1,len(matches))))
         popup.update_idletasks()
+        if state["popup"] is not popup:return
         from tkinter import font as tkfont
-        measure=tkfont.Font(font=lb.cget("font")).measure
-        owner=frame.winfo_toplevel()
-        w=min(owner.winfo_width(),max(frame.winfo_width(),260,max(map(measure,matches or [no_matches]))+40))
+        measure=tkfont.Font(root=frame,font=lb.cget("font")).measure
+        w=max(frame.winfo_width(),260,max(map(measure,matches or [no_matches]))+40)
         h=popup.winfo_reqheight()
-        x=min(frame.winfo_rootx(),owner.winfo_rootx()+owner.winfo_width()-w)
-        y=frame.winfo_rooty()+frame.winfo_height()
-        if y+h>owner.winfo_rooty()+owner.winfo_height():
-            y=frame.winfo_rooty()-h
-        popup.geometry(f"{w}x{h}+{x}+{y}")
-        popup.deiconify();popup.lift()
+        popup.show(w,h)
         entry.focus_set()
     def toggle():
         if state["popup"] is not None:
@@ -846,14 +845,6 @@ def make_perk_picker(parent, var, choices, width, tk, ttk, no_matches="Нет с
         if state["popup"] is not None:
             close()
             return "break"
-    def focus_out(event):
-        def check():
-            if not entry.winfo_exists():
-                return
-            focus=entry.focus_get()
-            if focus is not entry and focus is not state["list"]:
-                close()
-        entry.after(140,check)
     def focus_in(event):
         if state["popup"] is None:
             entry.after_idle(lambda:entry.selection_range(0,"end") if entry.winfo_exists() and state["popup"] is None else None)
@@ -861,13 +852,17 @@ def make_perk_picker(parent, var, choices, width, tk, ttk, no_matches="Нет с
         entry.selection_range(0,"end");entry.icursor("end")
         return "break"
     entry.bind("<FocusIn>",focus_in)
-    entry.bind("<FocusOut>",focus_out)
     entry.bind("<Down>",lambda e:move(1))
     entry.bind("<Up>",lambda e:move(-1))
     entry.bind("<Return>",accept)
     entry.bind("<Escape>",escape)
-    var.trace_add("write",editing)
-    frame.bind("<Destroy>",lambda event:close() if event.widget is frame else None)
+    trace=var.trace_add("write",editing)
+    def destroy_picker(event):
+        if event.widget is frame:
+            close()
+            try:var.trace_remove("write",trace)
+            except tk.TclError:pass
+    frame.bind("<Destroy>",destroy_picker)
     return frame,entry
 
 
@@ -1815,6 +1810,7 @@ class MatchData:
     left: Optional[int]
     known: int
     my_perks_json: str = "[]"
+    map_id: str = ""
     @property
     def complete(self):
         return self.known==4 and (self.dead or 0)+(self.escaped or 0)==4
@@ -1961,7 +1957,7 @@ ENCOUNTER_INSERT="""INSERT OR IGNORE INTO encounters
 VALUES(?,?,?,?,?,?,?,?,?,?,?)"""
 
 
-MATCH_COLUMNS="id,played_at,my_role,my_character,my_score,my_outcome,dead_count,escape_count,left_count,outcome_count,my_perks"
+MATCH_COLUMNS="id,played_at,my_role,my_character,my_score,my_outcome,dead_count,escape_count,left_count,outcome_count,my_perks,map_id"
 
 def match_result(rows, own):
     counts=collections.Counter(r.outcome for r in rows if r.role=="survivor")
@@ -2025,7 +2021,7 @@ class Store:
             # Non-destructive, repeatable migration. Previous results are unknown,
             # never inferred from scores, character choices or death assumptions.
             for table,columns in {
-              "matches":{"my_outcome":"TEXT NOT NULL DEFAULT 'unknown'","dead_count":"INTEGER","escape_count":"INTEGER","left_count":"INTEGER","outcome_count":"INTEGER NOT NULL DEFAULT 0","my_perks":"TEXT NOT NULL DEFAULT '[]'","my_slot":"INTEGER NOT NULL DEFAULT 0","manually_edited":"INTEGER NOT NULL DEFAULT 0"},
+              "matches":{"my_outcome":"TEXT NOT NULL DEFAULT 'unknown'","dead_count":"INTEGER","escape_count":"INTEGER","left_count":"INTEGER","outcome_count":"INTEGER NOT NULL DEFAULT 0","my_perks":"TEXT NOT NULL DEFAULT '[]'","my_slot":"INTEGER NOT NULL DEFAULT 0","manually_edited":"INTEGER NOT NULL DEFAULT 0","map_id":"TEXT NOT NULL DEFAULT ''"},
               "encounters":{"outcome":"TEXT NOT NULL DEFAULT 'unknown'","status":"TEXT NOT NULL DEFAULT 'player'","perks":"TEXT NOT NULL DEFAULT '[]'"}
             }.items():
                 present={r[1] for r in db.execute(f"PRAGMA table_info({table})")}
@@ -2072,7 +2068,7 @@ class Store:
                 return old_fp
         return fingerprint
 
-    def add(self, rows, my_nick, timeline_id=None, *, played_at=None):
+    def add(self, rows, my_nick, timeline_id=None, *, played_at=None,map_id=""):
         rows,own=normalize_submission(rows,my_nick)
         survivors=[r for r in rows if r.role=="survivor"]
         result_data=match_result(rows,own)
@@ -2085,10 +2081,11 @@ class Store:
             if alias:fingerprint=alias[0]
             else:fingerprint=self.legacy_alias_fingerprint(db,rows,own,fingerprint)
             next_id=db.execute("SELECT MAX(value)+1 FROM (SELECT COALESCE(MAX(id),0) AS value FROM matches UNION ALL SELECT COALESCE(MAX(id),0) FROM deleted_matches)").fetchone()[0]
-            result=db.execute("""INSERT OR IGNORE INTO matches(id,fingerprint,played_at,my_role,my_character,my_score,anonymous_count,bot_count,skipped_count,my_outcome,dead_count,escape_count,left_count,outcome_count,my_perks,my_slot) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",(next_id,fingerprint,played_at or datetime.now().astimezone().isoformat(timespec="seconds"),*match_values(rows,own,result_data)))
+            result=db.execute("""INSERT OR IGNORE INTO matches(id,fingerprint,played_at,my_role,my_character,my_score,anonymous_count,bot_count,skipped_count,my_outcome,dead_count,escape_count,left_count,outcome_count,my_perks,my_slot,map_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",(next_id,fingerprint,played_at or datetime.now().astimezone().isoformat(timespec="seconds"),*match_values(rows,own,result_data),canonical_map_id(map_id)))
             if not result.rowcount:
                 mid,old_known,old_role,old_my_perks,edited=db.execute("SELECT id,outcome_count,my_role,my_perks,manually_edited FROM matches WHERE fingerprint=?",(fingerprint,)).fetchone()
                 if edited:return False
+                if canonical_map_id(map_id):db.execute("UPDATE matches SET map_id=? WHERE id=? AND map_id=''",(map_id,mid))
                 if known and known>=old_known:
                     db.execute("UPDATE matches SET my_outcome=CASE WHEN ?='unknown' THEN my_outcome ELSE ? END,dead_count=?,escape_count=?,left_count=?,outcome_count=? WHERE id=?",(result_data[0],result_data[0],*result_data[1:],mid))
                     for r in survivors:
@@ -2145,7 +2142,19 @@ class Store:
             terms=collections.defaultdict(list)
             for mid,nick,char in db.execute("SELECT match_id,nickname,character FROM encounters"):
                 terms[mid].extend([nick,*history_search_terms(char)])
-        return [m for m in matches if any(q in text_key(str(v)) for v in (str(m.id),local_datetime(m.date),*history_search_terms(m.character),*terms[m.id]))]
+        return [m for m in matches if any(q in text_key(str(v)) for v in (str(m.id),local_datetime(m.date),*history_search_terms(m.character),map_label(m.map_id,"ru"),map_label(m.map_id,"en"),*terms[m.id]))]
+
+    def matchup_history(self):
+        """Consistent snapshot of survivor matches and opposing killer seats, without nicknames."""
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("BEGIN")
+            matches=[MatchData(*r) for r in db.execute(f"SELECT {MATCH_COLUMNS} FROM matches WHERE my_role='survivor' ORDER BY id DESC")]
+            seats=[]
+            for mid,character in db.execute("""SELECT e.match_id,e.character FROM encounters e
+                JOIN matches m ON m.id=e.match_id WHERE m.my_role='survivor' AND e.role='killer'"""):
+                base=canonical_character(character)
+                seats.append((mid,base if CHARACTERS.get(base,{}).get("role")=="killer" else ""))
+        return matches,seats
 
     def player_history(self):
         """One consistent read snapshot containing only named encounters."""
@@ -2259,7 +2268,7 @@ class Store:
         with closing(sqlite3.connect(self.path)) as db, db:
             return self._load_match(db, match_id, my_nick)
 
-    def edit_match(self, match_id, rows, my_nick):
+    def edit_match(self, match_id, rows, my_nick, *, map_id=None):
         # The stored seat marked "self" is authoritative in history editing,
         # even if the configured nickname has changed since that match.
         if sorted(r.slot for r in rows)!=[1,2,3,4,5] or any(r.role!=("killer" if r.slot==5 else "survivor") for r in rows):
@@ -2281,8 +2290,8 @@ class Store:
             if other:raise ValueError("Изменения совпадают с другим сохранённым матчем.")
             db.execute("INSERT OR IGNORE INTO match_capture_aliases(fingerprint,match_id) VALUES(?,?)",(fingerprint,match_id))
             db.execute("""UPDATE matches SET my_role=?,my_character=?,my_score=?,anonymous_count=?,bot_count=?,skipped_count=?,
-                         my_outcome=?,dead_count=?,escape_count=?,left_count=?,outcome_count=?,my_perks=?,my_slot=?,manually_edited=1 WHERE id=?""",
-                       (*match_values(rows,own,result),match_id))
+                         my_outcome=?,dead_count=?,escape_count=?,left_count=?,outcome_count=?,my_perks=?,my_slot=?,map_id=?,manually_edited=1 WHERE id=?""",
+                       (*match_values(rows,own,result),old.map_id if map_id is None else canonical_map_id(map_id),match_id))
             db.execute("DELETE FROM encounters WHERE match_id=?",(match_id,))
             db.executemany(ENCOUNTER_INSERT,[encounter_values(match_id,r,own) for r in rows if r.status!="self"])
             self._prune_player_metadata(db)
@@ -2309,7 +2318,7 @@ class Store:
         with closing(sqlite3.connect(self.path)) as db, db:
             history=[Encounter(*r) for r in db.execute("""SELECT m.played_at,e.nickname,e.character,e.role,e.relation,m.my_role,m.my_character,e.score,m.id,e.outcome,e.status,e.slot,e.perks
              FROM encounters e JOIN matches m ON m.id=e.match_id ORDER BY m.id DESC,e.slot""")]
-            matches=[MatchData(*r) for r in db.execute("""SELECT id,played_at,my_role,my_character,my_score,my_outcome,dead_count,escape_count,left_count,outcome_count,my_perks FROM matches ORDER BY id DESC""")]
+            matches=[MatchData(*r) for r in db.execute("""SELECT id,played_at,my_role,my_character,my_score,my_outcome,dead_count,escape_count,left_count,outcome_count,my_perks,map_id FROM matches ORDER BY id DESC""")]
         groups={}
         by_match=collections.defaultdict(list)
         for e in history:
@@ -2892,9 +2901,11 @@ def run_gui(cfg, store, *, preview_driver=None):
     root.minsize(min(1000,root.winfo_screenwidth()-50),min(630,root.winfo_screenheight()-90))
     root.resizable(True,True)
     theme.dark_titlebar(root,hide_caption=True)
+    first_demo=False
     if not cfg.get("my_nickname"):
+        from setup_wizard import open_setup
         root.withdraw()
-        first=settings_dialog(root,cfg)
+        first,first_demo=open_setup(root,cfg,validate_settings,save_config)
         if first is None:
             root.destroy()
             return
@@ -2906,6 +2917,10 @@ def run_gui(cfg, store, *, preview_driver=None):
     reader=None
     stats_window=None
     heatmap_window=None
+    map_stats_window=None
+    sessions_window=None
+    matchups_window=None
+    diagnostics_window=None
     players_window=None
     graph_window=None
     perk_window=None
@@ -2945,11 +2960,12 @@ def run_gui(cfg, store, *, preview_driver=None):
                     streamers.settings.enabled and not streamers.suspended,
                     timeline.enabled())
         phases=PhaseController(root,DATA/"overlays"/"models",lambda:find_game_window(require_foreground=True),busy.is_set,
-                               lambda:any(enabled_modules()),lambda:list(timers.settings.profiles.values()),lambda:overlay.settings.game_language,captures,ocr_pool)
+                               lambda:any(enabled_modules()) or cfg.get("map_tracking_enabled",True),lambda:list(timers.settings.profiles.values()),lambda:overlay.settings.game_language,captures,ocr_pool)
         overlay.phase=timers.phase=streamers.phase=timeline.phase=phases.current
         for module,controller in (("maps",overlay),("timers",timers),("streamers",streamers),("timeline",timeline),("phase",phases)):
             controller.capture_interval=lambda module=module:capture_interval(cfg,module)
         overlay.map_hint=timeline.map_hint=phases.map_hint
+        phases.track_maps=lambda:cfg.get("map_tracking_enabled",True)
         # A confirmed independent phase now gates lobby checks; timeline is not required.
         captures.can_share=lambda:sum(on and phases.allows(module) for on,module in zip(enabled_modules(),("maps","timers","streamers","timeline")))>=1
     except Exception:
@@ -3008,17 +3024,21 @@ def run_gui(cfg, store, *, preview_driver=None):
         if history_window is not None and history_window.winfo_exists():
             try:history_window.refresh_history()
             except (sqlite3.Error,tk.TclError):pass
-    def edit_settings():
+    def edit_settings(wizard=False):
         nonlocal reader
         if busy.is_set():
             messagebox.showinfo("DBD Tracker",L("Дождись завершения текущей операции."),parent=root)
             return
         busy.set()
-        old_language=language_of(cfg)
+        old_language=language_of(cfg);try_demo=False
         try:
-            changed=settings_dialog(root,cfg)
+            if wizard:
+                from setup_wizard import open_setup
+                changed,try_demo=open_setup(root,cfg,validate_settings,save_config)
+            else:changed=settings_dialog(root,cfg)
             if changed:
                 cfg.clear();cfg.update(changed)
+                if not cfg.get("map_tracking_enabled",True):phases.map_visit.reset()
                 timeline.sync_enabled()
                 if live_timeline_window is not None and live_timeline_window.winfo_exists():live_timeline_window.refresh_live()
                 reader=None
@@ -3030,6 +3050,10 @@ def run_gui(cfg, store, *, preview_driver=None):
         if old_language!=language_of(cfg):
             if stats_window is not None and stats_window.winfo_exists():stats_window.destroy()
             if heatmap_window is not None and heatmap_window.winfo_exists():heatmap_window.destroy()
+            if map_stats_window is not None and map_stats_window.winfo_exists():map_stats_window.destroy()
+            if sessions_window is not None and sessions_window.winfo_exists():sessions_window.destroy()
+            if matchups_window is not None and matchups_window.winfo_exists():matchups_window.destroy()
+            if diagnostics_window is not None and diagnostics_window.winfo_exists():diagnostics_window.destroy()
             if players_window is not None and players_window.winfo_exists():players_window.destroy()
             if graph_window is not None and graph_window.winfo_exists():graph_window.destroy()
             if perk_window is not None and perk_window.winfo_exists():perk_window.destroy()
@@ -3044,6 +3068,7 @@ def run_gui(cfg, store, *, preview_driver=None):
             else:
                 try:store.export(DATA,language_of(cfg))
                 except (OSError,sqlite3.Error) as exc:status.set(L("CSV не обновлён: ")+str(exc))
+        if try_demo:open_demo()
     def reference_import():
         nonlocal reader
         if busy.is_set():return
@@ -3077,6 +3102,43 @@ def run_gui(cfg, store, *, preview_driver=None):
         if heatmap_window is not None and heatmap_window.winfo_exists():
             try:heatmap_window.refresh_heatmap()
             except (sqlite3.Error,tk.TclError):pass
+        if map_stats_window is not None and map_stats_window.winfo_exists():
+            try:map_stats_window.refresh_maps()
+            except (sqlite3.Error,tk.TclError):pass
+        for page in (sessions_window,matchups_window):
+            if page is not None and page.winfo_exists() and page.winfo_ismapped():
+                try:page.refresh_analytics()
+                except (sqlite3.Error,tk.TclError):pass
+    def open_sessions_window():
+        nonlocal sessions_window
+        lang=language_of(cfg)
+        if sessions_window is None or not sessions_window.winfo_exists():
+            from match_analytics_view import open_sessions
+            sessions_window=open_sessions(workspace.content,store.list_matches,lang,lambda c:character_display_name(c,lang),edit_player_match,open_personal_stats)
+        else:sessions_window.refresh_analytics()
+        workspace.show("sessions",sessions_window)
+    def open_matchups_window():
+        nonlocal matchups_window
+        lang=language_of(cfg)
+        if matchups_window is None or not matchups_window.winfo_exists():
+            from match_analytics_view import open_matchups
+            matchups_window=open_matchups(workspace.content,store.matchup_history,lang,lambda c:character_display_name(c,lang),edit_player_match,open_personal_stats)
+        else:matchups_window.refresh_analytics()
+        workspace.show("matchups",matchups_window)
+    def open_map_stats():
+        nonlocal map_stats_window
+        lang=language_of(cfg)
+        if map_stats_window is None or not map_stats_window.winfo_exists():
+            from map_stats_view import open_maps
+            map_stats_window=open_maps(workspace.content,store.list_matches,lang,lambda c:character_display_name(c,lang),edit_player_match)
+        else:map_stats_window.refresh_maps()
+        workspace.show("map_stats",map_stats_window)
+    def open_diagnostics():
+        nonlocal diagnostics_window
+        if diagnostics_window is None or not diagnostics_window.winfo_exists():
+            from performance_view import open_performance
+            diagnostics_window=open_performance(workspace.content,captures.monitor,lambda:normalize_rates(cfg.get("capture_fps")),timeline,language_of(cfg))
+        workspace.show("diagnostics",diagnostics_window)
     def open_heatmap_window():
         nonlocal heatmap_window
         lang=language_of(cfg)
@@ -3092,7 +3154,7 @@ def run_gui(cfg, store, *, preview_driver=None):
             refresh_personal_stats();workspace.show("statistics",stats_window);return
         from statistics_view import open_dashboard
         try:
-            stats_window=open_dashboard(workspace.content,store.list_matches,language_of(cfg),embedded=True,open_heatmap=open_heatmap_window)
+            stats_window=open_dashboard(workspace.content,store.list_matches,language_of(cfg),embedded=True,open_heatmap=open_heatmap_window,open_maps=open_map_stats,open_sessions=open_sessions_window,open_matchups=open_matchups_window)
             workspace.show("statistics",stats_window)
         except (sqlite3.Error,tk.TclError) as exc:
             messagebox.showerror("DBD Tracker",L("Не удалось открыть статистику: ")+str(exc),parent=root)
@@ -3119,7 +3181,7 @@ def run_gui(cfg, store, *, preview_driver=None):
                 refresh_personal_stats();refresh_players();refresh_perk_analysis();refresh_characters();refresh_overview();refresh_history()
         try:
             m,rows=store.load_match(mid,cfg["my_nickname"])
-            review(None,rows,history={"window":parent,"id":mid,"date":local_datetime(m.date),"saved":saved,"closed":closed})
+            review(None,rows,history={"window":parent,"id":mid,"date":local_datetime(m.date),"map_id":m.map_id,"saved":saved,"closed":closed})
         except (ValueError,sqlite3.Error,tk.TclError) as exc:
             closed()
             messagebox.showerror("DBD Tracker",L(str(exc)),parent=parent)
@@ -3244,10 +3306,10 @@ def run_gui(cfg, store, *, preview_driver=None):
         finally:
             busy.clear()
         return False
-    def save_worker(rows, learning=(), timeline_id=None, played_at=None):
+    def save_worker(rows, learning=(), timeline_id=None, played_at=None,map_id=""):
         try:
             rows,own=normalize_submission(rows,cfg["my_nickname"])
-            added=store.add(rows,cfg["my_nickname"],timeline_id,played_at=played_at)
+            added=store.add(rows,cfg["my_nickname"],timeline_id,played_at=played_at,map_id=map_id)
             try:store.remember_twitch(streamers.recent_candidates())
             except (sqlite3.Error,ValueError):pass  # Optional metadata never blocks a match.
             named=sum(r.status=="player" for r in rows)
@@ -3273,11 +3335,11 @@ def run_gui(cfg, store, *, preview_driver=None):
                     events.put(("complete",prefix+L("CSV не обновлён: ")+str(exc),False))
         except Exception as exc:
             events.put(("complete",L("Ошибка сохранения: ")+L(str(exc)),False))
-    def start_save(rows,learning=(),timeline_id=None):
+    def start_save(rows,learning=(),timeline_id=None,map_id=""):
         status.set(L("Сохранение..."))
         saved_at=datetime.now().astimezone().isoformat(timespec="seconds")
-        threading.Thread(target=save_worker,args=(rows,learning,timeline_id,saved_at),daemon=True).start()
-    def review(image, rows, *, demo=False, history=None, timeline_id=None):
+        threading.Thread(target=save_worker,args=(rows,learning,timeline_id,saved_at,map_id),daemon=True).start()
+    def review(image, rows, *, demo=False, history=None, timeline_id=None,map_id=""):
         editing_history=history is not None
         text_only=demo or editing_history
         review_nick="" if editing_history else cfg["my_nickname"]
@@ -3293,6 +3355,10 @@ def run_gui(cfg, store, *, preview_driver=None):
         mast=ttk.Frame(win,padding=(20,14,20,8));mast.pack(fill="x")
         ttk.Label(mast,text=(L("Матч №{id}").format(id=history["id"]) if editing_history else L("Тестовый матч" if demo else "Проверка матча")),style="Heading.TLabel").pack(side="left")
         if editing_history:ttk.Label(mast,text=history["date"],style="Muted.TLabel").pack(side="right")
+        lang=language_of(cfg);map_options=map_choices(lang)
+        map_var=tk.StringVar(master=win,value=map_label(history.get("map_id","") if editing_history else map_id,lang))
+        ttk.Combobox(mast,textvariable=map_var,values=list(map_options),state="readonly",width=30).pack(side="right",padx=(8,14))
+        ttk.Label(mast,text="Карта" if lang=="ru" else "Map",style="Muted.TLabel").pack(side="right")
         ttk.Label(win,text=L("Измени данные участников и сохрани исправления в локальной истории." if editing_history else "Попробуй изменить ники, исходы и перки, затем нажми «Пробное сохранение»." if demo else "Проверь ники, исходы и перки. Исправь нужные поля и нажми «Сохранить»."),style="Muted.TLabel",wraplength=950).pack(anchor="w",padx=20,pady=(0,7))
         if demo:
             tk.Label(win,text=L("ТЕСТОВЫЙ РЕЖИМ: данные не сохраняются и не отправляются в Google Sheets."),bg=theme.UNCERTAIN_BG,fg=theme.UNCERTAIN_TEXT,font=("Segoe UI",10,"bold"),padx=10,pady=5,anchor="w").pack(fill="x",padx=20,pady=(0,8))
@@ -3498,16 +3564,17 @@ def run_gui(cfg, store, *, preview_driver=None):
             # ambiguous own row do not prevent saving valid encounters.
             if editing_history:
                 try:
-                    store.edit_match(history["id"],out,cfg["my_nickname"])
+                    store.edit_match(history["id"],out,cfg["my_nickname"],map_id=map_options.get(map_var.get(),""))
                 except (ValueError,sqlite3.Error) as exc:
                     messagebox.showerror("DBD Tracker",L(str(exc)),parent=win)
                     return "break"
                 win.destroy()
                 history["saved"]()
                 return "break"
+            selected_map=map_options.get(map_var.get(),"")
             win.destroy()
             if not demo:root.iconify()
-            dispatch_review(out,learning,cfg["my_nickname"],demo,lambda rows,learning:start_save(rows,learning,timeline_id),
+            dispatch_review(out,learning,cfg["my_nickname"],demo,lambda rows,learning:start_save(rows,learning,timeline_id,selected_map),
                             lambda:finish(L("Тест завершён. Данные не сохранены.")))
             return "break"
         ttk.Button(foot,text=L("Пробное сохранение (Ctrl+Enter)" if demo else "Сохранить (Ctrl+Enter)"),command=commit,style="Accent.TButton").pack(side="right")
@@ -3553,9 +3620,9 @@ def run_gui(cfg, store, *, preview_driver=None):
         role_select.pack(side="left",padx=(0,12))
         ttk.Label(toolbar,text=L("Поиск"),style="Muted.TLabel").pack(side="left",padx=(0,8))
         query=tk.StringVar(master=win)
-        search=ttk.Entry(toolbar,textvariable=query,width=30)
-        search.pack(side="left",fill="x",expand=True)
-        ttk.Button(toolbar,text=L("Очистить"),command=lambda:query.set(""),style="Toolbar.TButton").pack(side="left",padx=(8,0))
+        from ui_controls import search_field
+        search_box,search=search_field(toolbar,query,L("Очистить"),30)
+        search_box.pack(side="left",fill="x",expand=True)
         ttk.Label(layout,text=L("По номеру, дате, нику или персонажу"),style="Muted.TLabel").pack(anchor="w",pady=(0,8))
         foot=ttk.Frame(layout);foot.pack(side="bottom",fill="x",pady=(12,0))
         message=tk.StringVar(master=win,value=L("Выбери матч, чтобы открыть его участников и перки."))
@@ -3564,9 +3631,9 @@ def run_gui(cfg, store, *, preview_driver=None):
         page_text=tk.StringVar(master=win)
         ttk.Label(nav,textvariable=page_text,style="Muted.TLabel").pack(side="left")
         table=ttk.Frame(layout);table.pack(fill="both",expand=True)
-        columns=("id","date","role","character","score","result","outcomes")
+        columns=("id","date","role","character","map","score","result","outcomes")
         tree=ttk.Treeview(table,columns=columns,show="headings",selectmode="browse")
-        labels=(("№",50,"center"),("Дата",145,"w"),("Моя роль",115,"w"),("Мой персонаж",185,"w"),("Очки",85,"e"),("Мой итог",120,"w"),("Исходы",78,"center"))
+        labels=(("№",50,"center"),("Дата",145,"w"),("Моя роль",115,"w"),("Мой персонаж",165,"w"),("Карта" if language_of(cfg)=="ru" else "Map",145,"w"),("Очки",85,"e"),("Мой итог",120,"w"),("Исходы",78,"center"))
         for key,(label,width,anchor) in zip(columns,labels):
             tree.heading(key,text=L(label),anchor=anchor)
             tree.column(key,width=width,minwidth=min(width,60),anchor=anchor,stretch=key in ("date","character","result"))
@@ -3593,7 +3660,7 @@ def run_gui(cfg, store, *, preview_driver=None):
             start=state["page"]*page_size
             tree.delete(*tree.get_children())
             for i,m in enumerate(state["matches"][start:start+page_size]):
-                tree.insert("","end",iid=str(m.id),values=(m.id,local_datetime(m.date),L(ROLES.get(m.role,"Не определена")),character_display_name(m.character,language_of(cfg)),f"{m.score:,}".replace(","," ") if m.score>=0 else "",L(history_outcome(m)),f"{m.known}/4" if m.known else ""),tags=("odd" if i%2 else "even",))
+                tree.insert("","end",iid=str(m.id),values=(m.id,local_datetime(m.date),L(ROLES.get(m.role,"Не определена")),character_display_name(m.character,language_of(cfg)),map_label(m.map_id,language_of(cfg)),f"{m.score:,}".replace(","," ") if m.score>=0 else "",L(history_outcome(m)),f"{m.known}/4" if m.known else ""),tags=("odd" if i%2 else "even",))
             if previous is not None and tree.exists(str(previous)):
                 tree.selection_set(str(previous));tree.see(str(previous));tree.focus(str(previous))
             count.set(L("Матчей: {count}").format(count=total))
@@ -3703,22 +3770,29 @@ def run_gui(cfg, store, *, preview_driver=None):
     workspace.add_nav("perks","Перки и билды",open_perk_window,("perks","builds"),"Ctrl+6")
     workspace.add_nav("overlays","Оверлеи",open_overlay_page,("overlays","maps","карты","час"),"Ctrl+7")
     workspace.add_nav("live_timeline","Журнал матча",open_live_timeline_window,("live timeline","diagnostics","хронология","журнал"),"Ctrl+8")
+    workspace.add_tool("sessions","Игровые сессии",open_sessions_window,("sessions","сессии","игровой вечер"),visible=False)
+    workspace.add_tool("matchups","Против убийц",open_matchups_window,("matchups","killers","убийцы","маньяки"),visible=False)
+    workspace.add_tool("map_stats","Статистика карт",open_map_stats,("maps","карты","map stats"),visible=False)
     workspace.add_tool("heatmap","Тепловая карта",open_heatmap_window,("heatmap","игровые часы"),visible=False)
     workspace.add_tool("demo","Тестовый матч",open_demo,("demo","test"))
+    workspace.add_tool("diagnostics","Диагностика",open_diagnostics,("performance","cpu","производительность","diagnostics"))
     workspace.add_tool("settings","Настройки",edit_settings,("settings","preferences"))
     workspace.add_tool("csv","Открыть CSV",lambda:os.startfile(str(DATA)),("export","csv"),visible=False)
     workspace.add_tool("references","Эталоны перков",reference_import,("references","import"),visible=False)
     workspace.add_tool("google","Google Sheets",manual_sync,("sync","синхронизация"),visible=False)
+    workspace.add_tool("setup","Первичная настройка",lambda:edit_settings(True),("setup","wizard","onboarding","первый запуск"),visible=False)
     workspace.add_tool("updates","Обновления",lambda:check_updates(True),("update","version"),visible=False)
     open_overview_page()
     def recognize(image):
         nonlocal reader
+        started=time.perf_counter()
         try:
             if reader is None: reader=Reader(cfg)
             rows=reader.read(image)
             events.put(("recognized",image,rows))
         except Exception as exc:
             events.put(("complete",L("Ошибка распознавания: ")+L(str(exc)),False))
+        finally:captures.monitor.scan("scoreboard",(time.perf_counter()-started)*1000)
     def hotkey_loop():
         u=ctypes.windll.user32
         if not u.RegisterHotKey(None,1,0x4000,0x78): # MOD_NOREPEAT, VK_F9
@@ -3740,16 +3814,22 @@ def run_gui(cfg, store, *, preview_driver=None):
             u.UnregisterHotKey(None,1)
             if overlay_key:u.UnregisterHotKey(None,2)
     def capture_worker():
-        try:events.put(("image",capture_game()))
+        started=time.perf_counter()
+        try:
+            image=capture_game()
+            captures.monitor.capture("scoreboard",True,(time.perf_counter()-started)*1000)
+            events.put(("image",image))
         except Exception as exc:events.put(("complete",L(str(exc)),False))
+    capture_map=""
     def pump():
-        nonlocal update_checking,pending_update
+        nonlocal update_checking,pending_update,capture_map
         if stop.is_set():captures.close();return
         captures.prune(busy.is_set())
         try:
             while True:
                 e=events.get_nowait()
                 if e[0]=="capture_request":
+                    capture_map=phases.map_visit.candidate(time.monotonic()) if cfg.get("map_tracking_enabled",True) else ""
                     # Remove our own overlay before grabbing the scoreboard.
                     overlay.finish_match()
                     timers.finish_match()
@@ -3768,7 +3848,7 @@ def run_gui(cfg, store, *, preview_driver=None):
                     if cfg.get("timeline_enabled",False) and len(rows)==5 and sum(bool(r.character) for r in rows)>=4:
                         try:timeline_id=timeline.freeze()
                         except sqlite3.Error:pass
-                    review(e[1],rows,timeline_id=timeline_id)
+                    review(e[1],rows,timeline_id=timeline_id,map_id=capture_map)
                 elif e[0]=="update":
                     update_checking=False
                     _,tag,error,manual=e
@@ -3794,6 +3874,7 @@ def run_gui(cfg, store, *, preview_driver=None):
     threading.Thread(target=hotkey_loop,daemon=True).start()
     root.after(100,pump)
     phases.start();overlay.start();timers.start();streamers.start();timeline.start()
+    if first_demo:root.after(400,open_demo)
     if cfg.get("spreadsheet_id") and cfg.get("auto_sync_google",False):
         root.after(400,manual_sync)
     if cfg.get("auto_check_updates",True):root.after(1500,check_updates)

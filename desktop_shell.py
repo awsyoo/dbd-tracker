@@ -139,7 +139,7 @@ class Workspace:
         page.pack(fill="both",expand=True)
         self.active=key
         for k,(b,title) in self.nav.items():
-            active_nav=k==key or (key=="timeline" and k=="history") or (key=="heatmap" and k=="statistics")
+            active_nav=k==key or (key=="timeline" and k=="history") or (key in ("heatmap","map_stats","sessions","matchups") and k=="statistics")
             b.configure(style="NavActive.TButton" if active_nav else "Nav.TButton",image=self.icons[k][int(active_nav)])
         page.lift()
         self.root.update_idletasks()

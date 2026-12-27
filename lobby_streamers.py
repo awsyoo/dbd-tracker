@@ -4,6 +4,7 @@ from contextlib import nullcontext
 from dataclasses import dataclass, asdict
 from pathlib import Path
 from difflib import SequenceMatcher
+from performance_monitor import measured_scan
 import json
 import queue
 import re
@@ -476,6 +477,7 @@ class StreamerController:
         self.clear()
         if self.window:self.window.destroy();self.window=None
 
+    @measured_scan("streamers","capture_broker")
     def _scan(self,generation,game,language):
         try:
             from PIL import ImageGrab

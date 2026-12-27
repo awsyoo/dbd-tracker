@@ -1,5 +1,6 @@
 """Independent, foreground-only game phase detection from visible pixels."""
 from dataclasses import dataclass
+from performance_monitor import measured_scan
 import queue
 import sys
 import threading
@@ -12,6 +13,7 @@ from hook_timers import core_box,suggested_profile
 from map_overlay import Ocr,detect_end,read_map_banner,region
 from timeline_hud import classify_state,hud_objectives,fractional_crop
 from recognition_cache import ExactFeatures
+from map_stats import MapVisit
 
 UNKNOWN="unknown"
 PHASES={"menu","lobby","loading","match","results"}
@@ -42,7 +44,7 @@ def phase_from_controls(right,left=(),heading=()):
     return Evidence()
 
 
-def probe(rect,capture,read,profiles,features,read_map=True,read_control=None):
+def probe(rect,capture,read,profiles,features,read_map=True,read_control=None,map_during_match=False):
     l,t,r,b=rect;w=r-l;h=b-t
     control=read_control or read
     def zone(x,y,u,v):return (round(l+w*x),round(t+h*y),round(l+w*u),round(t+h*v))
@@ -60,7 +62,9 @@ def probe(rect,capture,read,profiles,features,read_map=True,read_control=None):
         if sum(s is not None for s in states)>=3 and any(s in ("free","injured","hooked","downed","carried") for s in states):
             objective,_,_=hud_objectives(local,x,y,d,with_role=True,features=features,read_digit=False,
                 alternate_crop=lambda a:fractional_crop(im,tuple(v-box[i%2] for i,v in enumerate(a))))
-            if objective is not None:return Evidence("match")
+            if objective is not None:
+                map_id=read_map_banner(read,capture(region(rect,"map"))) if read_map and map_during_match else None
+                return Evidence("match",map_id)
     right=control(capture(zone(.75,.88,.91,.97)))
     if detect_end(right):
         evidence=phase_from_controls(right,heading=read(capture(zone(.025,.055,.43,.17))))
@@ -102,10 +106,11 @@ class PhaseState:
             self.map_hits=self.map_hits+1 if evidence.map_id==self.pending_map else 1
             self.pending_map=evidence.map_id
         else:self.pending_map=None;self.map_hits=0
+        if evidence.map_id and self.map_hits>=2 and evidence.phase in ("loading","match"):
+            self.map_id=evidence.map_id;self.map_at=now
         if self.hits>=2:
             self.phase=evidence.phase
             if self.phase in ("menu","lobby","results"):self.map_id=None
-            if evidence.map_id and self.map_hits>=2:self.map_id=evidence.map_id;self.map_at=now
     def current(self,now):
         return self.phase if 0<=now-self.at<=3 else UNKNOWN
     def allows(self,module,now):
@@ -120,6 +125,7 @@ class PhaseController:
         self.capture_interval=lambda:.85;self.state=PhaseState();self.game=None;self.generation=0;self.timer=None;self.worker=None;self.closed=False
         self.results=queue.Queue();self.last_scan=-1e9;self.last_map=-1e9;self.features=ExactFeatures()
         self.ocr=None;self.ocr_lang=None;self.ocr_cache=None;self.control_cache=None;self.error=""
+        self.map_visit=MapVisit();self.track_maps=lambda:False
     def current(self):return self.state.current(time.monotonic())
     def allows(self,module):return self.state.allows(module,time.monotonic())
     def map_hint(self):
@@ -137,6 +143,7 @@ class PhaseController:
         self.closed=True;self.generation+=1;self.state.reset()
         if self.timer is not None:self.root.after_cancel(self.timer);self.timer=None
         self.ocr=None
+    @measured_scan("phase","broker")
     def scan(self,generation,game,profiles,lang,read_map):
         from timeline_capture import ScanFrame,ExactOCR
         from PIL import ImageGrab
@@ -158,7 +165,7 @@ class PhaseController:
             from types import SimpleNamespace
             controls=ExactOCR(lambda:SimpleNamespace(read=engine().read_control),check,self.control_cache)
             with (self.pool.guard(active) if self.pool is not None else nullcontext()):
-                evidence=probe(game.bbox,frame.capture,reader.read,profiles,self.features,read_map,controls.read)
+                evidence=probe(game.bbox,frame.capture,reader.read,profiles,self.features,read_map,controls.read,self.track_maps())
             check();self.results.put((generation,now,evidence,""))
         except CaptureCancelled:return
         except Exception as exc:
@@ -181,11 +188,18 @@ class PhaseController:
                 except queue.Empty:break
                 if g==self.generation and game is not None and now-at<=3:
                     self.state.observe(evidence,at);self.error=error
+                    if self.track_maps():
+                        verified=self.state.map_id if at-self.state.map_at<=3 else None
+                        self.map_visit.observe(self.state.current(at),verified,at)
+                    else:self.map_visit.reset()
             if not game or (self.worker and self.worker.is_alive()):return
             interval=self.scan_interval()
             if now-self.last_scan<interval:return
             self.last_scan=now
-            read_map=(self.state.pending=="loading" or now-self.last_map>=2.5) and self.current()!="match"
+            read_map=(self.state.pending=="loading" or self.state.pending_map is not None or now-self.last_map>=2.5) and self.current()!="match"
+            if self.track_maps() and self.current()=="unknown" and self.state.pending=="match":
+                read_map=True
+            if self.track_maps() and self.state.pending_map and not self.state.map_id:read_map=True
             if read_map:self.last_map=now
             self.worker=threading.Thread(target=self.scan,args=(self.generation,game,list(self.profiles()),self.language(),read_map),daemon=True)
             self.worker.start()

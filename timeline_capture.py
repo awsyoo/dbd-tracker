@@ -1,5 +1,6 @@
 """Foreground-only, bounded region sampling for timeline observations."""
 from collections import OrderedDict, deque
+from performance_monitor import measured_scan
 import hashlib
 import queue
 import re
@@ -332,6 +333,7 @@ class TimelineController:
         self.reserved=r.id;self.reserved_at=now;self.active_profile=None;self.chase_history={};self.ocr_cache=OrderedDict();self.features=ExactFeatures()
         return r.id
 
+    @measured_scan("timeline","capture_broker")
     def scan(self,generation,game,profiles,language,recording,read_names,read_end,read_banner,read_scores=True,read_counter=True):
         from PIL import ImageGrab
         now=time.monotonic()

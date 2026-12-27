@@ -33,15 +33,19 @@ def open_live_timeline(parent,controller,language,embedded=False,set_enabled=Non
     perf=tk.StringVar(master=win)
     ttk.Label(body,textvariable=perf,style="Muted.TLabel",wraplength=820).pack(anchor="w",pady=(0,5))
     groups={k:v[not ru] for k,v in GROUPS.items()}
-    group_combo,group_filter=multiselect(body,groups,L("Группы","Groups"),lambda:state.update(key=None),set(groups)-{"technical","unknown"},ru=ru)
-    group_combo.pack(anchor="w",pady=(0,7))
+    filter_row=ttk.Frame(body);filter_row.pack(fill="x",pady=(0,7))
+    group_combo,group_filter=multiselect(filter_row,groups,L("Группы","Groups"),lambda:filters_changed(),set(groups)-{"technical","unknown"},ru=ru)
+    group_combo.pack(side="left")
+    ttk.Button(filter_row,text=L("Сбросить фильтры","Reset filters"),style="Toolbar.TButton",command=lambda:group_combo.set_selection(set(groups)-{"technical","unknown"})).pack(side="left",padx=8)
+    count=tk.StringVar(master=win);ttk.Label(filter_row,textvariable=count,style="Muted.TLabel").pack(side="right")
     table=ttk.Frame(body);table.pack(fill="both",expand=True)
     tree=ttk.Treeview(table,columns=("time","player","group","event","confidence","mark"),show="headings",selectmode="browse")
     for key,title,width in (("time",L("Время","Time"),75),("player",L("Игрок","Player"),110),("group",L("Группа","Group"),175),("event",L("Событие","Event"),290),("confidence",L("Совпадение","Confidence"),85),("mark",L("Оценка","Feedback"),95)):
         tree.heading(key,text=title);tree.column(key,width=width,stretch=key=="event")
     for name,color in COLORS.items():tree.tag_configure(name,foreground=color)
-    bar=ttk.Scrollbar(table,orient="vertical",command=tree.yview);tree.configure(yscrollcommand=bar.set)
-    tree.pack(side="left",fill="both",expand=True);bar.pack(side="right",fill="y")
+    bar=ttk.Scrollbar(table,orient="vertical",command=tree.yview);horizontal=ttk.Scrollbar(table,orient="horizontal",command=tree.xview)
+    tree.configure(yscrollcommand=bar.set,xscrollcommand=horizontal.set)
+    horizontal.pack(side="bottom",fill="x");bar.pack(side="right",fill="y");tree.pack(side="left",fill="both",expand=True)
     foot=ttk.Frame(body);foot.pack(fill="x",pady=(10,0))
     note=tk.StringVar(master=win);ttk.Entry(foot,textvariable=note).pack(side="left",fill="x",expand=True,padx=(0,6))
     detail=tk.StringVar(master=win,value=L("Выбери событие или запиши пропуск.","Select an event or report a missed event."))
@@ -67,8 +71,14 @@ def open_live_timeline(parent,controller,language,embedded=False,set_enabled=Non
             controller.store.add_feedback(snap["session_id"],snap["duration_ms"] if snap["duration_ms"] is not None else data["duration_ms"],verdict,note.get(),event["id"] if event else None)
             note.set("");state["key"]=None;detail.set(L("Замечание сохранено локально.","Feedback saved locally."))
         except (sqlite3.Error,ValueError) as exc:detail.set(str(exc))
+    mark_buttons={}
     for verdict in ("correct","incorrect","missing"):
-        ttk.Button(foot,text=verdicts[verdict],command=lambda v=verdict:mark(v)).pack(side="left",padx=2)
+        b=ttk.Button(foot,text=verdicts[verdict],command=lambda v=verdict:mark(v),state="disabled")
+        b.pack(side="left",padx=2);mark_buttons[verdict]=b
+    def enable_feedback():
+        available=bool(state["data"] and state["snap"] and state["snap"].get("session_id"))
+        for verdict,b in mark_buttons.items():
+            b.configure(state="normal" if available and (verdict=="missing" or selected()) else "disabled")
     def copy():
         snap=state["snap"] or {};data=state["data"] or {}
         # No screenshots or network transmission; copy only on request.
@@ -80,6 +90,7 @@ def open_live_timeline(parent,controller,language,embedded=False,set_enabled=Non
     def selection(_):
         e=selected()
         if e:detail.set(f"{clock(e['timestamp_ms'])} · {label_event(e)} · {e['confidence']:.0%}")
+        enable_feedback()
     tree.bind("<<TreeviewSelect>>",selection)
     def refresh():
         state["timer"]=None
@@ -136,6 +147,12 @@ def open_live_timeline(parent,controller,language,embedded=False,set_enabled=Non
                         tree.insert("","end",iid=str(e["id"]),values=(clock(e["timestamp_ms"]),player,group,label_event(e),f"{e['confidence']:.0%}",marks.get(e["id"],"")),tags=(e["type"],))
                     if sel and tree.exists(sel[0]):tree.selection_set(sel[0])
                     tree.yview_moveto(y)
+                total=sum(visible_event(e) for e in data["events"]) if data else 0
+                n=len(tree.get_children())
+                count.set(L(f"Событий: {n} из {total}",f"Events: {n} of {total}"))
+                if not n:detail.set(L("Нет событий по выбранным фильтрам.","No events match the selected filters."))
+                elif not tree.selection():detail.set(L("Выбери событие или запиши пропуск.","Select an event or report a missed event."))
+            enable_feedback()
         except (sqlite3.Error,ValueError) as exc:status.set(str(exc))
         finally:
             if win.winfo_exists() and win.winfo_ismapped() and controller.enabled():state["timer"]=win.after(250,refresh)
@@ -149,6 +166,8 @@ def open_live_timeline(parent,controller,language,embedded=False,set_enabled=Non
         if event is not None and event.widget is not win:return
         stop_refresh()
         if win.winfo_exists():refresh()
+    def filters_changed():
+        state["key"]=None;restart()
     win.refresh_live=restart
     win.bind("<Map>",restart,add="+")
     win.bind("<Unmap>",stop_refresh,add="+")

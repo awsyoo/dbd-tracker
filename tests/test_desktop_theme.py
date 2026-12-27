@@ -88,7 +88,7 @@ class ThemeTests(unittest.TestCase):
                     review=next(w for w in root.winfo_children() if isinstance(w,tk.Toplevel))
                     controls=list(walk(review))
                     self.assertEqual(len([w for w in controls if type(w) is tk.Entry]),35)
-                    self.assertEqual(len([w for w in controls if isinstance(w,ttk.Combobox)]),9)
+                    self.assertEqual(len([w for w in controls if isinstance(w,ttk.Combobox)]),10)
                     self.assertTrue(any(type(w) is tk.Entry and w.cget("background")==theme.MISSING_BG for w in controls))
                     selectors=[w for w in controls if isinstance(w,ttk.Button) and w.cget("style")=="Picker.TButton"]
                     self.assertEqual(len(selectors),20)
