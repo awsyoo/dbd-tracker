@@ -162,9 +162,13 @@ def read_observation(now,rect,capture,ocr,profiles,recording=False,read_names=Fa
         intro=read_map_banner(ocr.read,capture(region(rect,"map")))
     if read_end and (count<3 or all(s in ("escaped","sacrificed","dead") for s,_ in states)):
         end=read_end_label(ocr.read,capture(region(rect,"end")))
+        if end:
+            from dbd_tracker.game_phase import scoreboard_heading,in_match_overlay_heading
+            heading=ocr.read(capture(bounded(rect,(l+w*.025,t+h*.055,l+w*.43,t+h*.17))))
+            end=scoreboard_heading(heading) and not in_match_overlay_heading(heading)
     # A verified objective glyph is independent HUD evidence even if its
     # adjacent digit is unreadable or intentionally not sampled.
-    valid=((count>=3 and (objective_verified or gen is not None or ready is True or recording or intro is not None)) or (recording and count>=2 and (objective_verified or gen is not None or ready is True))) and not end
+    valid=((count>=3 and (objective_verified or gen is not None or ready is True or recording)) or (recording and count>=2 and (objective_verified or gen is not None or ready is True))) and not end
     diagnostic["objective_verified"]=objective_verified
     if not valid and chase_history is not None:
         for key in list(chase_history):
@@ -270,7 +274,7 @@ class TimelineController:
         self.ocr=None;self.ocr_key=None;self.error="";self.last_names=0.;self.cooldown=0.
         self.last_observation=None;self.last_observation_at=0.;self.last_objectives=None;self.latest_session_id=None;self.diagnostic={};self.scan_count=0;self.revision=0
         self.ocr_cache=OrderedDict();self.performance=deque(maxlen=120);self.idle_misses=0;self.features=ExactFeatures();self.hud_schedule=HudSchedule()
-        self.last_game=None;self.last_end_scan=0.;self.last_banner=0.;self.reserved=None;self.reserved_at=0.;self.active_profile=None;self.chase_history={};self.last_score_scan=0.;self.last_counter_scan=0.
+        self.last_game=None;self.session_window=None;self.window_alive=lambda hwnd:True;self.last_end_scan=0.;self.last_banner=0.;self.reserved=None;self.reserved_at=0.;self.active_profile=None;self.chase_history={};self.last_score_scan=0.;self.last_counter_scan=0.
 
     def flush(self,recorder):
         self.store.flush(recorder)
@@ -299,8 +303,9 @@ class TimelineController:
         elif r.status in ("finished","interrupted"):status=r.status
         elif now<self.cooldown:status="finished"
         elif r.awaiting_hud:status="intro"
+        elif r.gap:status="hud_paused"
         elif obs is None or now-self.last_observation_at>8:status="scanning"
-        elif not obs.valid:status="hud_missing"
+        elif not obs.valid:status="hud_paused" if r.status=="recording" else "hud_missing"
         elif r.status=="recording":status="recording"
         else:status="confirming"
         objectives=self.last_objectives
@@ -343,7 +348,7 @@ class TimelineController:
             try:self.flush(self.recorder)
             except Exception as exc:self.error=str(exc)[:160]
         self.recorder=Recorder();self.reserved=None;self.reserved_at=0.
-        self.last_game=None;self.last_observation=None;self.last_observation_at=0.;self.last_objectives=None
+        self.last_game=None;self.session_window=None;self.last_observation=None;self.last_observation_at=0.;self.last_objectives=None
         self.active_profile=None;self.chase_history={};self.diagnostic={};self.idle_misses=0;self.features=ExactFeatures();self.hud_schedule=HudSchedule();self.last_phase="unknown"
         self.ocr=None;self.ocr_key=None;self.ocr_cache=OrderedDict();self.cooldown=0.;self.last_scan=0.
         while True:
@@ -360,10 +365,13 @@ class TimelineController:
         captured_at=now if captured_at is None else captured_at
         r=self.recorder;self.cooldown=now+8
         if not r.id:return self.reserved if 0<=captured_at-self.reserved_at<=120 else None
-        if not 0<=captured_at-r.last<=120:return None
-        if r.status=="recording":r.finish(now,confirmed=True)
+        # An active match can have a long invisible HUD (Tab, settings).
+        # For a completed draft use its observed end, not its last HUD frame.
+        if captured_at<r.last:return None
+        if r.status!="recording" and captured_at-(r.ended_at if r.ended_at is not None else r.last)>120:return None
+        if r.status=="recording":r.finish(captured_at,confirmed=True)
         self.flush(r);self.recorder=Recorder();self.last_objectives=None
-        self.reserved=r.id;self.reserved_at=captured_at;self.active_profile=None;self.chase_history={};self.ocr_cache=OrderedDict();self.features=ExactFeatures()
+        self.reserved=r.id;self.reserved_at=captured_at;self.session_window=None;self.active_profile=None;self.chase_history={};self.ocr_cache=OrderedDict();self.features=ExactFeatures()
         return r.id
 
     @measured_scan("timeline","capture_broker")
@@ -420,9 +428,17 @@ class TimelineController:
     def begin_from_map(self,map_id,now):
         """Called only for an automatically confirmed map, never manual selection."""
         if self.closed or not self.enabled() or self.blocked() or now<self.cooldown:return
-        if self.phase() not in ("unknown","loading","match"):return
+        phase=self.phase()
+        if phase not in ("unknown","loading","match"):return
+        old_map=self.recorder.intro[0] if self.recorder.intro else None
+        if phase=="loading" and self.recorder.status=="recording" and self.recorder.gap and old_map and map_id and map_id!=old_map:
+            # A different verified map intro after missing gameplay is new
+            # match evidence. Reopening Tab on the same map is not.
+            self.recorder.finish(now);self.flush(self.recorder)
+            self.recorder=Recorder();self.session_window=None;self.active_profile=None;self.chase_history={};self.hud_schedule=HudSchedule()
+            self.generation+=1
         if self.last_phase in ("menu","lobby","results") and self.recorder.status in ("finished","interrupted"):
-            self.recorder=Recorder();self.active_profile=None;self.chase_history={};self.hud_schedule=HudSchedule()
+            self.recorder=Recorder();self.session_window=None;self.active_profile=None;self.chase_history={};self.hud_schedule=HudSchedule()
         if self.recorder.id is None and map_id:
             self.recorder.begin_from_intro(now,map_id);self.reserved=None
             try:self.flush(self.recorder)
@@ -433,7 +449,7 @@ class TimelineController:
 
     def scan_interval(self):
         if self.error:return max(2.,self.capture_interval())
-        if self.recorder.status=="recording" and not self.recorder.awaiting_hud:return self.capture_interval()
+        if self.recorder.status=="recording" and not self.recorder.awaiting_hud and not self.recorder.gap:return self.capture_interval()
         return max(1.5 if self.idle_misses>=3 else 1.,self.capture_interval())
 
     def tick(self):
@@ -448,22 +464,21 @@ class TimelineController:
                 except queue.Empty:break
                 if g!=self.generation:continue
                 self.error=error
-                self.idle_misses=0 if o.valid or o.intro or o.end else min(3,self.idle_misses+1)
+                reacquiring=self.recorder.gap or self.idle_misses>0
+                self.idle_misses=0 if o.valid or (o.intro and not self.recorder.id) or o.end else min(3,self.idle_misses+1)
                 self.last_observation=o;self.last_observation_at=now;self.scan_count+=1;self.diagnostic=diagnostic
                 if "performance" in diagnostic:self.performance.append(diagnostic["performance"])
                 if self.recorder.status in ("finished","interrupted"):
                     # A new confirmed map intro or new gameplay after the end
                     # can start its own draft, never overwrite the previous one.
                     if o.valid and any(s in ("free","injured","hooked","downed","carried") for s in o.states) and (o.intro or now-self.recorder.last>15):
-                        self.recorder=Recorder();self.active_profile=None;self.chase_history={};self.hud_schedule=HudSchedule()
+                        self.recorder=Recorder();self.session_window=None;self.active_profile=None;self.chase_history={};self.hud_schedule=HudSchedule()
                     else:continue
-                if self.recorder.status=="recording" and o.now-self.recorder.last>120:
-                    self.recorder.finish(o.now);self.flush(self.recorder);self.recorder=Recorder();self.active_profile=None;self.chase_history={};self.hud_schedule=HudSchedule()
                 self.recorder.observe(o)
                 self.remember_objectives(o,diagnostic)
                 if self.recorder.id:
                     self.reserved=None
-                    if self.active_profile is None and o.valid:self.active_profile=profile
+                    if o.valid and (self.active_profile is None or reacquiring):self.active_profile=profile
                 if self.recorder.events:self.flush(self.recorder)
             phase=self.phase()
             # Map detection is independent of the visible map overlay.
@@ -473,7 +488,7 @@ class TimelineController:
                 hint=self.map_hint()
                 new_phase=self.last_phase in ("menu","lobby","results")
                 if new_phase and self.recorder.status in ("finished","interrupted"):
-                    self.recorder=Recorder();self.active_profile=None;self.chase_history={};self.hud_schedule=HudSchedule()
+                    self.recorder=Recorder();self.session_window=None;self.active_profile=None;self.chase_history={};self.hud_schedule=HudSchedule()
                 if hint:self.begin_from_map(hint,now)
             if not self.accepts_phase(phase):
                 if self.last_phase in ("match","unknown") or self.recorder.status=="recording":
@@ -487,7 +502,7 @@ class TimelineController:
             if phase=="match" and self.last_phase in ("menu","lobby","loading","results"):
                 # A new confirmed gameplay phase after a confirmed non-match screen.
                 if self.recorder.status in ("finished","interrupted") and (self.last_phase in ("menu","lobby","results") or now-self.recorder.last>15):
-                    self.recorder=Recorder();self.active_profile=None;self.chase_history={};self.hud_schedule=HudSchedule()
+                    self.recorder=Recorder();self.session_window=None;self.active_profile=None;self.chase_history={};self.hud_schedule=HudSchedule()
                 hint=self.map_hint()
                 if hint:self.recorder.intro=(hint,now)
             if phase!="unknown":self.last_phase=phase
@@ -495,12 +510,26 @@ class TimelineController:
             if game is None or (self.last_game is not None and game!=self.last_game):
                 self.last_objectives=None
                 self.recorder.observe(Observation(now))
-                if self.recorder.status=="recording" and now-self.recorder.last>120:self.recorder.finish(now)
                 if self.recorder.events:self.flush(self.recorder)
+            if game is None and self.recorder.status=="recording" and self.session_window is not None and not self.blocked():
+                # IsWindow checks only OS window metadata. A minimized or
+                # unfocused game still exists; an actually closed one does not.
+                if not self.window_alive(self.session_window):
+                    self.recorder.finish(now);self.flush(self.recorder);self.generation+=1
+                    self.session_window=None
+            if game and self.recorder.status=="recording":
+                hwnd=getattr(game,"hwnd",None)
+                if self.session_window is not None and hwnd!=self.session_window:
+                    # A different native game window is a real boundary,
+                    # unlike opening a menu or losing focus in the same game.
+                    self.recorder.finish(now);self.flush(self.recorder)
+                    self.recorder=Recorder();self.session_window=None;self.active_profile=None;self.chase_history={};self.hud_schedule=HudSchedule()
+                    self.generation+=1
+                self.session_window=hwnd
             if game!=self.last_game:self.idle_misses=0
             self.last_game=game
             if not game or now<self.cooldown or (self.worker and self.worker.is_alive()):return
-            recording=self.recorder.status=="recording" and not self.recorder.awaiting_hud
+            recording=self.recorder.status=="recording" and not self.recorder.awaiting_hud and not self.recorder.gap and self.idle_misses==0
             if now-self.last_scan < self.scan_interval():return
             self.last_scan=now
             profiles=[self.active_profile] if recording and self.active_profile else list(dict.fromkeys(self.profiles()))
@@ -508,7 +537,7 @@ class TimelineController:
             if read_names:self.last_names=now
             read_end=now-self.last_end_scan>=2
             if read_end:self.last_end_scan=now
-            read_banner=now-self.last_banner>=3
+            read_banner=not self.recorder.id and now-self.last_banner>=3
             if read_banner:self.last_banner=now
             read_scores=recording and now-self.last_score_scan>=1.0
             if read_scores:self.last_score_scan=now

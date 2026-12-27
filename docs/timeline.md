@@ -44,7 +44,7 @@ hook notifications are suppressed.
   session reserved by F9 retains its events even if name recognition disagrees.
 
 The capture is not an exact server clock. A brief event can be missed, and HUD
-loss or a late start makes the session partial. Two observations usually confirm
+loss or a late start makes the session partial. Opening match details (Tab), settings, or temporarily losing focus does not end a session. The clock continues and recognition resumes when the HUD returns; events hidden by a menu cannot be recovered. Two observations usually confirm
 a transition; a strong terminal glyph after a confirmed state and alongside other
 terminal glyphs may be accepted on the final visible frame. OCR is rate limited
 independently of the faster HUD scan schedule. Actual Windows latency depends on

@@ -116,7 +116,7 @@ class Recorder:
     """Confirm coherent observations with shared boundaries, never invent unseen stages."""
     def __init__(self):
         self.id=None; self.started=0.; self.last=0.; self.partial=True
-        self.start_candidate=None; self.intro=None; self.awaiting_hud=False; self.end_hits=0; self.end_seen=None
+        self.start_candidate=None; self.intro=None; self.awaiting_hud=False; self.ended_at=None; self.end_hits=0; self.end_seen=None
         self.stable=[None]*4; self.pending=[None]*4; self.intervals={}
         self.gen=None; self.gen_pending=None; self.gap=False
         self.names={}; self.name_pending={}; self.score_visible={}; self.events=[]; self.status="idle"
@@ -390,6 +390,7 @@ class Recorder:
         for slot in list(self.activity_started):self.close_activity(slot,self.activity_seen.get(slot,self.last),False)
         self.partial=self.partial or not confirmed or self.gap or self.awaiting_hud
         self.emit("end" if confirmed else "interrupted","match",self.last)
+        self.ended_at=now
         self.status="finished" if confirmed else "interrupted"
 
     def observe(self,o):

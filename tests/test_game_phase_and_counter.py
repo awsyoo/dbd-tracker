@@ -45,7 +45,9 @@ class PhaseTests(unittest.TestCase):
         self.assertEqual(s.map_id,"b")
 
     def test_localized_controls_require_independent_evidence(self):
-        self.assertEqual(phase_from_controls(lines("PLAY")).phase,"menu")
+        self.assertEqual(phase_from_controls(lines("PLAY")).phase,"unknown")
+        self.assertEqual(phase_from_controls(lines("PLAY"),lines("BACK")).phase,"menu")
+        self.assertEqual(phase_from_controls(lines("PLAY"),lines("BACK"),lines("MATCH DETAILS")).phase,"unknown")
         self.assertEqual(phase_from_controls(lines("ГОТОВО"),lines("НАЗАД")).phase,"lobby")
         self.assertEqual(phase_from_controls(lines("READY")).phase,"unknown")
         self.assertEqual(phase_from_controls(lines("CONTINUE")).phase,"unknown")

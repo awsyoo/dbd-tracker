@@ -30,12 +30,27 @@ def keys(lines):
     return {"".join(c for c in text.casefold() if c.isalnum()) for text,confidence in lines if confidence>=.87}
 
 
+def heading_keys(lines):
+    # Some OCR engines split a heading across adjacent boxes.
+    return keys(lines) | keys([(a+" "+b,min(c,d)) for (a,c),(b,d) in zip(lines,lines[1:])])
+
+
+def scoreboard_heading(lines):
+    return bool(heading_keys(lines) & {"matchscoreboard","scoreboard","matchresult","matchresults","итогиматча","результатматча","результатыматча","таблицарезультатов","таблицаматча"})
+
+
+def in_match_overlay_heading(lines):
+    return bool(heading_keys(lines) & {"matchdetails","settings","options","pause","pausemenu","matchinformation",
+        "сведенияоматче","информацияоматче","деталиматча","настройки","параметры","пауза","менюпаузы"})
+
+
 def phase_from_controls(right,left=(),heading=()):
     """Independent controls, not arbitrary words elsewhere on the screen."""
-    r=keys(right);l=keys(left);h=keys(heading)
-    if detect_end(right) and h & {"matchscoreboard","scoreboard","matchresult","matchresults","итогиматча","результатматча","результатыматча","таблицарезультатов","таблицаматча"}:
+    r=keys(right);l=keys(left)
+    if in_match_overlay_heading(heading):return Evidence()
+    if detect_end(right) and scoreboard_heading(heading):
         return Evidence("results")
-    if r & {"play","играть","поискигры","searchingformatch","найтиматч"}:
+    if r & {"play","играть","поискигры","searchingformatch","найтиматч"} and l & {"back","backesc","назад","назадesc","esc"}:
         return Evidence("menu")
     if r & {"ready","unready","notready","готов","готово","неготов","неготово"} and l & {"back","backesc","назад","назадesc","esc"}:
         return Evidence("lobby")
@@ -67,19 +82,25 @@ def probe(rect,capture,read,profiles,features,read_map=True,read_control=None,ma
                 return Evidence("match",map_id)
     right=control(capture(zone(.75,.88,.91,.97)))
     if detect_end(right):
-        evidence=phase_from_controls(right,heading=read(capture(zone(.025,.055,.43,.17))))
+        heading=read(capture(zone(.025,.055,.43,.17)))
+        if in_match_overlay_heading(heading):return Evidence()
+        evidence=phase_from_controls(right,heading=heading)
     else:
         preliminary=phase_from_controls(right)
         if preliminary.phase!="unknown":return preliminary
-        if keys(right)&{"ready","unready","notready","готов","готово","неготов","неготово"}:
-            evidence=phase_from_controls(right,control(capture(zone(.035,.915,.14,.98))))
+        if keys(right)&{"ready","unready","notready","готов","готово","неготов","неготово","play","играть","поискигры","searchingformatch","найтиматч"}:
+            heading=read(capture(zone(.025,.055,.43,.17)))
+            if in_match_overlay_heading(heading):return Evidence()
+            evidence=phase_from_controls(right,control(capture(zone(.035,.915,.14,.98))),heading)
         else:evidence=Evidence()
     if evidence.phase!=UNKNOWN:return evidence
     # The results Continue button is farther right than Ready/Play.
     if not keys(right)&{"ready","unready","готов","готово"}:
         end=control(capture(zone(.87,.90,.98,.98)))
         if detect_end(end):
-            evidence=phase_from_controls(end,heading=read(capture(zone(.025,.055,.43,.17))))
+            heading=read(capture(zone(.025,.055,.43,.17)))
+            if in_match_overlay_heading(heading):return Evidence()
+            evidence=phase_from_controls(end,heading=heading)
             if evidence.phase!=UNKNOWN:return evidence
     if read_map:
         map_id=read_map_banner(read,capture(region(rect,"map")))

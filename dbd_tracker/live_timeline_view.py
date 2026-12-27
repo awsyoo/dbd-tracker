@@ -56,7 +56,7 @@ def open_live_timeline(parent,controller,language,embedded=False,set_enabled=Non
         "unfocused":L("Ожидание активного окна DBD","Waiting for DBD foreground"),"phase_wait":L("Ожидание матча","Waiting for match"),"error":L("Ошибка распознавания","Recognition error"),
         "finished":L("Матч завершён","Match finished"),"interrupted":L("Запись прервана","Interrupted"),
         "intro":L("Запись начата: карта определена, ожидание HUD","Recording started: map detected, waiting for HUD"),
-        "scanning":L("Поиск HUD","Looking for HUD"),"hud_missing":L("HUD не подтверждён","HUD not confirmed"),
+        "scanning":L("Поиск HUD","Looking for HUD"),"hud_paused":L("HUD скрыт: хронология продолжается","HUD hidden: timeline remains active"),"hud_missing":L("HUD не подтверждён","HUD not confirmed"),
         "confirming":L("Подтверждение начала матча","Confirming match start"),"recording":L("Запись идёт","Recording")}
     def label_event(e):
         text=display_label(e,state["data"] or {},ru)
