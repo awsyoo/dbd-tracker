@@ -15,6 +15,7 @@ from PIL import Image
 from dbd_tracker.map_overlay import atomic_bytes
 from dbd_tracker.capture_broker import CaptureCancelled
 from dbd_tracker.recognition_cache import ExactFeatures
+from dbd_tracker.hook_stage import HookStageTracker, HookFace, bar_box, read_hook_bar
 
 ROLES=("killer","survivor")
 STATES=("free","hooked","downed","carried","dead","injured","escaped","sacrificed")
@@ -208,6 +209,7 @@ class TimerSettings:
     ds:bool=False
     endurance:bool=False
     revive_endurance:bool=True
+    hook_stage:bool=False
     delay:float=0.
     timing_version:int=2
     scale:int=100
@@ -223,7 +225,7 @@ class TimerSettings:
             raw=json.loads(Path(path).read_text(encoding="utf-8"))
             if not isinstance(raw,dict):return cfg
         except (OSError,ValueError):return cfg
-        for key in ("ds","endurance","revive_endurance"):
+        for key in ("ds","endurance","revive_endurance","hook_stage"):
             if type(raw.get(key)) is bool:setattr(cfg,key,raw[key])
         for key,lo,hi in (("delay",-2,4),("scale",70,130),("opacity",30,100)):
             v=raw.get(key)
@@ -254,7 +256,7 @@ class TimerSettings:
         atomic_bytes(p,json.dumps(asdict(self),ensure_ascii=False,separators=(",",":")).encode())
 
     @property
-    def enabled(self):return self.ds or self.endurance
+    def enabled(self):return self.ds or self.endurance or self.hook_stage
 
     def add_sample(self,state,image):
         if state not in STATES:raise ValueError("Unknown state")
@@ -283,6 +285,7 @@ class Slot:
     revive_armed:bool=False
     last_downed:float=0.
     end_source:str|None=None
+    hook_clock:HookStageTracker=field(default_factory=HookStageTracker)
     ds_start:float=0.
     end_start:float=0.
     # Avoid using an unknown icon as a new reference immediately before hooking.
@@ -293,7 +296,7 @@ class Slot:
 
     def reset(self):
         self.stable=self.pending=None;self.hits=0;self.armed=False;self.last_hook=0
-        self.revive_armed=False;self.last_downed=0.;self.end_source=None
+        self.revive_armed=False;self.last_downed=0.;self.end_source=None;self.hook_clock.reset()
         self.ds_start=self.end_start=0;self.baseline.clear();self.pending_since=0.;self.last_sample=None;self.transition_uncertain=False
 
     def observe(self,name,now,delay,vec=None,*,revive_endurance=False):
@@ -374,7 +377,7 @@ class TimerController:
         self.active=None;self.generation=0;self.suspended=False;self.error=""
         self.worker=None;self.last_scan=0.;self.last_render=-1e9;self.timer=None;self.closed=False
         self.results=queue.Queue();self.window=None;self.last_game=None;self.last_seen=0.
-        self.preview_slot=None;self.preview_until=0.;self.calibrating=False
+        self.preview_slot=None;self.preview_until=0.;self.preview_hook=False;self.calibrating=False
         self.status="waiting" if self.settings.enabled else "disabled"
         self.last_states={role:[None]*4 for role in ROLES}
         self._reference_cache=None;self.hud_misses=0;self.hud_last_seen=None;self.last_sample_at=None;self.features=ExactFeatures()
@@ -407,8 +410,8 @@ class TimerController:
             self.timer=None
         if self.window:self.window.destroy();self.window=None
 
-    def preview(self,slot,role):
-        self.preview_slot=(slot,role);self.preview_until=time.monotonic()+8
+    def preview(self,slot,role,hook=False):
+        self.preview_slot=(slot,role);self.preview_hook=hook;self.preview_until=time.monotonic()+8
 
     def _has_active_timer(self,now):
         if self.active not in self.slots:return False
@@ -429,9 +432,12 @@ class TimerController:
         try:
             from PIL import ImageGrab
             if generation!=self.generation or self.blocked() or self.find_window()!=game:return
-            boxes={role:[core_box(c) for c in p.centres(game.bbox)] for role,p in profiles.items()}
+            centres={role:p.centres(game.bbox) for role,p in profiles.items()}
+            boxes={role:[core_box(c) for c in cs] for role,cs in centres.items()}
+            bar_boxes={role:[bar_box(c) for c in cs] for role,cs in centres.items()} if self.settings.hook_stage else {}
             l,t,r,b=game.bbox
             flat=[box for group in boxes.values() for box in group]
+            flat.extend(box for group in bar_boxes.values() for box in group)
             region=(max(l,min(v[0] for v in flat)),max(t,min(v[1] for v in flat)),
                     min(r,max(v[2] for v in flat)),min(b,max(v[3] for v in flat)))
             if region[0]>=region[2] or region[1]>=region[3]:return
@@ -445,9 +451,15 @@ class TimerController:
             if generation!=self.generation or self.blocked() or self.find_window()!=game:return
             # Identical calibrated layouts share features, but slots retain their own state.
             features=self.features
-            unique={bbox:features.read(observe_icon,shot.crop((bbox[0]-region[0],bbox[1]-region[1],bbox[2]-region[0],bbox[3]-region[1])))
-                    for bbox in dict.fromkeys(flat)}
+            def cropped(box):return shot.crop((box[0]-region[0],box[1]-region[1],box[2]-region[0],box[3]-region[1]))
+            unique={bbox:features.read(observe_icon,cropped(bbox))
+                    for bbox in dict.fromkeys(box for group in boxes.values() for box in group)}
             result={role:[unique[bbox] for bbox in group] for role,group in boxes.items()}
+            if bar_boxes:
+                readings={bbox:features.read(read_hook_bar,cropped(bbox))
+                          for bbox in dict.fromkeys(box for group in bar_boxes.values() for box in group)}
+                result={role:[(icon,readings[bbox]) for icon,bbox in zip(icons,bar_boxes[role])]
+                        for role,icons in result.items()}
             self.results.put((generation,result,"",captured_at))
         except CaptureCancelled:return
         except Exception as exc:self.results.put((generation,{},str(exc)[:150],time.monotonic()))
@@ -470,6 +482,8 @@ class TimerController:
         choices=[]
         for role,vecs in result.items():
             slots=self.slots[role];score=0.
+            bars=[v[1] if isinstance(v,tuple) and len(v)==2 else None for v in vecs]
+            vecs=[v[0] if isinstance(v,tuple) and len(v)==2 else v for v in vecs]
             classified=[classify_observation(observation,refs,slot.baseline) for slot,observation in zip(slots,vecs)]
             coherent=sum(name is not None for name,_ in classified)>=2
             for i,(slot,observation,(name,confidence)) in enumerate(zip(slots,vecs,classified)):
@@ -477,6 +491,9 @@ class TimerController:
                 vec=observation.vector if isinstance(observation,HudObservation) else observation
                 slot.observe(name if coherent else None,now,self.settings.delay,vec,
                              revive_endurance=self.settings.endurance and self.settings.revive_endurance)
+                if self.settings.hook_stage and coherent and name=="hooked" and slot.stable=="hooked":
+                    slot.hook_clock.observe(bars[i],now)
+                else:slot.hook_clock.reset()
                 if coherent and ((name=="hooked" and slot.stable=="hooked") or
                                  (name=="downed" and slot.stable=="downed" and slot.revive_armed)):
                     score=max(score,confidence)
@@ -557,10 +574,15 @@ class TimerController:
                     rect=(0,0,self.root.winfo_screenwidth(),self.root.winfo_screenheight())
                     elapsed=8-(self.preview_until-now)
                     vals=[(None,None)]*4;vals[index]=(timer_face(48-elapsed) if elapsed<8 else TimerFace(40.,max(0.,1+(8-elapsed)/FADE_SECONDS)),timer_face(8-elapsed))
+                    if self.preview_hook:
+                        vals=[(None,None,None)]*4
+                        vals[index]=(None,None,HookFace(1,36-min(elapsed,4),elapsed>=4,elapsed<4,(36-min(elapsed,4))/70)) if elapsed<8 else (None,None,None)
                     render=(profile.centres(rect),vals,rect)
             elif game and not self.suspended and self.active in profiles:
-                vals=[s.visual_values(now,self.settings) for s in self.slots[self.active]]
-                if any(a is not None or b is not None for a,b in vals):
+                vals=[(*s.visual_values(now,self.settings),
+                       s.hook_clock.face(now,max(1.5,2*self.capture_interval())) if self.settings.hook_stage else None)
+                      for s in self.slots[self.active]]
+                if any(any(value is not None for value in row) for row in vals):
                     render=(profiles[self.active].centres(game.bbox),vals,game.bbox)
             if render:
                 from dbd_tracker.hook_timer_window import TimerWindow

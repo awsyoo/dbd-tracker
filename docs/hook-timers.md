@@ -1,4 +1,4 @@
-# Protection timers (experimental)
+# HUD timers (experimental)
 
 The module is disabled by default. It estimates the possible 60-second Will to Live (Decisive Strike, tier III) and 10-second base Endurance intervals. With Endurance enabled, recovery from dying to injured also estimates up to 10 seconds by default (can be turned off separately). It cannot identify a player's perks, perk tier, hidden effects, or early cancellation through all game actions. It provides no "safe to hit/pick up" guarantee. Behaviour Interactive has not approved this overlay; its use may be restricted by the [game rules](https://support.deadbydaylight.com/hc/en-us/articles/45521322753428-Game-Bans).
 
@@ -17,8 +17,16 @@ The module watches a small portrait region while DBD is foreground (default cap 
 
 Accuracy may be reduced by HUD scaling, killer-specific modifiers, unusual modes, animations and different portraits. The built-in references cover hooked, downed, carried, terminal states and normal/injured portraits; other unrecognized symbols are treated conservatively rather than triggering an unhook. No original game images are bundled. The current release must be validated in real matches before relying on its countdowns. Try a custom match for the initial calibration.
 
+## Hook stage countdown
+
+Enable **Hook stage timer** independently of Endurance, Will to Live and timeline recording. The same HUD calibration is used; the guide highlights the sacrifice bar if a hooked portrait is recognized. The red badge shows the current stage (I/II) and approximate seconds until the next stage or sacrifice. The base duration of each stage is 70 seconds. The bar is split into two halves: the countdown uses only the remaining fraction in the current stage. It never blindly starts a 70-second timer when a hook appears.
+
+A short rolling window (roughly 5–12 seconds depending on physical bar width) estimates the drain rate from visible progress, rejects discontinuities and accommodates slower drain. If the bar stops changing for several seconds, the amber badge shows ‖ and the remaining **normal-speed** seconds, not a prediction of when the pause will end. It resumes measuring when the bar moves again. Failed skill checks or a new stage reset the rate estimate. When a frame is ambiguous or HUD is hidden, the badge disappears and is reacquired from visible data. Quantization, contrast, game animations and HUD scale limit precision; this is not a guaranteed game countdown. No extra screenshots or timeline recording are required. The preview has a separate Hook mode.
+
 ## Reference
 
+- [Hook stages](https://deadbydaylight.wiki.gg/wiki/Hook_Stages), life-bar fractions and base durations.
+- [Reassurance](https://deadbydaylight.wiki.gg/wiki/Reassurance), pauses the sacrifice process.
 - [Status HUD](https://deadbydaylight.wiki.gg/wiki/Status_HUD), visible status transitions.
 - [We're Gonna Live Forever](https://deadbydaylight.wiki.gg/wiki/We%27re_Gonna_Live_Forever), recovery protection.
 - [Will to Live](https://deadbydaylight.wiki.gg/wiki/Will_to_Live), perk duration and cancellation.

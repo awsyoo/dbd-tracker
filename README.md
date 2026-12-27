@@ -62,9 +62,9 @@ All core sections now share one window, and filters stay in place when switching
 
 In **Overlays → Streamers**, enable the module with the default DecAPI provider (no login), or connect official Twitch. It reads floating names above survivors in a killer lobby, skips recognizable anonymous character names, and shows matching public Twitch channel status next to the visible nickname. Pending, no-channel, offline and live badges are shown beside the names; the Lobby activity panel explains the recognition and lookup status. No gameplay stream is opened. [Setup and limitations](docs/streamers.md).
 
-### Unhook timers (experimental)
+### HUD timers (experimental)
 
-In **Overlays → Timers**, align the four circles with your survivor portraits; detection signatures are built in. Enable the independent Will to Live (Decisive Strike) and Endurance countdowns. An optional recovery countdown estimates up to 10 seconds after a survivor is healed from dying to injured. This estimates possible duration, not actual equipped perks. The purple ring shows the Will to Live estimate; the yellow shield ring shows Endurance. Buttons 1–4 preview the timers, and size and opacity are adjustable. No screenshots or game files are stored. See [setup and limitations](docs/hook-timers.md).
+In **Overlays → Timers**, align the four circles with your survivor portraits; detection signatures are built in. Enable the independent Will to Live (Decisive Strike) and Endurance countdowns. An optional recovery countdown estimates up to 10 seconds after a survivor is healed from dying to injured. This estimates possible duration, not actual equipped perks. The purple ring shows the Will to Live estimate; the yellow shield ring shows Endurance. An independent hook-stage countdown estimates the current stage from the visible life bar, including inferred pauses. Buttons 1–4 preview the timers, and size and opacity are adjustable. No screenshots or game files are stored. See [setup and limitations](docs/hook-timers.md).
 
 ### Clock map overlay (experimental)
 

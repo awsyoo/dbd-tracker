@@ -57,7 +57,7 @@ def slot_geometry(x,y,d,scale=100,min_x=0):
     sx=x-d*.34-shield-1.5
     return radius,width,bx,by,badge,sx,shield
 
-def draw_slot(canvas,x,y,d,ds,endurance,scale=100,min_x=0,now=0.):
+def draw_slot(canvas,x,y,d,ds,endurance,scale=100,min_x=0,now=0.,hook=None):
     """Draw thin DS progress with a round badge; shield overlaps the left edge."""
     radius,width,bx,by,badge,cx,r=slot_geometry(x,y,d,scale,min_x)
     ds,endurance=_face(ds),_face(endurance)
@@ -84,6 +84,20 @@ def draw_slot(canvas,x,y,d,ds,endurance,scale=100,min_x=0,now=0.):
                               fill="",outline="#ffffff",width=max(1,round(r*.075)),**outlines)
         canvas.create_text(cx,y+r*.29,text=str(math.ceil(endurance.remaining)),
                            font=("Segoe UI",-max(5,round(r*.62)),"bold"),fill="#ffffff",**_stipple(endurance))
+
+    if hook and r>=3.5:
+        # The left badge is shared with Endurance, which is not active on a hook.
+        color=YELLOW if hook.paused else "#ed7777"
+        circle(canvas,cx,y,r,fill=INK,outline=EDGE,width=2)
+        stroke=max(1,round(r*.14));ring=max(2,r-stroke-1)
+        circle(canvas,cx,y,ring,outline=TRACK,width=stroke)
+        arc(canvas,cx,y,ring,hook.fraction,color,stroke)
+        label=("I" if hook.stage==1 else "II")+(" ‖" if hook.paused else "")
+        canvas.create_text(cx,y-r*.35,text=label,font=("Segoe UI",-max(5,round(r*.47)),"bold"),fill=color)
+        # Approximate reading, even when the rate has been measured.
+        seconds=math.ceil(hook.remaining)
+        display="~"+str(seconds)
+        canvas.create_text(cx,y+r*.25,text=display,font=("Segoe UI",-max(5,round(r*(.55 if seconds<100 else .43))),"bold"),fill="#ffffff")
 
 class TimerWindow:
     def __init__(self,root):
@@ -120,8 +134,9 @@ class TimerWindow:
             self.position=position;self.visible=True
         self.canvas.delete("all")
         now=time.monotonic()
-        for (x,y,d),(ds,endurance) in zip(centres,values):
-            draw_slot(self.canvas,x-left,y-top,d,ds,endurance,scale,now=now)
+        for (x,y,d),row in zip(centres,values):
+            ds,endurance=row[:2]
+            draw_slot(self.canvas,x-left,y-top,d,ds,endurance,scale,now=now,hook=row[2] if len(row)>2 else None)
 
     def hide(self):
         if self.visible:self.win.withdraw();self.visible=False
