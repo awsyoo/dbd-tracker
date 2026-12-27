@@ -7,7 +7,7 @@ import desktop_theme as theme
 from timeline_view import LABELS,COLORS,clock,multiselect,visible_event,display_label,player_label
 from timeline_catalog import GROUPS,event_group,event_label
 
-def open_live_timeline(parent,controller,language,embedded=False):
+def open_live_timeline(parent,controller,language,embedded=False,set_enabled=None):
     ru=language=="ru"
     L=lambda a,b:a if ru else b
     win=theme.page_window(parent,L("Журнал матча","Live match log"),(1040,620),(640,440),embedded)
@@ -15,6 +15,11 @@ def open_live_timeline(parent,controller,language,embedded=False):
     header=ttk.Frame(body);header.pack(fill="x")
     ttk.Label(header,text=L("Журнал матча","Live match log"),style="Heading.TLabel").pack(side="left")
     current=tk.Label(header,bg=theme.BG,fg=theme.MUTED);current.pack(side="right")
+    enabled=tk.BooleanVar(master=win,value=controller.enabled())
+    if set_enabled:
+        def change_enabled():
+            set_enabled(enabled.get());restart()
+        ttk.Checkbutton(header,text=L("Запись событий","Record events"),variable=enabled,command=change_enabled).pack(side="right",padx=10)
     elapsed=tk.StringVar(master=win,value="00:00")
     ttk.Label(header,textvariable=elapsed,style="Heading.TLabel").pack(side="left",padx=15)
     status=tk.StringVar(master=win);ttk.Label(body,textvariable=status,style="Muted.TLabel",wraplength=820).pack(anchor="w",pady=(6,8))
@@ -79,10 +84,11 @@ def open_live_timeline(parent,controller,language,embedded=False):
         if not win.winfo_exists():return
         try:
             snap=controller.live_status();state["snap"]=snap;obs=snap["observation"];mode=snap["status"]
+            enabled.set(controller.enabled())
             elapsed.set(clock(snap.get("elapsed_ms") or snap.get("duration_ms") or 0).split(".")[0])
             current.configure(text=labels.get(mode,mode),fg=theme.OK if mode=="recording" else theme.MISSING_TEXT if mode=="error" else theme.UNCERTAIN_TEXT)
             age=f"{snap['age']:.1f}s" if snap["age"] is not None else "—"
-            status.set(L("Последняя проверка: ","Last scan: ")+age+f" · {snap['scan_count']} "+L("проверок","scans")+(f" · {snap['error']}" if snap["error"] else ""))
+            status.set(L("Захват и распознавание остановлены. Сохранённая история доступна.","Capture and recognition stopped. Saved history remains available.") if mode=="disabled" else L("Последняя проверка: ","Last scan: ")+age+f" · {snap['scan_count']} "+L("проверок","scans")+(f" · {snap['error']}" if snap["error"] else ""))
             for i,widget in enumerate(portrait):
                 raw=obs.states[i] if obs else None;stable=snap["states"][i]
                 rawname=LABELS.get(raw,(L("Не распознано","Unknown"),L("Не распознано","Unknown")))[not ru]
@@ -113,10 +119,19 @@ def open_live_timeline(parent,controller,language,embedded=False):
                     tree.yview_moveto(y)
         except (sqlite3.Error,ValueError) as exc:status.set(str(exc))
         finally:
-            if win.winfo_exists():state["timer"]=win.after(250,refresh)
-    def close(event):
-        if event.widget is win and state["timer"] is not None:
+            if win.winfo_exists() and win.winfo_ismapped() and controller.enabled():state["timer"]=win.after(250,refresh)
+    def stop_refresh(event=None):
+        if event is not None and event.widget is not win:return
+        if state["timer"] is not None:
             try:win.after_cancel(state["timer"])
             except tk.TclError:pass
             state["timer"]=None
-    win.bind("<Destroy>",close);refresh();return win
+    def restart(event=None):
+        if event is not None and event.widget is not win:return
+        stop_refresh()
+        if win.winfo_exists():refresh()
+    win.refresh_live=restart
+    win.bind("<Map>",restart,add="+")
+    win.bind("<Unmap>",stop_refresh,add="+")
+    win.bind("<Destroy>",stop_refresh,add="+")
+    refresh();return win

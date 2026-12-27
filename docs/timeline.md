@@ -2,7 +2,7 @@
 
 The recorder reads only small visible screen regions while DBD is in the foreground.
 It does not access process memory, game files, hook or inject code, automate input,
-save screenshots, or send timeline data to a service. Disable it in Settings.
+save screenshots, or send timeline data to a service. Recording is opt-in by default for new configurations. Disable it in Settings or using the Record events switch in the live log. Disabling cancels recurring captures, discards stale work, releases the OCR engine after any current native call finishes, and interrupts the current session. Previously saved timelines remain available. The rest of the application does not aggregate timeline data.
 Standard 1v4 HUD only; calibrate portraits in the hook timer settings if the HUD
 scale differs. Use the game language in the Maps settings.
 

@@ -50,6 +50,8 @@ EN = {
     "Матчей: {matches} · Исходов известно: {known}/{total}. Частота выбора рассчитана только по полностью прочитанным билдам; выборы включают частичные.": "Matches: {matches} · Known outcomes: {known}/{total}. Pick rates use complete builds only; picks include partial builds.",
     "Не удалось открыть перки и билды: ": "Could not open perks and builds: ",
     "Игроки": "Players",
+    "Граф знакомств": "Encounter graph",
+    "Тепловая карта": "Activity heatmap",
     "DBD Tracker · Игроки": "DBD Tracker · Players",
     "Учёт по видимому нику, а не ID аккаунта. Совпадающие ники могут принадлежать разным людям.": "Grouped by visible nickname, not account ID. Different players can share a nickname.",
     "Друг": "Ally",

@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import tracker
 from localization import translate
-from player_directory import build_players, filter_players, encounter_outcome
+from player_directory import build_players, filter_players, encounter_outcome, profile_stats, player_timeline, co_players
 
 
 def encounter(mid,nick,relation="ally",status="player",slot=1,date="2026-12-24T12:00:00+05:00",role="survivor"):
@@ -20,7 +20,6 @@ class PlayersTests(unittest.TestCase):
         entries=[
             encounter(1,"Démo"),
             encounter(2,"DE\u0301MO","opponent",date="2026-12-25T12:00:00+05:00"),
-            encounter(2,"démo","opponent",slot=2),
             encounter(1,"Hidden",status="anonymous"),
             encounter(1,"Skip",status="skip"),
             encounter(1,"Bot",status="bot"),
@@ -31,8 +30,8 @@ class PlayersTests(unittest.TestCase):
         p=next(p for p in players if p.key=="démo")
         self.assertEqual(p.nick,"DE\u0301MO")
         self.assertEqual((p.matches,p.ally_matches,p.opponent_matches,p.relation),(2,1,1,"both"))
-        self.assertEqual(len(p.encounters),3)
-        self.assertTrue(p.ambiguous)
+        self.assertEqual(len(p.encounters),2)
+        self.assertFalse(p.ambiguous)
         self.assertEqual(p.first,entries[0].date)
         self.assertEqual(p.last,entries[1].date)
         self.assertEqual(len(players),2)
@@ -42,6 +41,89 @@ class PlayersTests(unittest.TestCase):
         self.assertEqual(filter_players(players,relation="both"),[p])
         self.assertEqual(filter_players(players,sort="matches",descending=False)[0].nick,"Other")
         self.assertEqual(filter_players(players)[0],p)
+
+    def test_duplicate_nickname_seats_are_separate_until_labeled(self):
+        a=encounter(1,"Same")
+        b=encounter(2,"SAME",slot=1)
+        c=encounter(2,"same",slot=2)
+        players=build_players([a,b,c])
+        self.assertEqual(len(players),3)
+        self.assertEqual(len({p.key for p in players}),3)
+        self.assertTrue(all(p.ambiguous and p.matches==1 for p in players))
+        labeled=build_players([replace(a,identity="Account A"),replace(b,identity="account a"),replace(c,identity="Account B")])
+        self.assertEqual(sorted(p.matches for p in labeled),[1,2])
+        self.assertEqual(len(co_players(next(p for p in labeled if p.matches==2),labeled)),1)
+        conflicting=build_players([replace(b,identity="A"),replace(c,identity="A")])
+        self.assertEqual(len(conflicting),2)
+        self.assertTrue(all(not p.identity for p in conflicting))
+
+    def test_loadouts_complete_builds_and_timeline_attribution(self):
+        e=replace(encounter(1,"A"),perks_json='["Bond","Lithe","",""]')
+        e2=replace(encounter(2,"A"),perks_json='["Lithe","","Bond",""]')
+        e3=replace(encounter(3,"A"),perks_json='["Bond",null,null,null]')
+        p=build_players([e,e2,e3])[0]
+        stats=profile_stats(p,{},tracker.decode_perks)
+        self.assertEqual(stats["complete_builds"]["survivor"],2)
+        self.assertEqual(stats["builds"]["survivor",("","","Bond","Lithe")],2)
+        self.assertEqual(stats["perks"]["survivor","Bond"],3)
+        self.assertEqual(stats["known_perks"]["survivor"],3)
+        events=[
+            dict(type="chase_interval",participant_id=0,duration_ms=7000,payload={"complete":True}),
+            dict(type="repair_interval",participant_id=0,duration_ms=5000,payload={"complete":False}),
+            dict(type="injured",participant_id=0,payload={"initial":True}),
+            dict(type="hooked",participant_id=0,payload={}),
+            dict(type="hooked",participant_id=1,payload={}),
+            dict(type="generator",participant_id=None,payload={"count":1}),
+        ]
+        data={1:dict(participants={"0":{"slot":1,"nickname":"A"}},partial=True,events=events),
+              2:dict(participants={"0":{"slot":1,"nickname":"Wrong"}},partial=False,events=events),
+              3:dict(participants={"0":{"slot":1,"nickname":"A"}},partial=False,events=events)}
+        result=player_timeline(p,data.get,{(3,1)})
+        self.assertEqual(result["observed"],1)
+        self.assertEqual(result["partial"],1)
+        self.assertEqual(result["durations"],{"chase_interval":7000})
+        self.assertEqual(result["counts"],{"hooked":1})
+        events.append(dict(type="bot_present",participant_id=0,timestamp_ms=8000,payload={}))
+        events.append(dict(type="hooked",participant_id=0,timestamp_ms=9000,payload={}))
+        result=player_timeline(p,data.get,{(3,1)})
+        self.assertEqual(result["counts"],{"hooked":1,"bot_present":1})
+
+    def test_identity_and_twitch_metadata_survive_safe_edits(self):
+        with tempfile.TemporaryDirectory() as d:
+            store=tracker.Store(Path(d)/"db.sqlite")
+            rows=tracker.demo_match("TestUser")
+            store.add(rows,"TestUser")
+            entry=next(e for e in store.player_history()[0] if e.nick=="DemoScout")
+            store.set_player_identity(entry.match_id,entry.slot,entry.nick,"Account A")
+            self.assertIsNone(store.encounter_counts(["DemoScout"])["DemoScout"])
+            store.remember_twitch({"DemoScout":("demoscout",123),"UnknownVisitor":("unknownvisitor",123)})
+            self.assertEqual(store.player_twitch("DemoScout"),[("demoscout",123.0)])
+            self.assertFalse(store.player_twitch("UnknownVisitor"))
+            _,edited=store.load_match(entry.match_id,"TestUser")
+            edited[entry.slot-1]=replace(edited[entry.slot-1],score=30000)
+            store.edit_match(entry.match_id,edited,"TestUser")
+            self.assertEqual(next(e.identity for e in store.player_history()[0] if e.nick=="DemoScout"),"Account A")
+            edited[entry.slot-1]=replace(edited[entry.slot-1],nickname="Renamed")
+            store.edit_match(entry.match_id,edited,"TestUser")
+            self.assertEqual(next(e.identity for e in store.player_history()[0] if e.nick=="Renamed"),"")
+            self.assertFalse(store.player_twitch("DemoScout"))
+
+    def test_streamer_candidates_only_from_active_lookup(self):
+        from lobby_streamers import StreamerController
+        from unittest.mock import Mock
+        with tempfile.TemporaryDirectory() as d:
+            saved=Mock()
+            controller=StreamerController(Mock(),d,lambda:None,lambda:False,{},lambda:"",remember_twitch=saved)
+            controller.members.update(["one","two"],["one","two"])
+            batch=controller.members.pending(["one","two"])
+            controller.members.started(batch)
+            controller.remember_lookup(batch,{"one":("offline","one"),"two":("ambiguous","")})
+            self.assertEqual(set(controller.recent_candidates()),{"one"})
+            self.assertEqual(set(saved.call_args.args[0]),{"one"})
+            saved.reset_mock()
+            controller.members.reset()
+            controller.remember_lookup(batch,{"one":("live","one")})
+            saved.assert_not_called()
 
     def test_unknown_dates_outcomes_and_relations(self):
         p=build_players([encounter(1,"?",relation="unknown",date="bad")])[0]
@@ -93,7 +175,7 @@ class PlayersTests(unittest.TestCase):
                         yield child
                         yield from walk(child)
                 def click(widget,name):
-                    next(w for w in walk(widget) if isinstance(w,ttk.Button) and w.cget("text")==L(name)).invoke()
+                    next(w for w in walk(widget) if isinstance(w,ttk.Button) and w.winfo_ismapped() and w.cget("text")==L(name)).invoke()
                 def driver(root,open_demo,edit_settings):
                     errors=[];root.report_callback_exception=lambda *exc:errors.append(exc)
                     root.update();click(root,"Игроки");root.update()
@@ -107,10 +189,31 @@ class PlayersTests(unittest.TestCase):
                     click(win,"Открыть матч");root.update()
                     editor=next(w for w in win.winfo_children() if isinstance(w,tk.Toplevel))
                     click(editor,"Отмена");root.update()
-                    click(win,"Назад к игрокам");root.update()
-                    click(root,"История матчей");root.update()
+                    click(win,"Граф знакомств" if language=="ru" else "Encounter graph");root.update()
+                    self.assertTrue(any(isinstance(w,tk.Canvas) and w.winfo_ismapped() for w in walk(win)))
+                    click(win,"Открыть полный граф" if language=="ru" else "Open full graph");root.update()
+                    self.assertEqual(root._workspace.active,"graph")
+                    import time
+                    graph=root._workspace.pages["graph"]
+                    deadline=time.monotonic()+4
+                    while graph.graph_state["loading"] and time.monotonic()<deadline:
+                        root.update();time.sleep(.02)
+                    self.assertEqual(graph.graph_state["node"],"demoscout")
+                    click(graph,"Карточка игрока" if language=="ru" else "Player card");root.update()
+                    self.assertEqual(root._workspace.active,"players")
+                    click(win,"Матчи" if language=="ru" else "Matches");root.update()
+                    click(win,"В историю матчей" if language=="ru" else "Go to match history");root.update()
                     history=root._workspace.pages["history"]
                     history_tree=next(w for w in walk(history) if isinstance(w,ttk.Treeview))
+                    history_tree.selection_set("2");root.update()
+                    menu_button=next(w for w in walk(history) if isinstance(w,ttk.Menubutton))
+                    menu=history.nametowidget(str(menu_button.cget("menu")))
+                    menu.tk.call(menu.cget("postcommand"))
+                    index=next(i for i in range(menu.index("end")+1) if "DemoScout" in menu.entrycget(i,"label"))
+                    menu.invoke(index);root.update()
+                    self.assertEqual(root._workspace.active,"players")
+                    click(win,"Назад к игрокам");root.update()
+                    click(root,"История матчей");root.update()
                     history_tree.selection_set("2");root.update()
                     click(history,"Удалить матч");root.update()
                     self.assertEqual(int(next(directory.item(i,"values")[1] for i in directory.get_children() if directory.item(i,"values")[0]=="DemoScout")),1)

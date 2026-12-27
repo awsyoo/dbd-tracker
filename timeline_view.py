@@ -88,12 +88,12 @@ def multiselect(parent,items,caption,on_change,initial=None,ru=True):
     button.configure(text=f"{caption} · {len(selected)}/{len(items)}")
     return button,selected
 
-def open_timeline(parent,match_id,data,language,embedded=False,on_back=None):
+def open_timeline(parent,match_id,data,language,embedded=False,on_back=None,back_label=None):
     ru=language=="ru";L=lambda a,b:a if ru else b
     win=theme.page_window(parent,L("Хронология матча","Match timeline")+f" #{match_id}",(1160,760),(730,480),embedded)
     panel=ttk.Frame(win,padding=18);panel.pack(fill="both",expand=True)
     header=ttk.Frame(panel);header.pack(fill="x")
-    if on_back:ttk.Button(header,text=L("← История","← History"),command=on_back).pack(side="left",padx=(0,12))
+    if on_back:ttk.Button(header,text=back_label or L("← История","← History"),command=on_back).pack(side="left",padx=(0,12))
     ttk.Label(header,text=L("Хронология","Timeline")+f" · #{match_id}",style="Heading.TLabel").pack(side="left")
     if not data:
         ttk.Label(panel,text=L("Для этого матча хронология не записана.","No timeline was recorded for this match."),style="Muted.TLabel").pack(anchor="w",pady=12)

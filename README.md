@@ -142,4 +142,6 @@ Please read [Security](SECURITY.md) before sharing diagnostic data.
 
 ### Experimental match timeline
 
-Record visible HUD events automatically during a match, then open **Timeline** in match history after saving the scoreboard with F9. See [limitations and setup](docs/timeline.md).
+Recording visible HUD events is optional and off by default for new configurations. Enable or disable it in Settings or Live match log; open **Timeline** in match history after saving the scoreboard with F9. Other statistics work without it. See [limitations and setup](docs/timeline.md).
+
+**Activity heatmap:** open Personal statistics → Activity heatmap to explore match counts and results by local weekday and save hour. [Details](docs/activity-heatmap.md).

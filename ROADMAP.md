@@ -17,6 +17,9 @@ Ideas agreed for future development. These are planned improvements, not promise
 
 - [ ] Simplify Google Sheets setup through an optional Google sign-in (OAuth), deferred while the app becomes the primary statistics interface.
 - [x] Player profiles, encounter history and repeat-player search (0.4.9).
+- [x] Expanded player cards, matchup graph, identity disambiguation and observed timeline metrics (0.9.8).
+- [x] Interactive encounter graph with time and connection-strength filters, search and shared-match navigation (0.9.9).
+- [x] Weekday/hour activity heatmap, based on scoreboard save timestamps and independent of optional timeline capture (0.9.10).
 - [x] Analyze perk and build usage and outcomes, with sample-size caveats (0.4.10).
 - [ ] Local OBS overlay for streaks and session statistics, with privacy controls.
 - [ ] Optional post-match map, generator and hook metadata; notes.

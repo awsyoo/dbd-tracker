@@ -103,7 +103,7 @@ class TimelineController:
         self.models=models;self.find_window=find_window;self.blocked=blocked
         self.enabled=enabled;self.profiles=profiles;self.language=language
         self.recorder=Recorder();self.results=queue.Queue();self.worker=None
-        self.timer=None;self.closed=False;self.generation=0;self.last_scan=0.;self.last_flush=0.
+        self.timer=None;self.closed=False;self.paused=False;self.generation=0;self.last_scan=0.;self.last_flush=0.
         self.ocr=None;self.ocr_key=None;self.error="";self.last_names=0.;self.cooldown=0.
         self.last_observation=None;self.last_observation_at=0.;self.latest_session_id=None;self.diagnostic={};self.scan_count=0;self.revision=0
         self.last_game=None;self.last_end_scan=0.;self.last_banner=0.;self.reserved=None;self.reserved_at=0.;self.active_profile=None;self.chase_history={};self.last_score_scan=0.;self.last_counter_scan=0.
@@ -135,17 +135,39 @@ class TimelineController:
                     duration_ms=r.ms(r.last) if r.id else None, elapsed_ms=r.ms(now if r.status=="recording" else r.last) if r.id else None)
 
     def start(self):
-        if not self.closed and self.timer is None:self.timer=self.root.after(150,self.tick)
+        if not self.closed and self.enabled() and self.timer is None:
+            self.paused=False;self.timer=self.root.after(150,self.tick)
+
+    def sync_enabled(self):
+        """Apply the opt-in switch without restarting the application."""
+        if self.closed:return
+        if self.enabled():self.start()
+        else:self.pause()
+
+    def pause(self):
+        # Invalidate work before discarding results. A running native OCR
+        # call can finish, but it cannot do another capture or publish results.
+        if self.paused:return
+        self.paused=True;self.generation+=1
+        if self.timer is not None:self.root.after_cancel(self.timer);self.timer=None
+        if self.recorder.status=="recording":
+            self.recorder.finish(time.monotonic())
+            try:self.flush(self.recorder)
+            except Exception as exc:self.error=str(exc)[:160]
+        self.recorder=Recorder();self.reserved=None;self.reserved_at=0.
+        self.last_game=None;self.last_observation=None;self.last_observation_at=0.
+        self.active_profile=None;self.chase_history={};self.diagnostic={}
+        self.ocr=None;self.ocr_key=None;self.cooldown=0.;self.last_scan=0.
+        while True:
+            try:self.results.get_nowait()
+            except queue.Empty:break
 
     def close(self):
-        self.closed=True;self.generation+=1
-        if self.timer is not None:self.root.after_cancel(self.timer);self.timer=None
-        self.recorder.finish(time.monotonic())
-        try:self.flush(self.recorder)
-        except Exception as exc:self.error=str(exc)[:160]
+        self.closed=True;self.pause()
 
     def freeze(self):
         """Reserve only a recent observed session for a successfully read scoreboard."""
+        if self.closed or not self.enabled():return None
         now=time.monotonic();self.generation+=1
         r=self.recorder;self.cooldown=now+8
         if not r.id:return self.reserved if now-self.reserved_at<=120 else None
@@ -159,23 +181,38 @@ class TimelineController:
         from PIL import ImageGrab
         now=time.monotonic()
         try:
-            if self.closed or self.blocked() or self.find_window()!=game:return
+            if self.closed or generation!=self.generation or not self.enabled() or self.blocked() or self.find_window()!=game:return
             rect=game.bbox;l,t,r,b=rect;w=r-l;h=b-t
-            if self.ocr is None or self.ocr_key!=language:
-                self.ocr=Ocr(self.models,language);self.ocr_key=language
+            def active():
+                return not self.closed and generation==self.generation and self.enabled() and not self.blocked()
+            def check():
+                if not active() or self.find_window()!=game:raise RuntimeError("Capture cancelled")
+            engine=self.ocr
+            if engine is None or self.ocr_key!=language:
+                engine=Ocr(self.models,language)
+                check()
+                self.ocr=engine;self.ocr_key=language
             def capture(box):
-                if self.closed or generation!=self.generation or self.blocked() or self.find_window()!=game:
-                    raise RuntimeError("Foreground changed")
+                check()
                 return ImageGrab.grab(bbox=bounded(rect,box),all_screens=True)
-            observation,profile,diagnostic=read_observation(now,rect,capture,self.ocr,profiles,recording,read_names,read_end,read_banner,read_scores,read_counter,self.chase_history)
-            if not self.closed and generation==self.generation and not self.blocked() and self.find_window()==game:
+            class CheckedOCR:
+                def read(_,image):
+                    check()
+                    return engine.read(image)
+            observation,profile,diagnostic=read_observation(now,rect,capture,CheckedOCR(),profiles,recording,read_names,read_end,read_banner,read_scores,read_counter,self.chase_history)
+            if active() and self.find_window()==game:
                 self.results.put((generation,observation,"",profile,diagnostic))
         except Exception as exc:
-            self.results.put((generation,Observation(now),str(exc)[:160],None,{}))
+            if not self.closed and generation==self.generation and self.enabled():
+                self.results.put((generation,Observation(now),str(exc)[:160],None,{}))
+        finally:
+            if self.closed or not self.enabled():self.ocr=None;self.ocr_key=None
 
     def tick(self):
         self.timer=None
         if self.closed:return
+        if not self.enabled():
+            self.pause();return
         now=time.monotonic()
         try:
             while True:
@@ -197,11 +234,6 @@ class TimelineController:
                     self.reserved=None
                     if self.active_profile is None and o.valid:self.active_profile=profile
                 if self.recorder.events:self.flush(self.recorder)
-            if not self.enabled():
-                self.last_game=None
-                if self.recorder.status=="recording":
-                    self.recorder.finish(now);self.flush(self.recorder)
-                return
             game=self.find_window() if sys.platform=="win32" and not self.blocked() else None
             if game is None or (self.last_game is not None and game!=self.last_game):
                 self.recorder.observe(Observation(now))
@@ -230,4 +262,4 @@ class TimelineController:
         except Exception as exc:
             self.error=str(exc)[:160]
         finally:
-            if not self.closed:self.timer=self.root.after(150,self.tick)
+            if not self.closed and self.enabled():self.timer=self.root.after(150,self.tick)

@@ -121,6 +121,15 @@ class PersonalStatsTests(unittest.TestCase):
                     self.assertEqual(dashboard._statistics.summary.total,1)
                     self.assertTrue(charts[0].canvas.find_all())
                     self.assertTrue(charts[1].canvas.find_all())
+                    next(w for w in walk(dashboard) if isinstance(w,ttk.Button) and w.cget("text")==L("Тепловая карта")).invoke()
+                    root.update()
+                    heatmap=root._workspace.pages["heatmap"]
+                    self.assertEqual(root._workspace.active,"heatmap")
+                    self.assertEqual(heatmap.heatmap_state["data"].total.total,2)
+                    back_label="‹ Статистика" if language=="ru" else "‹ Statistics"
+                    next(w for w in walk(heatmap) if isinstance(w,ttk.Button) and w.cget("text")==back_label).invoke()
+                    root.update()
+                    self.assertEqual(root._workspace.active,"statistics")
                     next(w for w in walk(root) if isinstance(w,ttk.Button) and w.cget("text")==L("История матчей")).invoke()
                     root.update()
                     history=root._workspace.pages["history"]
@@ -129,6 +138,7 @@ class PersonalStatsTests(unittest.TestCase):
                     next(w for w in walk(history) if isinstance(w,ttk.Button) and w.cget("text")==L("Удалить матч")).invoke()
                     root.update()
                     self.assertEqual(dashboard._statistics.summary.total,0)
+                    self.assertEqual(heatmap.heatmap_state["data"].total.total,1)
                     root._workspace.nav["statistics"][0].invoke()
                     selector.set(L("За всё время"));selector.event_generate("<<ComboboxSelected>>")
                     root.update()

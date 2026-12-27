@@ -6,5 +6,5 @@
   "language": "en",
   "auto_check_updates": true,
   "auto_sync_google": false,
-  "timeline_enabled": true
+  "timeline_enabled": false
 }

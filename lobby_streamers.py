@@ -280,7 +280,7 @@ class Settings:
 
 
 class StreamerController:
-    def __init__(self, root, home, find_window, blocked, catalog, my_nick, encounter_counts=lambda names:{}):
+    def __init__(self, root, home, find_window, blocked, catalog, my_nick, encounter_counts=lambda names:{}, remember_twitch=lambda values:None):
         self.root=root
         self.home=Path(home)/"overlays"
         self.path=self.home/"streamers.json"
@@ -293,6 +293,9 @@ class StreamerController:
         self.journal=LobbyJournal()
         self.members=LobbyMembership()
         self.encounter_counts=encounter_counts
+        self.remember_twitch=remember_twitch
+        self._recent_candidates={}
+        self._candidate_lock=threading.Lock()
         self.gate_misses=0
         self.positions={}
         self.generation=0
@@ -317,6 +320,26 @@ class StreamerController:
         self.window=None
         self.listeners=[]
         self.lobby=False
+
+    def recent_candidates(self):
+        # Only a short-lived lookup buffer; durable entries require saved matches.
+        with self._candidate_lock:
+            now=time.time()
+            return {n:v for n,v in self._recent_candidates.items() if now-v[1]<7200}
+
+    def remember_lookup(self,batch,diagnostics):
+        accepted={n:(diagnostics[n][1],time.time()) for n,t in batch.items()
+                  if self.members.visits.get(n)==t and self.members.inflight.get(n)==t
+                  and n in diagnostics and diagnostics[n][0] in
+                  ("live","live_dbd","live_cached","live_dbd_cached","offline","channel_unknown")
+                  and diagnostics[n][1]}
+        if not accepted:return
+        with self._candidate_lock:
+            now=time.time()
+            self._recent_candidates={n:v for n,v in self._recent_candidates.items() if now-v[1]<7200}
+            self._recent_candidates.update(accepted)
+        try:self.remember_twitch(accepted)
+        except Exception:pass  # Metadata storage must not break lobby scanning.
 
     def notify(self):
         for listener in list(self.listeners):
@@ -510,6 +533,7 @@ class StreamerController:
                     self.status="ocr_error"
                 elif kind=="lookup":
                     _,batch,result,status,diagnostics=args
+                    self.remember_lookup(batch,diagnostics)
                     self.members.finished(batch,diagnostics)
                     if self.journal.active:self.members.apply(self.journal)
                     self.status=status

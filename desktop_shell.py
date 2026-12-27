@@ -53,6 +53,10 @@ def navigation_icon(key,color,master):
         ellipse((3.5,3,8,7.5));ellipse((10,4,14,8))
         line([(2,14.5),(2,12),(4.5,9.5),(7,9.5),(9.5,12),(9.5,14.5)])
         line([(11,10),(13,10),(16,12),(16,14.5)])
+    elif key=="graph":
+        line([(5,6),(12.5,12)]);line([(5,6),(12.5,4)]);line([(12.5,4),(12.5,12)])
+        for x,y in ((5,6),(12.5,4),(12.5,12)):
+            d.ellipse(tuple(round(v*scale) for v in (x-2,y-2,x+2,y+2)),fill=color)
     elif key=="characters":
         ellipse((6,2.5,12,8.5));line([(3.5,15),(3.5,13),(6.5,10),(11.5,10),(14.5,13),(14.5,15)])
     elif key=="perks":
@@ -135,7 +139,7 @@ class Workspace:
         page.pack(fill="both",expand=True)
         self.active=key
         for k,(b,title) in self.nav.items():
-            active_nav=k==key or (key=="timeline" and k=="history")
+            active_nav=k==key or (key=="timeline" and k=="history") or (key=="heatmap" and k=="statistics")
             b.configure(style="NavActive.TButton" if active_nav else "Nav.TButton",image=self.icons[k][int(active_nav)])
         page.lift()
         self.root.update_idletasks()

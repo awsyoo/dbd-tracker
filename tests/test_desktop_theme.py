@@ -18,6 +18,37 @@ def contrast(a,b):
     return (max(luminance(a),luminance(b))+.05)/(min(luminance(a),luminance(b))+.05)
 
 class ThemeTests(unittest.TestCase):
+    def test_taskbar_identity_and_icon(self):
+        import ctypes
+        from types import SimpleNamespace
+        set_id=Mock(return_value=0)
+        with patch.object(sys,"platform","win32"), patch.object(ctypes,"windll",SimpleNamespace(shell32=SimpleNamespace(SetCurrentProcessExplicitAppUserModelID=set_id)),create=True):
+            theme.set_app_identity()
+        set_id.assert_called_once_with(theme.APP_USER_MODEL_ID)
+        window=Mock();icon=object()
+        theme.set_app_icon(window,icon,"logo.ico")
+        window.iconphoto.assert_called_once_with(True,icon)
+        from unittest.mock import call
+        self.assertEqual(window.iconbitmap.call_args_list,[call(default="logo.ico"),call("logo.ico")])
+
+    def test_native_frame_rounding_and_caption(self):
+        import ctypes
+        from types import SimpleNamespace
+        calls=[]
+        def set_attribute(hwnd,key,data,size):
+            calls.append((hwnd,key,ctypes.cast(data,ctypes.POINTER(ctypes.c_uint32)).contents.value))
+            return 0
+        user32=SimpleNamespace(GetAncestor=Mock(return_value=100))
+        dll=SimpleNamespace(user32=user32,dwmapi=SimpleNamespace(DwmSetWindowAttribute=Mock(side_effect=set_attribute)))
+        window=Mock();window.winfo_id.return_value=5
+        with patch.object(sys,"platform","win32"),patch.object(ctypes,"windll",dll,create=True),patch.object(theme,"_high_contrast",return_value=False):
+            theme.dark_titlebar(window,hide_caption=True)
+        self.assertEqual(calls,[(100,20,1),(100,33,2),(100,35,theme._colorref(theme.BG)),(100,36,theme._colorref(theme.BG))])
+        calls.clear()
+        with patch.object(sys,"platform","win32"),patch.object(ctypes,"windll",dll,create=True),patch.object(theme,"_high_contrast",return_value=True):
+            theme.dark_titlebar(window,hide_caption=True)
+        self.assertEqual(calls,[(100,20,1),(100,33,2)])
+
     def test_important_text_contrast(self):
         pairs=[(theme.TEXT,theme.BG),(theme.MUTED,theme.BG),
                (theme.TEXT,theme.FIELD),(theme.MUTED,theme.SURFACE),
@@ -50,6 +81,7 @@ class ThemeTests(unittest.TestCase):
                     root.report_callback_exception=lambda *exc:errors.append(exc)
                     root.update()
                     self.assertEqual(root.cget("bg"),theme.BG)
+                    self.assertEqual(root.title(),"DBD Tracker")
                     button=next(w for w in walk(root) if isinstance(w,ttk.Button) and w.cget("text")==L("Тестовый матч"))
                     button.invoke()
                     root.update()

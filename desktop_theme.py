@@ -29,8 +29,53 @@ WARNING = {
     "uncertain": (UNCERTAIN_BG, UNCERTAIN_BORDER, UNCERTAIN_TEXT),
 }
 
-def dark_titlebar(window):
-    """Use the Windows dark title bar when supported; retain native chrome."""
+APP_USER_MODEL_ID = "DBDTracker.Desktop"
+
+def set_app_identity():
+    """Give the running Windows application its own taskbar group, not Python's."""
+    import ctypes
+    import sys
+    if sys.platform != "win32":
+        return
+    try:
+        set_id = ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID
+        set_id.argtypes = [ctypes.c_wchar_p]
+        set_id.restype = ctypes.c_long
+        set_id(APP_USER_MODEL_ID)
+    except (AttributeError, OSError):
+        pass
+
+def set_app_icon(window, image, ico_path):
+    """Set both the explicit window icon and the default for future dialogs."""
+    import tkinter as tk
+    window.iconphoto(True, image)
+    try:
+        window.iconbitmap(default=str(ico_path))
+        window.iconbitmap(str(ico_path))
+    except tk.TclError:
+        # Non-Windows Tk and older builds still have the PNG icon.
+        pass
+
+def _colorref(value):
+    r,g,b = (int(value[i:i+2],16) for i in (1,3,5))
+    return r | (g << 8) | (b << 16)
+
+def _high_contrast(user32):
+    import ctypes
+    from ctypes import wintypes
+    class HighContrast(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.UINT), ("dwFlags", wintypes.DWORD),
+                    ("lpszDefaultScheme", wintypes.LPWSTR)]
+    settings = HighContrast()
+    settings.cbSize = ctypes.sizeof(settings)
+    query = user32.SystemParametersInfoW
+    query.argtypes = [wintypes.UINT, wintypes.UINT, ctypes.c_void_p, wintypes.UINT]
+    query.restype = wintypes.BOOL
+    # Preserve the accessible system caption if the query itself fails.
+    return not query(0x0042, settings.cbSize, ctypes.byref(settings), 0) or bool(settings.dwFlags & 1)
+
+def dark_titlebar(window, *, hide_caption=False):
+    """Style the native frame; keep resizing, system buttons and Windows Snap."""
     import ctypes
     import sys
     if sys.platform != "win32":
@@ -38,14 +83,27 @@ def dark_titlebar(window):
     try:
         window.update_idletasks()
         from ctypes import wintypes
-        get_parent = ctypes.windll.user32.GetParent
-        get_parent.argtypes = [wintypes.HWND]
-        get_parent.restype = wintypes.HWND
-        hwnd = get_parent(window.winfo_id()) or window.winfo_id()
-        enabled = ctypes.c_int(1)
-        dwm = ctypes.windll.dwmapi
-        if dwm.DwmSetWindowAttribute(ctypes.c_void_p(hwnd), 20, ctypes.byref(enabled), ctypes.sizeof(enabled)):
-            dwm.DwmSetWindowAttribute(ctypes.c_void_p(hwnd), 19, ctypes.byref(enabled), ctypes.sizeof(enabled))
+        user32 = ctypes.windll.user32
+        get_ancestor = user32.GetAncestor
+        get_ancestor.argtypes = [wintypes.HWND, wintypes.UINT]
+        get_ancestor.restype = wintypes.HWND
+        hwnd = get_ancestor(window.winfo_id(), 2) or window.winfo_id()
+        set_attribute = ctypes.windll.dwmapi.DwmSetWindowAttribute
+        set_attribute.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
+        set_attribute.restype = ctypes.c_long
+        def attribute(key, value):
+            data = ctypes.c_uint32(value)
+            return set_attribute(hwnd, key, ctypes.byref(data), ctypes.sizeof(data)) == 0
+        if not attribute(20, 1):
+            attribute(19, 1)
+        # Windows 11 DWM draws native rounded corners only when appropriate.
+        attribute(33, 2)
+        if hide_caption and not _high_contrast(user32):
+            color = _colorref(BG)
+            # Keep the actual window title for taskbar/Alt+Tab/accessibility.
+            # If unsupported, keep the normal native title and controls.
+            if attribute(35, color):
+                attribute(36, color)
     except (AttributeError, OSError):
         pass
 

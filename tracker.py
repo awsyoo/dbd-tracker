@@ -26,7 +26,7 @@ from localization import EN, language_of, translate
 import desktop_theme as theme
 from scripts.update_app import latest_release, validate_checkout
 
-VERSION = "0.9.6"
+VERSION = "0.9.10"
 ROOT = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
 
 def choose_home(root=ROOT):
@@ -45,7 +45,7 @@ APP_HOME = choose_home()
 DATA = APP_HOME / "data"
 CONFIG = APP_HOME / "config.json"
 DEFAULT_CONFIG = {"my_nickname": "", "spreadsheet_id": "", "service_account_file": "",
-                  "auto_review_min_confidence": 0.80, "language": "en", "auto_check_updates": True, "auto_sync_google": False, "timeline_enabled": True}
+                  "auto_review_min_confidence": 0.80, "language": "en", "auto_check_updates": True, "auto_sync_google": False, "timeline_enabled": False}
 
 # Perk names are identifiers only; source: DBD Toolbox, patch 10.3.2b (2026-12-19).
 # No game images, descriptions, or match data are bundled.
@@ -462,7 +462,7 @@ def config(path=None, require_nick=True):
     cfg["language"]=language_of(cfg)
     cfg["auto_check_updates"]=cfg.get("auto_check_updates") is not False
     cfg["auto_sync_google"]=cfg.get("auto_sync_google") is True
-    cfg["timeline_enabled"]=cfg.get("timeline_enabled") is not False
+    cfg["timeline_enabled"]=cfg.get("timeline_enabled") is True
     if require_nick and not cfg["my_nickname"]:
         raise ValueError("Сначала запусти трекер и укажи свой ник.")
     return cfg
@@ -479,7 +479,7 @@ def validate_settings(cfg, home=None):
     out["language"]=language_of(out)
     out["auto_check_updates"]=out.get("auto_check_updates") is not False
     out["auto_sync_google"]=out.get("auto_sync_google") is True
-    out["timeline_enabled"]=out.get("timeline_enabled") is not False
+    out["timeline_enabled"]=out.get("timeline_enabled") is True
     nick = out.get("my_nickname", "").strip()
     if not nick:
         raise ValueError("Укажи свой ник из итоговой таблицы игры.")
@@ -535,8 +535,8 @@ def settings_dialog(parent,cfg):
     ttk.Combobox(frame,textvariable=lang,values=("English","Русский"),state="readonly",width=16).grid(row=10,column=1,sticky="e")
     ttk.Checkbutton(frame,text=L("Автоматически проверять обновления"),variable=auto_update).grid(row=11,column=0,columnspan=2,sticky="w",pady=6)
     ttk.Checkbutton(frame,text=L("Автоматически синхронизировать Google Sheets"),variable=auto_sync).grid(row=12,column=0,columnspan=2,sticky="w",pady=3)
-    timeline_enabled=tk.BooleanVar(master=win,value=cfg.get("timeline_enabled",True))
-    ttk.Checkbutton(frame,text="Записывать хронологию матча (экспериментально)" if language_of(cfg)=="ru" else "Record match timeline (experimental)",variable=timeline_enabled).grid(row=13,column=0,columnspan=2,sticky="w",pady=3)
+    timeline_enabled=tk.BooleanVar(master=win,value=cfg.get("timeline_enabled",False))
+    ttk.Checkbutton(frame,text="Записывать хронологию (нагружает процессор)" if language_of(cfg)=="ru" else "Record timeline (CPU intensive)",variable=timeline_enabled).grid(row=13,column=0,columnspan=2,sticky="w",pady=3)
     answer=[]
     def commit(event=None):
         try:
@@ -1803,6 +1803,7 @@ class Encounter:
     status: str
     slot: int
     perks_json: str = "[]"
+    identity: str = ""  # Explicit local evidence, never inferred from a character or perk.
 
     @property
     def named(self):
@@ -1918,6 +1919,15 @@ class Store:
             CREATE TABLE IF NOT EXISTS match_capture_aliases(
               fingerprint TEXT PRIMARY KEY, match_id INTEGER NOT NULL REFERENCES matches(id)
             );
+            CREATE TABLE IF NOT EXISTS player_identity_labels(
+              match_id INTEGER NOT NULL REFERENCES matches(id), slot INTEGER NOT NULL,
+              nickname_key TEXT NOT NULL, label TEXT NOT NULL,
+              PRIMARY KEY(match_id,slot)
+            );
+            CREATE TABLE IF NOT EXISTS player_twitch_candidates(
+              nickname_key TEXT NOT NULL, login TEXT NOT NULL, checked_at REAL NOT NULL,
+              PRIMARY KEY(nickname_key,login)
+            );
             CREATE TABLE IF NOT EXISTS deleted_matches(
               id INTEGER PRIMARY KEY, played_at TEXT NOT NULL
             );
@@ -1942,7 +1952,11 @@ class Store:
                 FROM encounters e JOIN matches m ON m.id=e.match_id
                 WHERE e.status='player' AND e.nickname_key IN ({marks})
                 GROUP BY e.nickname_key""",values).fetchall())
-        return {name:counts.get(key,0) for name,key in keys.items()}
+            ambiguous={r[0] for r in db.execute(f"""SELECT nickname_key FROM encounters
+                WHERE status='player' AND nickname_key IN ({marks})
+                GROUP BY nickname_key,match_id HAVING COUNT(*)>1
+                UNION SELECT nickname_key FROM player_identity_labels WHERE nickname_key IN ({marks})""",values+values)}
+        return {name:None if key in ambiguous else counts.get(key,0) for name,key in keys.items()}
 
     @staticmethod
     def legacy_alias_fingerprint(db, rows, own, fingerprint):
@@ -1968,7 +1982,7 @@ class Store:
                 return old_fp
         return fingerprint
 
-    def add(self, rows, my_nick, timeline_id=None):
+    def add(self, rows, my_nick, timeline_id=None, *, played_at=None):
         rows,own=normalize_submission(rows,my_nick)
         survivors=[r for r in rows if r.role=="survivor"]
         result_data=match_result(rows,own)
@@ -1981,7 +1995,7 @@ class Store:
             if alias:fingerprint=alias[0]
             else:fingerprint=self.legacy_alias_fingerprint(db,rows,own,fingerprint)
             next_id=db.execute("SELECT MAX(value)+1 FROM (SELECT COALESCE(MAX(id),0) AS value FROM matches UNION ALL SELECT COALESCE(MAX(id),0) FROM deleted_matches)").fetchone()[0]
-            result=db.execute("""INSERT OR IGNORE INTO matches(id,fingerprint,played_at,my_role,my_character,my_score,anonymous_count,bot_count,skipped_count,my_outcome,dead_count,escape_count,left_count,outcome_count,my_perks,my_slot) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",(next_id,fingerprint,datetime.now().astimezone().isoformat(timespec="seconds"),*match_values(rows,own,result_data)))
+            result=db.execute("""INSERT OR IGNORE INTO matches(id,fingerprint,played_at,my_role,my_character,my_score,anonymous_count,bot_count,skipped_count,my_outcome,dead_count,escape_count,left_count,outcome_count,my_perks,my_slot) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",(next_id,fingerprint,played_at or datetime.now().astimezone().isoformat(timespec="seconds"),*match_values(rows,own,result_data)))
             if not result.rowcount:
                 mid,old_known,old_role,old_my_perks,edited=db.execute("SELECT id,outcome_count,my_role,my_perks,manually_edited FROM matches WHERE fingerprint=?",(fingerprint,)).fetchone()
                 if edited:return False
@@ -1989,7 +2003,11 @@ class Store:
                     db.execute("UPDATE matches SET my_outcome=CASE WHEN ?='unknown' THEN my_outcome ELSE ? END,dead_count=?,escape_count=?,left_count=?,outcome_count=? WHERE id=?",(result_data[0],result_data[0],*result_data[1:],mid))
                     for r in survivors:
                         if r.outcome!="unknown" and r.status=="player":
-                            db.execute("UPDATE encounters SET outcome=? WHERE match_id=? AND nickname_key=? AND character=? AND status='player'",(r.outcome,mid,text_key(r.nickname),r.character))
+                            key=text_key(r.nickname)
+                            if sum(text_key(x.nickname)==key and x.character==r.character for x in survivors if x.status=="player")!=1:continue
+                            seats=db.execute("SELECT slot FROM encounters WHERE match_id=? AND nickname_key=? AND character=? AND status='player'",(mid,key,r.character)).fetchall()
+                            if len(seats)==1:
+                                db.execute("UPDATE encounters SET outcome=? WHERE match_id=? AND slot=?",(r.outcome,mid,seats[0][0]))
                 # Recapturing a legacy scoreboard can fill its missing seats.
                 # Require the same own role and compatible saved seat identities.
                 # Preserve previous corrected visible nicknames.
@@ -2043,11 +2061,53 @@ class Store:
         """One consistent read snapshot containing only named encounters."""
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("BEGIN")
-            entries=[Encounter(*r) for r in db.execute("""SELECT m.played_at,e.nickname,e.character,e.role,e.relation,m.my_role,m.my_character,e.score,m.id,e.outcome,e.status,e.slot,e.perks
+            entries=[Encounter(*r) for r in db.execute("""SELECT m.played_at,e.nickname,e.character,e.role,e.relation,m.my_role,m.my_character,e.score,m.id,e.outcome,e.status,e.slot,e.perks,COALESCE(i.label,'')
                 FROM encounters e JOIN matches m ON m.id=e.match_id
+                LEFT JOIN player_identity_labels i ON i.match_id=e.match_id AND i.slot=e.slot AND i.nickname_key=e.nickname_key
                 WHERE e.status='player' AND trim(e.nickname)<>'' ORDER BY m.id DESC,e.slot""")]
             matches={m.id:m for m in (MatchData(*r) for r in db.execute(f"SELECT {MATCH_COLUMNS} FROM matches"))}
         return entries,matches
+
+    def set_player_identity(self, match_id, slot, nickname, label):
+        """Assign an explicit local label to one encounter; no account ID guessing."""
+        label=" ".join(label.split())[:80]
+        key=text_key(nickname)
+        with closing(sqlite3.connect(self.path)) as db,db:
+            db.execute("BEGIN IMMEDIATE")
+            if not db.execute("SELECT 1 FROM encounters WHERE match_id=? AND slot=? AND nickname_key=? AND status='player'",(match_id,slot,key)).fetchone():
+                raise ValueError("Встреча больше не существует.")
+            if label:
+                others=db.execute("SELECT label FROM player_identity_labels WHERE match_id=? AND nickname_key=? AND slot<>?",(match_id,key,slot))
+                if any(text_key(x[0])==text_key(label) for x in others):
+                    raise ValueError("Два участника одного матча не могут быть одним игроком.")
+                db.execute("INSERT OR REPLACE INTO player_identity_labels VALUES(?,?,?,?)",(match_id,slot,key,label))
+            else:
+                db.execute("DELETE FROM player_identity_labels WHERE match_id=? AND slot=?",(match_id,slot))
+
+    def remember_twitch(self, values):
+        """Keep only positive nickname candidates for actually recorded players."""
+        from twitch_api import LOGIN,candidates
+        with closing(sqlite3.connect(self.path)) as db,db:
+            for name,(login,checked) in values.items():
+                if not LOGIN.fullmatch(login) or login not in candidates(name):continue
+                key=text_key(name)
+                db.execute("""INSERT INTO player_twitch_candidates(nickname_key,login,checked_at)
+                    SELECT ?,?,? WHERE EXISTS(SELECT 1 FROM encounters WHERE nickname_key=? AND status='player')
+                    ON CONFLICT(nickname_key,login) DO UPDATE SET checked_at=MAX(checked_at,excluded.checked_at)""",
+                    (key,login,checked,key))
+
+    def player_twitch(self, nickname):
+        with closing(sqlite3.connect(self.path)) as db:
+            return db.execute("SELECT login,checked_at FROM player_twitch_candidates WHERE nickname_key=? ORDER BY checked_at DESC,login",(text_key(nickname),)).fetchall()
+
+    @staticmethod
+    def _prune_player_metadata(db):
+        db.execute("""DELETE FROM player_identity_labels WHERE NOT EXISTS(
+            SELECT 1 FROM encounters e WHERE e.match_id=player_identity_labels.match_id
+            AND e.slot=player_identity_labels.slot AND e.nickname_key=player_identity_labels.nickname_key
+            AND e.status='player')""")
+        db.execute("""DELETE FROM player_twitch_candidates WHERE NOT EXISTS(
+            SELECT 1 FROM encounters e WHERE e.nickname_key=player_twitch_candidates.nickname_key AND e.status='player')""")
 
     def perk_observations(self):
         """Read all participant builds in a single snapshot, including anonymous seats."""
@@ -2135,6 +2195,7 @@ class Store:
                        (*match_values(rows,own,result),match_id))
             db.execute("DELETE FROM encounters WHERE match_id=?",(match_id,))
             db.executemany(ENCOUNTER_INSERT,[encounter_values(match_id,r,own) for r in rows if r.status!="self"])
+            self._prune_player_metadata(db)
 
     def delete_match(self, match_id):
         with closing(sqlite3.connect(self.path)) as db, db:
@@ -2147,6 +2208,7 @@ class Store:
             db.execute("INSERT INTO deleted_matches(id,played_at) VALUES(?,?)",(match_id,played[0]))
             db.execute("DELETE FROM match_capture_aliases WHERE match_id=?",(match_id,))
             db.execute("DELETE FROM encounters WHERE match_id=?",(match_id,))
+            self._prune_player_metadata(db)
             db.execute("DELETE FROM matches WHERE id=?",(match_id,))
 
     def deleted_match_dates(self):
@@ -2722,18 +2784,18 @@ def run_gui(cfg, store, *, preview_driver=None):
         ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
     except Exception:
         pass
+    theme.set_app_identity()
     root=tk.Tk()
+    root.title("DBD Tracker")
     theme.apply_theme(root)
     L=lambda text:translate(language_of(cfg),text)
-    logo=ImageTk.PhotoImage(Image.open(ROOT/"assets"/"logo.png").resize((48,48)),master=root)
-    root.iconphoto(True,logo)
-    try:root.iconbitmap(default=str(ROOT/"assets"/"logo.ico"))
-    except tk.TclError:pass
+    logo=ImageTk.PhotoImage(Image.open(ROOT/"assets"/"logo.png"),master=root)
+    theme.set_app_icon(root,logo,ROOT/"assets"/"logo.ico")
     root._logo=logo
     root.geometry(f"{min(1260,root.winfo_screenwidth()-40)}x{min(800,root.winfo_screenheight()-80)}")
-    root.title(f"DBD Tracker {VERSION}")
     root.minsize(min(1000,root.winfo_screenwidth()-50),min(630,root.winfo_screenheight()-90))
     root.resizable(True,True)
+    theme.dark_titlebar(root,hide_caption=True)
     if not cfg.get("my_nickname"):
         root.withdraw()
         first=settings_dialog(root,cfg)
@@ -2747,7 +2809,9 @@ def run_gui(cfg, store, *, preview_driver=None):
     stop=threading.Event()
     reader=None
     stats_window=None
+    heatmap_window=None
     players_window=None
+    graph_window=None
     perk_window=None
     characters_window=None
     overview_window=None
@@ -2771,26 +2835,34 @@ def run_gui(cfg, store, *, preview_driver=None):
     timers=TimerController(root,DATA,lambda:find_game_window(require_foreground=True),busy.is_set)
     from lobby_streamers import StreamerController
     from streamer_view import open_streamers
-    streamers=StreamerController(root,DATA,lambda:find_game_window(require_foreground=True),busy.is_set,CHARACTERS,lambda:cfg.get("my_nickname",""),store.encounter_counts)
+    streamers=StreamerController(root,DATA,lambda:find_game_window(require_foreground=True),busy.is_set,CHARACTERS,lambda:cfg.get("my_nickname",""),store.encounter_counts,store.remember_twitch)
     from timeline_capture import TimelineController
     try:
-        timeline=TimelineController(root,store.path,DATA/"overlays"/"models",lambda:find_game_window(require_foreground=True),busy.is_set,lambda:cfg.get("timeline_enabled",True),lambda:list(timers.settings.profiles.values()),lambda:overlay.settings.game_language)
+        timeline=TimelineController(root,store.path,DATA/"overlays"/"models",lambda:find_game_window(require_foreground=True),busy.is_set,lambda:cfg.get("timeline_enabled",False),lambda:list(timers.settings.profiles.values()),lambda:overlay.settings.game_language)
     except Exception:
         shutdown_gui(root,stop,(overlay,timers,streamers))
         raise
     live_timeline_window=None
     timeline_page=None
+    def toggle_timeline(enabled):
+        updated={**cfg,"timeline_enabled":bool(enabled)}
+        try:save_config(updated)
+        except OSError as exc:
+            messagebox.showerror("DBD Tracker",str(exc),parent=root);return
+        cfg.update(updated);timeline.sync_enabled()
     def open_live_timeline_window():
         nonlocal live_timeline_window
         if live_timeline_window is None or not live_timeline_window.winfo_exists():
             from live_timeline_view import open_live_timeline
-            live_timeline_window=open_live_timeline(workspace.content,timeline,language_of(cfg),embedded=True)
+            live_timeline_window=open_live_timeline(workspace.content,timeline,language_of(cfg),embedded=True,set_enabled=toggle_timeline)
         workspace.show("live_timeline",live_timeline_window)
-    def show_history_timeline(mid):
+    def show_history_timeline(mid,from_players=False):
         nonlocal timeline_page
         if timeline_page is not None and timeline_page.winfo_exists():timeline_page.destroy()
         from timeline_view import open_timeline
-        timeline_page=open_timeline(workspace.content,mid,timeline.store.load(mid),language_of(cfg),embedded=True,on_back=open_history)
+        timeline_page=open_timeline(workspace.content,mid,timeline.store.load(mid),language_of(cfg),embedded=True,
+            on_back=open_players_window if from_players else open_history,
+            back_label=("← Игроки" if language_of(cfg)=="ru" else "← Players") if from_players else None)
         workspace.show("timeline",timeline_page)
     root._timeline=timeline
     root._streamers=streamers
@@ -2834,6 +2906,8 @@ def run_gui(cfg, store, *, preview_driver=None):
             changed=settings_dialog(root,cfg)
             if changed:
                 cfg.clear();cfg.update(changed)
+                timeline.sync_enabled()
+                if live_timeline_window is not None and live_timeline_window.winfo_exists():live_timeline_window.refresh_live()
                 reader=None
                 workspace.relocalize()
                 ref_status.set(ref_text())
@@ -2842,7 +2916,9 @@ def run_gui(cfg, store, *, preview_driver=None):
             busy.clear()
         if old_language!=language_of(cfg):
             if stats_window is not None and stats_window.winfo_exists():stats_window.destroy()
+            if heatmap_window is not None and heatmap_window.winfo_exists():heatmap_window.destroy()
             if players_window is not None and players_window.winfo_exists():players_window.destroy()
+            if graph_window is not None and graph_window.winfo_exists():graph_window.destroy()
             if perk_window is not None and perk_window.winfo_exists():perk_window.destroy()
             if characters_window is not None and characters_window.winfo_exists():characters_window.destroy()
             if overview_window is not None and overview_window.winfo_exists():overview_window.destroy()
@@ -2885,13 +2961,25 @@ def run_gui(cfg, store, *, preview_driver=None):
         if stats_window is not None and stats_window.winfo_exists():
             try:stats_window.refresh_stats()
             except (sqlite3.Error,tk.TclError):pass
+        if heatmap_window is not None and heatmap_window.winfo_exists():
+            try:heatmap_window.refresh_heatmap()
+            except (sqlite3.Error,tk.TclError):pass
+    def open_heatmap_window():
+        nonlocal heatmap_window
+        lang=language_of(cfg)
+        if heatmap_window is None or not heatmap_window.winfo_exists():
+            from activity_heatmap_view import open_heatmap
+            heatmap_window=open_heatmap(workspace.content,store.list_matches,lang,canonical_character,
+                                        lambda c:character_display_name(c,lang),open_personal_stats)
+        else:heatmap_window.refresh_heatmap()
+        workspace.show("heatmap",heatmap_window)
     def open_personal_stats():
         nonlocal stats_window
         if stats_window is not None and stats_window.winfo_exists():
             refresh_personal_stats();workspace.show("statistics",stats_window);return
         from statistics_view import open_dashboard
         try:
-            stats_window=open_dashboard(workspace.content,store.list_matches,language_of(cfg),embedded=True)
+            stats_window=open_dashboard(workspace.content,store.list_matches,language_of(cfg),embedded=True,open_heatmap=open_heatmap_window)
             workspace.show("statistics",stats_window)
         except (sqlite3.Error,tk.TclError) as exc:
             messagebox.showerror("DBD Tracker",L("Не удалось открыть статистику: ")+str(exc),parent=root)
@@ -2899,6 +2987,7 @@ def run_gui(cfg, store, *, preview_driver=None):
         if players_window is not None and players_window.winfo_exists():
             try:players_window.refresh_players()
             except (sqlite3.Error,tk.TclError):pass
+        if graph_window is not None and graph_window.winfo_exists():graph_window.refresh_graph()
     def edit_player_match(mid,parent):
         if busy.is_set():
             messagebox.showinfo("DBD Tracker",L("Дождись завершения текущей операции."),parent=parent);return
@@ -2924,17 +3013,38 @@ def run_gui(cfg, store, *, preview_driver=None):
     def open_players_window():
         nonlocal players_window
         if players_window is not None and players_window.winfo_exists():
-            refresh_players();workspace.show("players",players_window);return
+            players_window.refresh_players();workspace.show("players",players_window);return
         from players_view import open_players
         lang=language_of(cfg)
         def player_perks(e):
             values=decode_perks(e.perks_json,e.role)
             return [L("Не записан")]*4 if not values else [L("Не распознан") if v is None else L("Нет перка") if v=="" else perk_display_name(v,lang) for v in values]
         try:
-            players_window=open_players(workspace.content,store.player_history,lang,lambda v:character_display_name(v,lang),local_datetime,player_perks,edit_player_match,embedded=True)
+            players_window=open_players(workspace.content,store.player_history,lang,lambda v:character_display_name(v,lang),local_datetime,player_perks,edit_player_match,embedded=True,
+                decode=decode_perks,perk_name=lambda n:perk_display_name(n,lang),
+                twitch=store.player_twitch,set_identity=assign_player_identity,open_graph=open_graph_window,
+                open_history=lambda mid:open_history(mid),open_timeline=lambda mid:show_history_timeline(mid,True))
             workspace.show("players",players_window)
         except (sqlite3.Error,tk.TclError) as exc:
             messagebox.showerror("DBD Tracker",L("Не удалось открыть игроков: ")+str(exc),parent=root)
+    def assign_player_identity(mid,slot,nick,label):
+        store.set_player_identity(mid,slot,nick,label)
+        if graph_window is not None and graph_window.winfo_exists():graph_window.refresh_graph()
+    def open_player_key(key):
+        open_players_window()
+        if players_window is not None and players_window.winfo_exists():players_window.open_player(key)
+    def open_graph_window(key=None):
+        nonlocal graph_window
+        if graph_window is None or not graph_window.winfo_exists():
+            from encounter_graph_view import open_graph
+            graph_window=open_graph(workspace.content,store.player_history,language_of(cfg),local_datetime,
+                                    open_player_key,lambda mid:open_history(mid))
+        workspace.show("graph",graph_window)
+        if key is not None:graph_window.focus_player(key)
+    def open_player_encounter(mid,slot):
+        open_players_window()
+        if players_window is not None and players_window.winfo_exists():
+            players_window.open_encounter(mid,slot)
     def refresh_perk_analysis():
         if perk_window is not None and perk_window.winfo_exists():
             try:perk_window.refresh_perks()
@@ -3021,10 +3131,12 @@ def run_gui(cfg, store, *, preview_driver=None):
         finally:
             busy.clear()
         return False
-    def save_worker(rows, learning=(), timeline_id=None):
+    def save_worker(rows, learning=(), timeline_id=None, played_at=None):
         try:
             rows,own=normalize_submission(rows,cfg["my_nickname"])
-            added=store.add(rows,cfg["my_nickname"],timeline_id)
+            added=store.add(rows,cfg["my_nickname"],timeline_id,played_at=played_at)
+            try:store.remember_twitch(streamers.recent_candidates())
+            except (sqlite3.Error,ValueError):pass  # Optional metadata never blocks a match.
             named=sum(r.status=="player" for r in rows)
             participants=sum(r.status!="self" for r in rows)
             refs=reader.references if reader else PerkReferences()
@@ -3050,7 +3162,8 @@ def run_gui(cfg, store, *, preview_driver=None):
             events.put(("complete",L("Ошибка сохранения: ")+L(str(exc)),False))
     def start_save(rows,learning=(),timeline_id=None):
         status.set(L("Сохранение..."))
-        threading.Thread(target=save_worker,args=(rows,learning,timeline_id),daemon=True).start()
+        saved_at=datetime.now().astimezone().isoformat(timespec="seconds")
+        threading.Thread(target=save_worker,args=(rows,learning,timeline_id,saved_at),daemon=True).start()
     def review(image, rows, *, demo=False, history=None, timeline_id=None):
         editing_history=history is not None
         text_only=demo or editing_history
@@ -3308,10 +3421,12 @@ def run_gui(cfg, store, *, preview_driver=None):
             review(None,demo_match(cfg["my_nickname"]),demo=True)
         except Exception as exc:
             finish(L("Ошибка открытия тестового матча: ")+str(exc),False)
-    def open_history():
+    def open_history(preferred=None):
         nonlocal history_window
         if history_window is not None and history_window.winfo_exists():
-            refresh_history();workspace.show("history",history_window);return
+            if preferred is None:refresh_history()
+            else:history_window.focus_match(preferred)
+            workspace.show("history",history_window);return
         win=theme.page_window(workspace.content,L("DBD Tracker · История матчей"),(1040,680),(740,430),True)
         layout=ttk.Frame(win,padding=20);layout.pack(fill="both",expand=True)
         header=ttk.Frame(layout);header.pack(fill="x")
@@ -3356,7 +3471,7 @@ def run_gui(cfg, store, *, preview_driver=None):
             return int(sel[0]) if sel else None
         def enable_actions(event=None):
             setting="normal" if selection() is not None else "disabled"
-            edit_button.configure(state=setting);delete_button.configure(state=setting);timeline_button.configure(state=setting)
+            edit_button.configure(state=setting);delete_button.configure(state=setting);timeline_button.configure(state=setting);player_button.configure(state=setting)
         def render(preferred=None):
             previous=selection() if preferred is None else preferred
             total=len(state["matches"])
@@ -3429,11 +3544,36 @@ def run_gui(cfg, store, *, preview_driver=None):
                 show_history_timeline(mid)
         timeline_button=ttk.Button(foot,text="Хронология" if language_of(cfg)=="ru" else "Timeline",command=show_timeline);timeline_button.pack(side="right",padx=(0,10))
         delete_button=ttk.Button(foot,text=L("Удалить матч"),command=delete);delete_button.pack(side="right",padx=(0,10))
+        player_button=ttk.Menubutton(foot,text="Игроки матча" if language_of(cfg)=="ru" else "Match players")
+        player_menu=tk.Menu(player_button,tearoff=False)
+        def fill_players():
+            player_menu.delete(0,"end")
+            mid=selection()
+            if mid is None:return
+            try:_,rows=store.load_match(mid,cfg["my_nickname"])
+            except (ValueError,sqlite3.Error):return
+            for row in rows:
+                if row.status=="player" and row.nickname.strip():
+                    player_menu.add_command(label=f"{row.nickname} · {character_display_name(row.character,language_of(cfg))}",
+                        command=lambda slot=row.slot:open_player_encounter(mid,slot))
+            if player_menu.index("end") is None:
+                player_menu.add_command(label="Нет записанных игроков" if language_of(cfg)=="ru" else "No named players",state="disabled")
+        player_menu.configure(postcommand=fill_players);player_button.configure(menu=player_menu)
+        player_button.pack(side="right",padx=(0,10))
         tree.bind("<<TreeviewSelect>>",enable_actions)
         tree.bind("<Double-1>",lambda event:edit() if tree.identify_row(event.y) else None)
         tree.bind("<Return>",edit);tree.bind("<Delete>",delete)
+        def focus_match(mid):
+            chosen_role.set(role_options[""]);query.set("")
+            refresh(True)
+            index=next((i for i,m in enumerate(state["matches"]) if m.id==mid),None)
+            if index is not None:
+                state["page"]=index//page_size;render(mid)
         win.refresh_history=refresh
-        try:refresh()
+        win.focus_match=focus_match
+        try:
+            if preferred is None:refresh()
+            else:focus_match(preferred)
         except (sqlite3.Error,tk.TclError) as exc:
             win.destroy()
             messagebox.showerror("DBD Tracker",str(exc),parent=root);return
@@ -3445,10 +3585,12 @@ def run_gui(cfg, store, *, preview_driver=None):
     workspace.add_nav("statistics","Моя статистика",open_personal_stats,("statistics","stats"),"Ctrl+2")
     workspace.add_nav("history","История матчей",open_history,("history","matches"),"Ctrl+3")
     workspace.add_nav("players","Игроки",open_players_window,("players","ник"),"Ctrl+4")
+    workspace.add_nav("graph","Граф знакомств",open_graph_window,("graph","network","связи"),"Ctrl+9")
     workspace.add_nav("characters","Персонажи",open_characters_window,("characters","killer","survivor"),"Ctrl+5")
     workspace.add_nav("perks","Перки и билды",open_perk_window,("perks","builds"),"Ctrl+6")
     workspace.add_nav("overlays","Оверлеи",open_overlay_page,("overlays","maps","карты","час"),"Ctrl+7")
     workspace.add_nav("live_timeline","Журнал матча",open_live_timeline_window,("live timeline","diagnostics","хронология","журнал"),"Ctrl+8")
+    workspace.add_tool("heatmap","Тепловая карта",open_heatmap_window,("heatmap","игровые часы"),visible=False)
     workspace.add_tool("demo","Тестовый матч",open_demo,("demo","test"))
     workspace.add_tool("settings","Настройки",edit_settings,("settings","preferences"))
     workspace.add_tool("csv","Открыть CSV",lambda:os.startfile(str(DATA)),("export","csv"),visible=False)
@@ -3509,7 +3651,7 @@ def run_gui(cfg, store, *, preview_driver=None):
                 elif e[0]=="recognized":
                     rows=e[2]
                     timeline_id=None
-                    if len(rows)==5 and sum(bool(r.character) for r in rows)>=4:
+                    if cfg.get("timeline_enabled",False) and len(rows)==5 and sum(bool(r.character) for r in rows)>=4:
                         try:timeline_id=timeline.freeze()
                         except sqlite3.Error:pass
                     review(e[1],rows,timeline_id=timeline_id)
