@@ -16,6 +16,6 @@ assignees: ''
 
 **Additional information / Дополнительная информация**
 
-For recognition issues, include the game UI language, resolution and display mode if known.
+For recognition issues, include the game UI language, resolution, HUD scale and display mode if known. For performance issues, include the enabled modules, capture-rate profile and anonymized Diagnostics summary.
 
 **Privacy:** redact player nicknames and account details. Never attach Google credentials, private configuration, full match history or unredacted screenshots.

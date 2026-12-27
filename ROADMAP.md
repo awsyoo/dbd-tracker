@@ -8,7 +8,7 @@ Ideas agreed for future development. These are planned improvements, not promise
 - [x] Modern dark desktop interface matching the project branding (0.4.6).
 - [x] Unified workspace, persistent filters and searchable command menu (0.5.0).
 - [x] Play sessions derived from saved match timestamps, configurable gap and role-specific streaks (0.9.20).
-- [ ] Improve screenshot, nickname, outcome and perk recognition, with regression tests.
+- [ ] Continue improving screenshot, nickname, outcome and perk recognition; 0.9.23 adds layout and fine-contour checks.
 - [x] Browse, edit and delete saved matches from inside the application (0.4.7).
 - [x] Built-in personal dashboards and charts, without requiring Google Sheets (0.4.8).
 - [x] Character-specific performance and selection history in the desktop app (0.4.11).
@@ -17,7 +17,7 @@ Ideas agreed for future development. These are planned improvements, not promise
 
 - [ ] Simplify Google Sheets setup through an optional Google sign-in (OAuth), deferred while the app becomes the primary statistics interface.
 - [x] Player profiles, encounter history and repeat-player search (0.4.9).
-- [x] Expanded player cards, matchup graph, identity disambiguation and observed timeline metrics (0.9.8).
+- [x] Expanded player cards, matchup graph and identity disambiguation (0.9.8).
 - [x] Interactive encounter graph with time and connection-strength filters, search and shared-match navigation (0.9.9).
 - [x] Weekday/hour activity heatmap, based on scoreboard save timestamps and independent of optional timeline capture (0.9.10).
 - [x] Analyze perk and build usage and outcomes, with sample-size caveats (0.4.10).
@@ -25,6 +25,9 @@ Ideas agreed for future development. These are planned improvements, not promise
 - [x] Map-specific statistics independent of optional timeline capture (0.9.19).
 - [x] Live capture rates, process CPU and recognition performance diagnostics (0.9.19).
 - [x] First-run setup wizard and optional demo (0.9.19).
+- [x] Multi-select checkbox filters and searchable controls (0.9.21).
+- [x] Compact unhook timer visuals and preview (0.9.24).
+- [ ] Validate variable UI scales and HUD detection on a wider independent set of Windows gameplay captures.
 - [ ] Local OBS overlay for streaks and session statistics, with privacy controls.
 - [ ] Optional post-match generator and hook metadata; notes.
 - [x] Personal survival statistics against individual killer characters, including anonymous opponents (0.9.20).

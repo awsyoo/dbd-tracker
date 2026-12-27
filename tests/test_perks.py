@@ -222,7 +222,7 @@ class PerkImageTests(unittest.TestCase):
         refs=t.PerkReferences()
         shape=[("Resilience",.88),("Bond",.85),("Lithe",.80),("Déjà Vu",.79)]
         frame=[("Déjà Vu",.92),("Bond",.87),("Lithe",.84),("Resilience",.81),("Adrenaline",.79)]
-        with patch.object(refs,"model_rank",side_effect=[shape,frame]):
+        with patch.object(refs,"model_rank",side_effect=[shape,frame,[]]):
             _,ranked=refs.suggest(self.glyph(0),"survivor")
         self.assertEqual([n for n,_ in ranked],["Déjà Vu","Resilience","Bond","Lithe","Adrenaline"])
 
@@ -317,7 +317,7 @@ class PerkImageTests(unittest.TestCase):
     def test_expanded_models_cover_both_roles_and_shapes(self):
         refs=t.PerkReferences()
         expected={(role,name) for role,names in t.PERK_NAMES.items() for name in names}
-        for mode in ("shape","frame"):
+        for mode in ("shape","frame","detail"):
             self.assertEqual({(role,name) for m,role,name in refs.models if m==mode},expected)
         self.assertTrue(all(len(h)==t.PERK_MODEL_BITS//8 for values in refs.models.values() for h in values))
         self.assertEqual(refs.count(),len({(role,t.unified_perk_name(name)) for role,name in expected}))

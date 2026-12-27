@@ -251,6 +251,8 @@ EN = {
     "Выбери файл JSON сервисного аккаунта для Google Sheets.": "Select a Google Sheets service account JSON key.",
     "Выбранный JSON не является ключом сервисного аккаунта.": "The selected JSON is not a service account key.",
     "Выбери ZIP или папку с эталонными PNG.": "Choose a ZIP or folder containing reference PNGs.",
+    "Неподдерживаемый размер игрового окна.": "Unsupported game window size.",
+    "Не удалось определить расположение итоговой таблицы. Проверь масштаб интерфейса.": "Could not locate the scoreboard. Check the game UI scale.",
     "Не найден MATCH SCOREBOARD. Открой итоговую таблицу после завершения матча.": "MATCH SCOREBOARD not found. Open the post-match scoreboard.",
     "Выбери ключ сервисного аккаунта в настройках.": "Select a service account key in Settings.",
     "В целевой вкладке уже есть другие данные. Используй отдельную таблицу.": "The target sheet contains other data. Use a dedicated spreadsheet.",

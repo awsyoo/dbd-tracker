@@ -85,31 +85,46 @@ def chase_marker(image,history=None):
         heights.append(len(np.unique(ys)))
     long_arms=min(upper)>=35 or (max(upper)>=100 and min(lower)>=55 and max(positions)>=10)
     if history is not None:
-        # Two clear short/empty observations can release a stale obsession
-        # classification. Missing or occluded observations do not start a chase.
+        # Several short/empty observations can release a stale obsession
+        # classification without losing it during the arm animation. Missing or occluded observations do not start a chase.
         if long_arms:
             history["obsession"]=True;history["short_frames"]=0
         elif history.get("obsession"):
             history["short_frames"]=history.get("short_frames",0)+1
-            if history["short_frames"]>=2:history.clear()
+            if history["short_frames"]>=8:history.clear()
     obsession=long_arms or (history is not None and history.get("obsession",False))
     if obsession:
-        old=history.get("sides") if history is not None else None
-        previous=history.get("arm_luma") if history is not None else None
-        was_active=history.get("active",False) if history is not None else False
-        if history is not None:
-            history["sides"]=sides;history["arm_luma"]=min(brightness)
-        paired=long_arms and min(lower)>=35 and min(heights)>=10
+        # Compare the bright, narrow arm strokes on each side, rather than
+        # the entire portrait or the brightness of the static brackets.
+        # Relative thresholds make uniform exposure changes largely invariant.
+        motion_masks=[]
+        for l,st in ((low,mask),(low[:,::-1],mask[:,::-1])):
+            crop=l[5:90,3:42]
+            valid=st[5:90,3:42]
+            peak=float(np.percentile(crop[valid],80)) if valid.any() else 0.
+            motion_masks.append(valid & (crop>=max(median+22,peak*.72)))
+        old=history.get("motion_masks") if history is not None else None
+        paired=min(lower)>=35 and min(heights)>=10
         motion=old is not None and all(
-            np.logical_xor(a,b).sum()/max(1,np.logical_or(a,b).sum())>=.25
-            for a,b in zip(sides,old))
-        # Active obsession arms are much brighter on both sides. Motion alone
-        # occurs on scenery and the passive brackets, so cannot start a chase.
-        strong=min(brightness)>=150
-        brightened=previous is not None and min(brightness)>=max(150,previous*1.35)
-        active=bool(paired and strong and (motion or brightened or was_active))
-        if history is not None:history["active"]=active
-        return active
+            np.logical_xor(current,previous).sum()/max(1,np.logical_or(current,previous).sum())>=.16
+            for current,previous in zip(motion_masks,old))
+        # Two bilateral changes are required. A brightening alone, frozen
+        # frame or permanent white obsession brackets cannot start a chase.
+        if history is None:return False
+        history["motion_masks"]=motion_masks
+        now=history.get("at")
+        frame=history.get("frame",0)+1
+        history["frame"]=frame
+        stamp=now if now is not None else frame*.25
+        strong=min(brightness)>=max(150,median+35)
+        recent=[t for t in history.get("motion_times",[]) if 0<=stamp-t<=1.5]
+        if paired and strong and motion:recent.append(stamp)
+        if paired and not strong:recent=[]
+        history["motion_times"]=recent[-4:]
+        active=bool(paired and strong and (len(recent)>=2 or
+                    (history.get("active",False) and bool(recent))))
+        history["active"]=active if paired else history.get("active",False) and bool(recent)
+        return active if paired else None
     # Short arms stay near the outer border on at least one side, have
     # vertical extent, and contain pale strokes stronger than dim scenery.
     return bool(min(lower)>=30 and max(lower)>=40 and min(heights)>=10
@@ -238,19 +253,26 @@ def hud_objectives(crop,x,y,d,with_role=False,features=None,read_digit=True,alte
             # extra descriptor in the common generator/empty-HUD case.
             ha=score(glyph(hatch_x),"objective_icon_hatch") if ex>=.78 and ex-ge>=.035 else -1.
             candidates.append((max(ex,ge),ex,ge,ha,role))
-        return max(candidates,key=lambda q:q[0])
+        return candidates
     def identify(candidate):
         _,ex,ge,ha,role=candidate
         if ex>=.78 and ex-ge>=.035:return ("hatch" if ha>=.78 else "exit"),role
         if ge>=.77 and ge-ex>=.025:return "generator",role
         return None,None
-    primary=sample(crop)
-    obj,role=identify(primary)
+    def select(candidates):
+        # A high but internally ambiguous score must not suppress a lower,
+        # well-separated glyph in the other HUD layout. Conversely two
+        # similarly strong valid layouts are not enough to establish a role.
+        eligible=[q for q in candidates if identify(q)[0] is not None]
+        if len(eligible)==2 and abs(eligible[0][0]-eligible[1][0])<.025:
+            return max(candidates,key=lambda q:q[0]),(None,None),True
+        best=max(eligible or candidates,key=lambda q:q[0])
+        return best,identify(best),False
+    primary,(obj,role),ambiguous=select(sample(crop))
     # Rounding pixel edges has a disproportionately large effect on small
     # icons. Retry only an almost-matching objective, never a blank region.
-    if obj is None and alternate_crop is not None and d<85 and primary[0]>=.70:
-        secondary=sample(alternate_crop)
-        alternative,layout=identify(secondary)
+    if obj is None and not ambiguous and alternate_crop is not None and d<85 and primary[0]>=.70:
+        secondary,(alternative,layout),_=select(sample(alternate_crop))
         # Require the same most likely role AND broad icon class, and do
         # not infer absence of the hatch from a weak alternate exit sample.
         if layout==primary[-1] and ((alternative=="generator" and primary[2]>=primary[1]) or

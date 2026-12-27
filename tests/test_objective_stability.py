@@ -96,3 +96,56 @@ class ObjectiveStabilityTests(unittest.TestCase):
             self.assertIsNone(c.live_status(8)["objectives"])
             c.remember_objectives(Observation(4.4),{})
             self.assertIsNone(c.live_status(4.4)["objectives"])
+
+    def test_valid_layout_not_suppressed_by_ambiguous_higher_similarity(self):
+        crop=Mock(return_value=Image.new("RGB",(20,20)))
+        # Killer exit and generator are nearly identical, survivor generator wins.
+        with patch("timeline_hud.score_bank",side_effect=[.92,.91,.20,.88]):
+            self.assertEqual(hud_objectives(crop,100,100,55,True,read_digit=False),("generator",None,"survivor"))
+        with patch("timeline_hud.score_bank",side_effect=[.20,.91,.20,.90]):
+            self.assertEqual(hud_objectives(crop,100,100,55,True,read_digit=False),(None,None,None))
+
+    def test_role_conflict_cannot_change_counter_mid_match(self):
+        p=suggested_profile()
+        rect=(0,0,1280,720)
+        def capture(box):return Image.new("RGB",(max(1,round(box[2]-box[0])),max(1,round(box[3]-box[1]))))
+        history={("role",p):"killer"}
+        with patch("timeline_capture.classify_state",return_value=("free",.9)),patch("timeline_capture.hud_objectives",return_value=("generator",2,"survivor")),patch("timeline_capture.objective") as broad:
+            o,_,_=read_observation(1,rect,capture,Mock(),[p],True,False,False,False,False,chase_history=history)
+            self.assertIsNone(o.generators);self.assertEqual(history[("role",p)],"killer")
+            broad.assert_not_called()
+
+    def test_stale_activity_and_chase_candidates_do_not_confirm(self):
+        r=Recorder();r.begin(0)
+        states=("free",)*4
+        for t in (.1,.2):
+            r.observe(Observation(t,True,states))
+        r.observe(Observation(.3,True,states,chases=(True,None,None,None),activities=("repair",None,None,None)))
+        # Valid HUD samples continue, but the optional groups aren't sampled.
+        for t in (1,2,3):
+            r.observe(Observation(t,True,states,sampled=frozenset()))
+        r.observe(Observation(4,True,states,chases=(True,None,None,None),activities=("repair",None,None,None)))
+        self.assertNotIn("chase_start",[e.type for e in r.events])
+        self.assertNotIn("repair_start",[e.type for e in r.events])
+        r.observe(Observation(4.5,True,states,chases=(True,None,None,None),activities=("repair",None,None,None)))
+        self.assertIn("chase_start",[e.type for e in r.events])
+        self.assertIn("repair_start",[e.type for e in r.events])
+        # Three spaced negative observations still end a chase at 0.5 FPS.
+        for t in (6.5,8.5,10.5):
+            r.observe(Observation(t,True,states,chases=(False,None,None,None)))
+        self.assertIn("chase_end",[e.type for e in r.events])
+
+    def test_initial_role_guess_can_be_corrected_by_sustained_evidence(self):
+        p=suggested_profile()
+        rect=(0,0,1280,720)
+        def capture(box):return Image.new("RGB",(max(1,round(box[2]-box[0])),max(1,round(box[3]-box[1]))))
+        history={("role",p):"killer"}
+        with patch("timeline_capture.classify_state",return_value=("free",.9)),patch("timeline_capture.hud_objectives",return_value=("generator",2,"survivor")),patch("timeline_capture.activity",return_value="repair"):
+            for time in (1,1.5):
+                o,_,_=read_observation(time,rect,capture,Mock(),[p],True,False,False,False,False,chase_history=history)
+                self.assertIsNone(o.generators)
+                self.assertEqual(o.activities,(None,)*4)
+            o,_,_=read_observation(2,rect,capture,Mock(),[p],True,False,False,False,False,chase_history=history)
+            self.assertEqual(o.generators,2)
+            self.assertEqual(o.activities,("repair",)*4)
+            self.assertEqual(history[("role",p)],"survivor")

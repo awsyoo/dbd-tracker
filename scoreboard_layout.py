@@ -1,0 +1,155 @@
+"""Locate the five-row scoreboard from visible repeated perk diamonds.
+
+Coordinates are mapped to a reference canvas, not stretched by monitor aspect
+ratio. The fixed-layout fallback remains available for standard screens whose
+perks are missing or use an unfamiliar icon pack.
+"""
+from dataclasses import dataclass
+import numpy as np
+from PIL import Image
+
+REFERENCE_SIZE=(2048,1148)
+FIRST=(242,354)
+PITCH_X=172/3
+PITCH_Y=116
+
+
+@dataclass(frozen=True)
+class ScoreboardLayout:
+    scale: float=1.
+    x: float=0.
+    y: float=0.
+    verified: bool=False
+
+    def normalize(self,image):
+        if self.scale==1. and self.x==0 and self.y==0:
+            if image.size==REFERENCE_SIZE:return image
+            return image.crop((0,0,*REFERENCE_SIZE))
+        return image.transform(REFERENCE_SIZE,Image.Transform.AFFINE,
+                               (self.scale,0,self.x,0,self.scale,self.y),
+                               Image.Resampling.BICUBIC)
+
+
+def height_normalized(image):
+    """Remove genuinely black letterbox bars, then preserve physical aspect."""
+    im=image.convert("RGB")
+    w,h=im.size
+    if min(w,h)<240 or not 1.2<=w/h<=4:
+        raise ValueError("Неподдерживаемый размер игрового окна.")
+    small=np.asarray(im.resize((160,90),Image.Resampling.BOX))
+    # A bar must be consistently nearly black; avoid cropping dark gameplay.
+    row=(small.max(2)<=5).mean(1)>=.99
+    col=(small.max(2)<=5).mean(0)>=.99
+    def border(flags):
+        if flags.all():return (0,0)
+        a=int(np.argmax(~flags));b=int(np.argmax(~flags[::-1]))
+        if min(a,b)<2 or abs(a-b)>3 or a+b>len(flags)*.40:return (0,0)
+        return a,b
+    top,bottom=border(row);left,right=border(col)
+    if top or left:
+        box=(round(left*w/160),round(top*h/90),w-round(right*w/160),h-round(bottom*h/90))
+        im=im.crop(box);w,h=im.size
+    size=(round(w*1148/h),1148)
+    return im if im.size==size else im.resize(size,Image.Resampling.LANCZOS)
+
+
+def _colour(im,div,lower_tiers=False):
+    arr=np.asarray(im.resize((round(im.width/div),round(im.height/div)),Image.Resampling.BOX),dtype=np.float32)
+    r,g,b=arr.transpose(2,0,1)
+    # Purple dominates normal high-level perks. Lower tiers are supporting
+    # evidence, downweighted because green/yellow scenery is more common.
+    purple=np.minimum(r-g,b-g)
+    green=(g-np.maximum(r,b))*.65
+    yellow=np.minimum(r-b,g-b)*.42
+    weight=np.maximum(0,np.maximum(purple,np.maximum(green,yellow)) if lower_tiers else purple)
+    peak=float(np.percentile(arr.max(2),99.5))
+    if 15<=peak<110:weight*=min(4.,200/peak)
+    return weight
+
+
+def _response(colour,radius):
+    """Diamond interior chroma minus its outside corners, vectorized."""
+    radius=max(3.,radius)
+    pad=int(np.ceil(radius*1.25))+1
+    a=np.pad(colour,pad,mode="constant")
+    h,w=colour.shape
+    def shifted(x,y):
+        x=round(x*radius);y=round(y*radius)
+        return a[pad+y:pad+y+h,pad+x:pad+x+w]
+    inside=sum(shifted(x,y) for x,y in ((0,0),(.45,0),(-.45,0),(0,.45),(0,-.45),
+                                     (.36,.36),(.36,-.36),(-.36,.36),(-.36,-.36)))/9
+    outside=sum(shifted(x,y) for x,y in ((.85,.85),(.85,-.85),(-.85,.85),(-.85,-.85)))/4
+    return np.maximum(0,inside-outside)
+
+
+def _search(colour,div,scales,bounds=None):
+    h,w=colour.shape
+    best=None
+    for scale in scales:
+        step_x=PITCH_X*scale/div;step_y=PITCH_Y*scale/div
+        # Anchor to the first perk in the top row, allowing translated and
+        # resized panels. All twenty expected positions must fit on screen.
+        xa=max(0,round(100/div));xb=min(w-round(3*step_x)-4,round(w*.68))
+        ya=round(170/div);yb=min(h-round(4*step_y)-4,round(690/div))
+        if bounds:
+            cx,cy,delta=bounds
+            xa=max(xa,round((cx-delta)/div));xb=min(xb,round((cx+delta)/div)+1)
+            ya=max(ya,round((cy-delta)/div));yb=min(yb,round((cy+delta)/div)+1)
+        if xa>=xb or ya>=yb:continue
+        resp=_response(colour,24*scale/div)
+        total=np.zeros((yb-ya,xb-xa),dtype=np.float32)
+        support=np.zeros_like(total);rows=np.zeros_like(total)
+        previous=np.zeros_like(total);previous_count=np.zeros_like(total)
+        pad=round(step_x)
+        padded=np.pad(resp,((0,0),(pad,0)))
+        for i in range(5):
+            dy=round(i*step_y);count=np.zeros_like(total)
+            for j in range(4):
+                dx=round(j*step_x)
+                v=resp[ya+dy:yb+dy,xa+dx:xb+dx]
+                total+=np.minimum(v,100)
+                count+=(v>=3.)
+            support+=count
+            rows+=(count>=2)
+            preceding=padded[ya+dy:yb+dy,xa:xb]
+            previous+=np.minimum(preceding,100)
+            previous_count+=(preceding>=3.)
+        # Genuine repeated layout, not a single colourful banner or row.
+        score=(total/20)*(.5+.5*support/20)
+        # A fifth apparent perk to the left indicates a one-column shift.
+        # Prestige is farther left, while real perks repeat in every row.
+        score-=np.where(previous_count>=3,previous/5*.65,0)
+        score[(rows<4)|(support<11)]=-1.
+        if not bounds:
+            # Weak prior, never enough to defeat a convincing translated grid.
+            score-=abs(scale-1)*.15
+        k=np.unravel_index(score.argmax(),score.shape)
+        value=float(score[k])
+        candidate=(value,scale,(xa+k[1])*div,(ya+k[0])*div,int(support[k]),int(rows[k]))
+        if best is None or candidate[0]>best[0]:best=candidate
+    return best
+
+
+def locate(image):
+    """Return reference transform and explicit evidence status."""
+    # Search once per saved scoreboard, not continuously during gameplay.
+    scales=np.arange(.58,1.321,.025)
+    lower_tiers=False
+    coarse=_search(_colour(image,4),4,scales)
+    if coarse is None or coarse[0]<3.0:
+        lower_tiers=True
+        coarse=_search(_colour(image,4,True),4,scales)
+    if coarse is None or coarse[0]<3.0:return ScoreboardLayout()
+    _,scale,x,y,_,_=coarse
+    fine=_search(_colour(image,2,lower_tiers),2,np.arange(max(.55,scale-.04),min(1.36,scale+.041),.006),(x,y,12))
+    if fine is None or fine[0]<3.:return ScoreboardLayout()
+    _,scale,x,y,_,_=fine
+    dx=x-FIRST[0]*scale;dy=y-FIRST[1]*scale
+    # Default screenshots already have five row-level micro-alignments;
+    # preserve their pixels rather than resampling for negligible offsets.
+    if abs(scale-1)<=.022 and abs(dx)<=12 and abs(dy)<=14 and abs(image.width-2048)<=12:
+        return ScoreboardLayout(verified=True)
+    # The entire text/score region must fit; do not extrapolate offscreen.
+    if dx+180*scale<0 or dx+900*scale>image.width or dy+270*scale<0 or dy+860*scale>image.height:
+        return ScoreboardLayout()
+    return ScoreboardLayout(float(scale),float(dx),float(dy),True)

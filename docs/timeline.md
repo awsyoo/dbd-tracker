@@ -3,8 +3,7 @@
 The recorder reads only small visible screen regions while DBD is in the foreground.
 It does not access process memory, game files, hook or inject code, automate input,
 save screenshots, or send timeline data to a service. Recording is opt-in by default for new configurations. Disable it in Settings or using the Record events switch in the live log. Disabling cancels recurring captures, discards stale work, releases the OCR engine after any current native call finishes, and interrupts the current session. Previously saved timelines remain available. The rest of the application does not aggregate timeline data.
-Standard 1v4 HUD only; calibrate portraits in the hook timer settings if the HUD
-scale differs. Use the game language in the Maps settings.
+Standard 1v4 HUD only; uncalibrated layouts try several scale hypotheses from the same snapshot before recording. If automatic alignment fails, calibrate portraits in the hook timer settings. Explicit calibration takes precedence. Use the game language in the Maps settings.
 
 ## Interface
 
@@ -23,7 +22,7 @@ hook notifications are suppressed.
 
 - Survivor portraits and health states are visible to both roles. The central
   state glyph is evaluated independently of the permanent obsession outline;
-  a chase needs bilateral movement evidence for obsession. Chase recognition
+  a chase needs repeated bilateral movement evidence for obsession; static white brackets expire when motion stops. Chase recognition
   remains experimental.
 - The activity HUD is visible only from survivor gameplay. Ten explicit glyphs
   are recognized: repair, personal healing/mending, healing/mending another

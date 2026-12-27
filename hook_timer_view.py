@@ -4,7 +4,7 @@ import time
 import tkinter as tk
 from tkinter import ttk,filedialog,messagebox
 from PIL import Image,ImageTk
-from hook_timers import HudProfile,ROLES,core_box,suggested_profile,adjust_box,builtin_references,observe_icon,classify_observation
+from hook_timers import HudProfile,ROLES,core_box,suggested_profile,adjust_box,builtin_references,observe_icon,classify_observation,timer_face,FADE_SECONDS,TimerFace
 from hook_timer_window import draw_slot
 import desktop_theme as theme
 
@@ -206,8 +206,9 @@ def open_timers(parent,controller,language):
             canvas.create_text(x+36,y,text=str(i+1),fill="#a9acb4",anchor="w")
             if preview[0]==i:
                 elapsed=time.monotonic()-preview[1]
-                if elapsed<8:
-                    draw_slot(canvas,x,y,d,48-elapsed,8-elapsed,cfg.scale)
+                if elapsed<8+FADE_SECONDS:
+                    draw_slot(canvas,x,y,d,timer_face(48-elapsed) if elapsed<8 else TimerFace(40.,max(0.,1+(8-elapsed)/FADE_SECONDS)),
+                              timer_face(8-elapsed),cfg.scale,now=time.monotonic())
         labels={"disabled":tr("Таймеры выключены","Timers disabled"),"calibrate":tr("Настрой расположение HUD","Calibrate HUD placement"),
                 "missing_signatures":tr("Не найдена база распознавания","Missing detection signatures"),"tracking":tr("HUD отслеживается","Tracking HUD"),"waiting":tr("Ожидание окна DBD","Waiting for DBD")}
         live=controller.last_states.get(controller.active or current_role(),())

@@ -39,10 +39,28 @@ class HudDisambiguationTests(unittest.TestCase):
 
     def test_obsession_brightening_and_end_without_scene_motion(self):
         h={}
-        for colour,expected in (("#888888",False),("#999999",False),("#eeeeee",True),
-                                ("#eeeeee",True),("#888888",False)):
-            self.assertIs(chase_marker(self.arms(colour),h),expected)
+        for colour in ("#888888","#999999","#eeeeee","#eeeeee","#888888"):
+            self.assertFalse(chase_marker(self.arms(colour),h))
         self.assertTrue(h["obsession"])
+
+    def test_obsession_requires_bilateral_motion_and_expires(self):
+        h={}
+        def moved(shift):
+            im=Image.new("RGB",(126,95),"#171717")
+            d=ImageDraw.Draw(im)
+            points=[(30,10),(14+shift,38),(18+shift,69),(32,82)]
+            d.line(points,fill="white",width=5)
+            d.line([(126-x,y) for x,y in points],fill="white",width=5)
+            return im
+        results=[]
+        for i,shift in enumerate((0,8,0,8)):
+            h["at"]=i*.25
+            results.append(chase_marker(moved(shift),h))
+        self.assertEqual(results,[False,False,True,True])
+        for i in range(4,13):
+            h["at"]=i*.25
+            result=chase_marker(moved(8),h)
+        self.assertFalse(result)
 
     def test_circular_power_marker_is_not_chase(self):
         im=Image.new("RGB",(126,95),"#171717")

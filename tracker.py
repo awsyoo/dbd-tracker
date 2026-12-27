@@ -29,7 +29,7 @@ from capture_rates import normalize_rates, interval as capture_interval
 from map_stats import canonical_map_id,map_label,map_choices
 from scripts.update_app import latest_release, validate_checkout
 
-VERSION = "0.9.21"
+VERSION = "0.9.24"
 ROOT = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
 
 def choose_home(root=ROOT):
@@ -927,6 +927,13 @@ def perk_crops(image, slot):
     patch=np.asarray(image.crop((xs[0]-35,y-35,xs[-1]+35,y+37)),dtype=np.float32)
     r,g,b=patch.transpose(2,0,1)
     chroma=np.maximum(0,np.minimum(r-g,b-g))
+    # The absolute chroma threshold used to disable alignment when the
+    # entire scoreboard was dimmed. Scale only the alignment score, not
+    # the displayed pixels. Use the bright self row as a common exposure
+    # reference; a dark background alone cannot supply a reliable match.
+    exposure=float(np.percentile(np.asarray(image.crop((210,275,880,850)))[::3,::3].max(axis=2),99.5))
+    if 18<=exposure<100:
+        chroma*=min(4.,200/exposure)
     yy,xx=np.indices((52,52))
     d=np.abs(xx-25.5)+np.abs(yy-25.5)
     inner,outer=d<=22,(d>=26)&(d<=33)
@@ -977,6 +984,16 @@ def scoreboard_feature(image):
     signal=np.maximum(0,(v-baseline)/(high-baseline))
     signal[~mask]=0
     return _glyph_feature(signal)
+
+def perk_detail_feature(feature):
+    """Local contours retain small interior differences between similar glyphs."""
+    if feature is None:return None
+    canvas=feature.reshape(PERK_FEATURE_SIZE,PERK_FEATURE_SIZE)
+    gy,gx=np.gradient(canvas)
+    detail=np.hypot(gx,gy)
+    norm=float(np.linalg.norm(detail))
+    return detail.reshape(-1)/norm if norm>.01 else None
+
 
 def scoreboard_fixed_feature(image):
     """Complement the cropped silhouette with its position in the diamond."""
@@ -1076,7 +1093,7 @@ def read_perk_models(path):
             raise ValueError("Unknown perk model format")
         for line in stream:
             mode,role,name,value=line.rstrip("\n").split("\t")
-            if mode not in ("shape","frame") or name not in PERK_NAMES.get(role,[]):
+            if mode not in ("shape","frame","detail") or name not in PERK_NAMES.get(role,[]):
                 raise ValueError("Unknown perk model label")
             if len(value)!=PERK_MODEL_BITS//4:
                 raise ValueError("Invalid perk model signature length")
@@ -1100,6 +1117,34 @@ def choose_perk_candidate(shape,frame):
         if confident(shape,.86,.018) and confident(frame,.80,.008):
             name=shape[0][0]
     return name
+
+
+def refine_perk_candidate(accepted,shape,frame,detail):
+    """Only resolve close candidates with independent, separated detail evidence."""
+    if len(detail)<2 or len(shape)<2 or len(frame)<2:return accepted
+    detail=collapse_perk_rank(detail)
+    if len(detail)<2:return accepted
+    name,score=detail[0]
+    if score<.83 or score-detail[1][1]<.045:return accepted
+    def plausible(rank):
+        return any(n==name and v>=.78 and rank[0][1]-v<=.045 for n,v in rank[:3])
+    if not plausible(shape) or not plausible(frame):return accepted
+    if accepted and accepted!=name:
+        # Don't replace an already plausible answer with competing evidence.
+        return None
+    return name
+
+
+def choose_trimmed_perk(frame, shapes):
+    """Strong, repeatable trimmed silhouette plus corroborating original layout."""
+    if len(frame)<2 or len(shapes)!=2 or any(len(rank)<2 for rank in shapes):
+        return None
+    name=shapes[0][0][0]
+    if any(rank[0][0]!=name or rank[0][1]<.93 or rank[0][1]-rank[1][1]<.02 for rank in shapes):
+        return None
+    # A different clearly superior frame candidate remains a contradiction.
+    return name if any(n==name and score>=.90 and frame[0][1]-score<=.012
+                       for n,score in frame[:2]) else None
 
 
 class PerkReferences:
@@ -1213,6 +1258,15 @@ class PerkReferences:
         names=[name for name,_ in trials]
         if names[0] and names[0]==names[1] and names[0] in {name for name,_ in ranked[:2]}:
             accepted=names[0]
+        # Tight glyph crops can remove the rarity ticks and diamond edge,
+        # but distort the frame-based feature. Use the original frame as
+        # independent evidence instead of requiring both distorted frames
+        # to pass the same threshold. Only for unresolved slots.
+        if not accepted and ("shape",role) in getattr(self,"_model_modes",()) and ("frame",role) in self._model_modes:
+            frame=collapse_perk_rank(self.model_rank(scoreboard_fixed_feature(image),role,"frame"))
+            shapes=[collapse_perk_rank(self.model_rank(
+                scoreboard_feature(image.crop((i,i,w-i,h-i))),role,"shape")) for i in (2,3)]
+            accepted=choose_trimmed_perk(frame,shapes)
         best=dict(ranked)
         for _,candidates in trials:
             for name,score in candidates:best[name]=max(best.get(name,-1),score)
@@ -1235,6 +1289,10 @@ class PerkReferences:
             shape=sorted(best.items(),key=lambda p:(-p[1],p[0]))
             shape,frame=collapse_perk_rank(shape),collapse_perk_rank(frame)
             accepted=choose_perk_candidate(shape,frame)
+            close=any(len(rank)>=2 and rank[0][1]-rank[1][1]<.055 for rank in (shape,frame))
+            if ("detail",role) in self._model_modes and (not accepted or close):
+                detail=self.model_rank(perk_detail_feature(feature),role,"detail")
+                accepted=refine_perk_candidate(accepted,shape,frame,detail)
             # All recognized candidates are ordered by best similarity, not
             # alphabetically after the first six. Never call these probabilities.
             candidates={}
@@ -1404,6 +1462,8 @@ def review_field_warnings(row, character, nickname, score, outcome, status, edit
         checks["nickname"]="uncertain"
     if optional_score(score)<0:
         checks["score"]="missing"
+    elif "очки" in notes and "score" not in edited:
+        checks["score"]="uncertain"
     if row.role=="survivor" and outcome=="unknown":
         checks["outcome"]="missing"
     if "свой ник" in notes and "status" not in edited:
@@ -1427,6 +1487,26 @@ def classify(character, nickname, bot, my_nick):
 def strip_bot_badge(text):
     return re.sub(r"(?:^|\s+)BOT\s*$", "", text, flags=re.I).strip()
 
+
+def bot_badge_at(source,x0,x1):
+    """Confirm an orange in-game badge, not an ordinary nickname ending BOT."""
+    if source is None:
+        return False
+    h,w=source.shape[:2]
+    left=max(0,round(x0),round(x1)-52)
+    right=min(w,round(x1)+3)
+    if right-left<8:return False
+    b,g,r=source[:,left:right].astype(np.float32).transpose(2,0,1)
+    warm=(r>g*1.12)&(g>b*1.4)&(r-b>22)&(r>45)
+    cols=warm.mean(axis=0)>.25
+    # The background badge is a continuous warm rectangle; a few orange
+    # letters or decorative pixels alone are not sufficient.
+    longest=run=0
+    for value in cols:
+        run=run+1 if value else 0
+        longest=max(longest,run)
+    return longest>=12 and warm.mean()>=.22
+
 def ocr_distance(a,b):
     # Nickname spelling is preserved as read; this comparison is for
     # deciding whether OCR variants disagree enough to interrupt the user.
@@ -1445,7 +1525,7 @@ def similar_nick(a,b):
     # Even a single wrong character in a very short name is meaningful.
     return size>=4 and ocr_distance(a,b)<= (2 if size>=12 else 1)
 
-def choose_row(candidates, my_nick, threshold=0.80):
+def choose_row(candidates, my_nick, threshold=0.80, role=None):
     valid=[(canonical_character(c[0]),c[1].strip(),c[2],c[3],c[4])
            for c in candidates if c[0] and c[1].strip()]
     if not valid:
@@ -1455,7 +1535,9 @@ def choose_row(candidates, my_nick, threshold=0.80):
         return name,"",0.0,"skip",["ник не прочитан"]
     # A split or joined character name may be misread as part of a nickname.
     # Prefer candidates with an exact catalog identity, not fuzzy nick guesses.
-    known=[c for c in valid if c[0] in CHARACTERS]
+    def known_character(c):
+        return c[0] in CHARACTERS and (role is None or CHARACTERS[c[0]]["role"]==role)
+    known=[c for c in valid if known_character(c)]
     # Our exact known nickname is much more reliable than a competing OCR typo.
     own=[c for c in valid if text_key(c[1])==text_key(my_nick) and c[2]>=0.65]
     if known:valid=known+[c for c in own if c not in known]
@@ -1466,32 +1548,39 @@ def choose_row(candidates, my_nick, threshold=0.80):
     agreeing=[c for c in valid if text_key(c[1])==text_key(nick)]
     conf=max(c[2] for c in agreeing)
     count=len(agreeing)
-    # Match character by majority independently of nickname and standardize
-    # names such as THEXENOMORPH to THE XENOMORPH.
-    same_char=max(valid,key=lambda c:(c[0] in CHARACTERS,sum(char_key(d[0])==char_key(c[0]) for d in valid),c[4],c[2]))
+    # Never silently combine a character from a competing nickname with
+    # the selected nickname. Only fall back to other reads if none of
+    # the agreeing ones has a known character.
+    matched=[c for c in agreeing if known_character(c)]
+    same_char=max(matched or valid,key=lambda c:(known_character(c),sum(char_key(d[0])==char_key(c[0]) for d in valid),c[4],c[2]))
     name=canonical_character(same_char[0])
     status=classify(name,nick,bot,my_nick)
     reasons=[]
     if not name:
         reasons.append("персонаж не прочитан")
-    elif all(char_key(c[0])!=char_key(name) for c in agreeing):
+    elif not known_character(same_char) or all(char_key(c[0])!=char_key(name) for c in agreeing):
         reasons.append("не удалось определить персонажа")
+    elif any(known_character(c) and c[0]!=name and c[2]>=max(.75,conf-.12) for c in agreeing):
+        reasons.append("различаются варианты персонажа")
     if status=="self":
         return name,nick,conf,status,reasons
+    tied_nick=any(text_key(c[1])!=text_key(nick) and votes(c)>=count and c[2]>=max(.62,conf-.18) for c in valid)
     if status=="anonymous":
         # Do not save character-name placeholders as real nicknames.
-        if count==1 and any(not similar_nick(nick,c[1]) for c in valid):
+        if tied_nick or (count==1 and any(not similar_nick(nick,c[1]) for c in valid)):
             reasons.append("неясно, скрыт ли ник")
         return name,nick,conf,status,reasons
     if count>=2:
+        if tied_nick:
+            reasons.append("различаются варианты ника")
         if conf<max(0.60,threshold-0.14):
             reasons.append("очень низкая уверенность OCR")
     else:
         if conf<threshold:
             reasons.append("неуверенно прочитан ник")
-        elif len(valid)>1 and any(c[2]>=max(0.62,conf-0.18) and not similar_nick(nick,c[1]) for c in valid):
-            # When all attempts differ substantially, ask rather than guess.
-            reasons.append("сильно различаются варианты ника")
+        elif len(valid)>1 and any(c[2]>=max(0.62,conf-0.18) and text_key(nick)!=text_key(c[1]) for c in valid):
+            # Even a single substitution can denote another real player.
+            reasons.append("различаются варианты ника")
     if any(same_character(c[0],c[1]) for c in valid) and status=="player":
         # A variant that reads the character name as the nickname may be a
         # hidden nickname; don't allow a typo to defeat the anonymity rule.
@@ -1561,11 +1650,42 @@ def detect_outcome(icon):
     if result!="unknown":return result
     # Dimmed rows need two agreeing contrast masks, not relaxed distances.
     votes=[classify_feature(outcome_descriptor(icon,t),1.10,.35) for t in (.50,.60)]
-    return votes[0] if votes[0]==votes[1] else "unknown"
+    if votes[0]==votes[1]:return votes[0]
+    # Low-resolution scaling thickens pale strokes. If the wider mask
+    # failed but the narrower mask matched, confirm with a still tighter
+    # mask. Do not override two contradictory recognized outcomes.
+    if votes[0]=="unknown" and votes[1]!="unknown":
+        tighter=classify_feature(outcome_descriptor(icon,.65),1.10,.35)
+        if tighter==votes[1]:return tighter
+    return "unknown"
 
 def scoreboard_title(boxes):
     title=char_key(" ".join(b[2] for b in boxes))
     return "SCOREBOARD" in title or ("ТАБЛИЦА" in title and ("РЕЗУЛЬТАТОВ" in title or "МАТЧА" in title))
+
+
+def parse_score_text(text):
+    # isdigit() includes e.g. superscript characters that int() rejects.
+    digits=re.sub(r"\s","",text)
+    return int(digits) if re.fullmatch(r"[0-9]{1,7}",digits) else None
+
+
+def choose_score(reads):
+    """Prefer supported numbers to a single optimistic OCR confidence."""
+    values=collections.defaultdict(list)
+    for value,confidence in reads:
+        if value is not None:
+            values[value].append(confidence)
+    if not values:
+        return None,True
+    def rank(value):
+        scores=values[value]
+        return sum(c>=.55 for c in scores),max(scores),len(scores)
+    best=max(values,key=rank)
+    votes,confidence,_=rank(best)
+    contradictory=any(v!=best and max(cs)>=.60 for v,cs in values.items())
+    tied=any(v!=best and rank(v)[0]>=votes and max(cs)>=.60 for v,cs in values.items())
+    return best,confidence<.65 or tied or (contradictory and votes<2)
 
 class Reader:
     def __init__(self, cfg):
@@ -1618,7 +1738,7 @@ class Reader:
         return (result[0][0].strip(), float(result[0][1])) if result else ("",0.0)
 
     @staticmethod
-    def parse_boxes(boxes):
+    def parse_boxes(boxes, badge_source=None):
         # The name starts near x=6 or x=46 with a cross-play icon.
         chars = [(i,b) for i,b in enumerate(boxes) if -8 <= b[0] <= 65 and (sum(c.isalpha() for c in b[2])>=3 or re.match(r"^(?:2[BБ]|[AА]2)(?:\s|$)", b[2], re.I))]
         if not chars:
@@ -1639,8 +1759,11 @@ class Reader:
                     first=(first[0],boxes[end][1],joined,min(b[3] for b in boxes[i:end+1]))
                     i=end
                     break
-        bot = bool(re.search(r"(?:^|\s)BOT\s*$", initial, flags=re.I))
-        initial = strip_bot_badge(initial)
+        pattern=r"(?:^|\s)(?:BOT|B0T|БОТ|ВОТ)\s*$" if badge_source is not None else r"(?:^|\s)BOT\s*$"
+        def has_badge(text,box):
+            return bool(re.search(pattern,text,flags=re.I)) and (badge_source is None or bot_badge_at(badge_source,*box[:2]))
+        bot=has_badge(initial,first)
+        if bot:initial=re.sub(pattern,"",initial,flags=re.I).strip()
         parts = [initial] if initial else []
         confidence = first[3] if initial else 1.
         previous = first[1]
@@ -1648,75 +1771,74 @@ class Reader:
         for x0,x1,txt,conf in boxes[i+1:]:
             if x0-previous > 32:
                 break
-            if re.search(r"(?:^|\s)BOT\s*$",txt,flags=re.I):
+            if has_badge(txt,(x0,x1)):
                 bot=True
-                txt=strip_bot_badge(txt)
+                txt=re.sub(pattern,"",txt,flags=re.I).strip()
                 if txt:
                     parts.append(txt)
                     confidence=min(confidence,conf)
                 break
             parts.append(txt); confidence = min(confidence, conf); previous=x1
-        nick = strip_bot_badge(" ".join(parts))
+        nick = " ".join(parts).strip()
         return canonical_character(name), nick, confidence if nick else 0., bot, not bool(initial)
 
     def read(self, image):
         from ocr_filters import filtered_bgr
-        # Reference layout measured on the two supplied 2048px screenshots.
-        w,h = image.size
-        if not 1.74 <= w/h <= 1.82:
-            raise ValueError(f"Нужен экран 16:9, получено {w}×{h}. Проверь настройки игры.")
-        normalized_image=image.convert("RGB").resize((2048,1148),Image.Resampling.LANCZOS)
-        a = cv2.cvtColor(np.asarray(normalized_image),cv2.COLOR_RGB2BGR)
-        title_crop=a[75:180,65:460]
+        from scoreboard_layout import height_normalized, locate
+        self.review_image=None
+        source=height_normalized(image)
+        original=cv2.cvtColor(np.asarray(source),cv2.COLOR_RGB2BGR)
+        layout=locate(source)
+        if not layout.verified and abs(source.width-2048)>45:
+            raise ValueError("Не удалось определить расположение итоговой таблицы. Проверь масштаб интерфейса.")
+        normalized_image=layout.normalize(source)
+        a=cv2.cvtColor(np.asarray(normalized_image),cv2.COLOR_RGB2BGR)
+        title_crop=original[65:195,:max(460,round(source.width*.25))]
         title_boxes=self.boxes(title_crop)
         if not scoreboard_title(title_boxes):
             title_boxes=self.boxes(self.sharpen(title_crop))
         if not scoreboard_title(title_boxes):
-            title_boxes=self.boxes(filtered_bgr(title_crop))
+            wider=original[:335,:min(source.width,1000)]
+            title_boxes=self.boxes(filtered_bgr(wider))
         if not scoreboard_title(title_boxes):
             cyrillic=self.cyrillic()
-            if cyrillic is not None:title_boxes=self.boxes(title_crop,cyrillic)
+            if cyrillic is not None:title_boxes=self.boxes(wider,cyrillic)
         if not scoreboard_title(title_boxes):
             raise ValueError("Не найден MATCH SCOREBOARD. Открой итоговую таблицу после завершения матча.")
         rows=[]
         for idx in range(5):
+            role="killer" if idx==4 else "survivor"
             y=298+116*idx
             crop=a[y-14:y+14,268:750]
             boost=self.sharpen(crop)
-            candidates = [self.parse_boxes(self.boxes(v)) for v in (crop,boost,255-boost)]
+            candidates = [self.parse_boxes(self.boxes(v),crop) for v in (crop,boost,255-boost)]
             # Use the relaxed threshold even if an old config still has
             # min_nickname_confidence=0.97. The new option is opt-in tuning.
             threshold=float(self.cfg.get("auto_review_min_confidence",0.80))
-            name,nick,conf,status,reasons=choose_row(candidates,self.cfg["my_nickname"],threshold)
+            name,nick,conf,status,reasons=choose_row(candidates,self.cfg["my_nickname"],threshold,role)
             if reasons or status=="skip" or name not in CHARACTERS:
                 # A larger text crop can recover clipped glyphs, especially
                 # when the UI is scaled. Do not merge partial nickname guesses.
                 wider=a[y-17:y+19,264:775]
-                candidates.append(self.parse_boxes(self.boxes(wider)))
-                candidates.append(self.parse_boxes(self.boxes(filtered_bgr(wider))))
+                candidates.append(self.parse_boxes(self.boxes(wider),wider))
+                candidates.append(self.parse_boxes(self.boxes(filtered_bgr(wider)),wider))
                 cyrillic=self.cyrillic()
                 if cyrillic is not None:
-                    candidates.extend(self.parse_boxes(self.boxes(v,cyrillic)) for v in (wider,self.sharpen(wider)))
-                name,nick,conf,status,reasons=choose_row(candidates,self.cfg["my_nickname"],threshold)
+                    candidates.extend(self.parse_boxes(self.boxes(v,cyrillic),wider) for v in (wider,self.sharpen(wider)))
+                name,nick,conf,status,reasons=choose_row(candidates,self.cfg["my_nickname"],threshold,role)
             score_crop=a[y+41:y+71,755:876]
             score_text, score_conf=self.direct(score_crop)
-            def read_score(value):
-                digits=re.sub(r"\s", "",value)
-                return int(digits) if digits.isdigit() and len(digits)<=7 else None
-            score=read_score(score_text)
-            if score is None or score_conf<0.60:
+            alternatives=[(parse_score_text(score_text),score_conf)]
+            if alternatives[0][0] is None or score_conf<.85:
                 score_boost=self.sharpen(score_crop)
-                alternatives=[(score,score_conf)]
                 for variant in (score_boost,255-score_boost,filtered_bgr(score_crop)):
                     t,p=self.direct(variant)
-                    alternatives.append((read_score(t),p))
-                readable=[v for v in alternatives if v[0] is not None]
-                if readable: score,score_conf=max(readable,key=lambda v:v[1])
-            # Zero is a legitimate score. Do not require a human just because
-            # a valid numeric score has low OCR confidence.
+                    alternatives.append((parse_score_text(t),p))
+            score,score_uncertain=choose_score(alternatives)
             if score is None:
                 reasons.append("очки не прочитаны")
-            role="killer" if idx==4 else "survivor"
+            elif score_uncertain:
+                reasons.append("проверь очки")
             outcome=detect_outcome(normalized_image.crop((220,y-20,260,y+23))) if role=="survivor" else "unknown"
             if role=="survivor" and outcome=="unknown": reasons.append("проверь исход")
             perks=tuple(self.references.suggest(c,role)[0] for c in perk_crops(normalized_image,idx+1))
@@ -1726,6 +1848,7 @@ class Reader:
             target=next((r for r in rows if r.status=="self"), rows[0])
             target.uncertain=True
             target.notes=(target.notes+"; " if target.notes else "")+"не удалось однозначно найти свой ник"
+        self.review_image=normalized_image
         return rows
 
 def optional_score(value):
@@ -3789,7 +3912,8 @@ def run_gui(cfg, store, *, preview_driver=None):
         try:
             if reader is None: reader=Reader(cfg)
             rows=reader.read(image)
-            events.put(("recognized",image,rows))
+            events.put(("recognized",reader.review_image,rows))
+            reader.review_image=None
         except Exception as exc:
             events.put(("complete",L("Ошибка распознавания: ")+L(str(exc)),False))
         finally:captures.monitor.scan("scoreboard",(time.perf_counter()-started)*1000)

@@ -282,9 +282,9 @@ class Recorder:
                 self.flag_seen[key]=o.now
                 if value==old:self.flag_pending.pop(key,None);continue
                 prev=self.flag_pending.get(key)
-                count=prev[2]+1 if prev and prev[0]==value else 1
+                count=prev[2]+1 if prev and prev[0]==value and 0<=o.now-prev[3]<=STATE_TIMEOUT else 1
                 at=prev[1] if count>1 else o.now
-                self.flag_pending[key]=(value,at,count)
+                self.flag_pending[key]=(value,at,count,o.now)
                 # A missed animated frame must not terminate a chase or deep wound.
                 if count<(2 if value or old is None else 3):continue
                 self.flags[key]=value;self.flag_pending.pop(key,None)
@@ -332,7 +332,7 @@ class Recorder:
             if value==self.activities[slot]:
                 self.activity_pending.pop(slot,None);continue
             prev=self.activity_pending.get(slot)
-            if not prev or prev[0]!=value:
+            if not prev or prev[0]!=value or not 0<=o.now-prev[1]<=STATE_TIMEOUT:
                 self.activity_pending[slot]=(value,o.now);continue
             self.activity_pending.pop(slot,None)
             old=self.activities[slot];self.activities[slot]=value
@@ -346,7 +346,7 @@ class Recorder:
             if self.stable[slot]!="hooked" or value not in (1,2) or value<=self.hook_counts[slot]:
                 self.hook_pending.pop(slot,None);continue
             prev=self.hook_pending.get(slot)
-            if not prev or prev[0]!=value:
+            if not prev or prev[0]!=value or not 0<=o.now-prev[1]<=STATE_TIMEOUT:
                 self.hook_pending[slot]=(value,o.now);continue
             self.hook_counts[slot]=value;self.hook_pending.pop(slot,None)
             self.emit("hook_stage","state",prev[1],slot,confidence=.85,payload={"stage":value})

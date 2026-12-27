@@ -1,0 +1,52 @@
+import unittest
+from PIL import Image, ImageDraw
+from scoreboard_layout import height_normalized, locate, FIRST, PITCH_X, PITCH_Y
+from tracker import refine_perk_candidate
+from hook_timers import suggested_profiles
+
+class ScoreboardLayoutTests(unittest.TestCase):
+    def scene(self,width,scale,dx,dy,colour="#9b51b0"):
+        im=Image.new("RGB",(width,1148),"#22282d")
+        draw=ImageDraw.Draw(im)
+        for i in range(5):
+            for j in range(4):
+                x=dx+scale*(FIRST[0]+j*PITCH_X)
+                y=dy+scale*(FIRST[1]+i*PITCH_Y)
+                r=24*scale
+                draw.polygon([(x-r,y),(x,y-r),(x+r,y),(x,y+r)],fill=colour)
+                draw.line([(x-5*scale,y),(x,y+7*scale),(x+5*scale,y)],fill="#dfdfdf",width=3)
+        return im
+    def test_scaled_and_translated_grids(self):
+        for width,scale,dx,dy in ((1530,.72,40,160),(2048,1,0,0),(2750,1.15,25,-90),(2048,.85,90,75)):
+            with self.subTest(width=width,scale=scale):
+                layout=locate(self.scene(width,scale,dx,dy))
+                self.assertTrue(layout.verified)
+                self.assertAlmostEqual(layout.scale,scale,delta=.025)
+                self.assertAlmostEqual(layout.x,dx,delta=15)
+                self.assertAlmostEqual(layout.y,dy,delta=15)
+    def test_blank_and_letterbox(self):
+        self.assertFalse(locate(Image.new("RGB",(2048,1148),"#22282d")).verified)
+        original=self.scene(2048,1,0,0)
+        canvas=Image.new("RGB",(2048,1348));canvas.paste(original,(0,100))
+        result=height_normalized(canvas)
+        self.assertAlmostEqual(result.width,2048,delta=40)
+        self.assertTrue(locate(result).verified)
+    def test_green_tier_grid(self):
+        self.assertTrue(locate(self.scene(2048,.85,40,80,"#43884c")).verified)
+    def test_hud_defaults_preserve_physical_scale(self):
+        normal=suggested_profiles((0,0,1920,1080))
+        wide=suggested_profiles((100,50,2660,1130))
+        self.assertEqual(len(normal),5)
+        for a,b in zip(normal,wide):
+            for (x,y,d),(xx,yy,dd) in zip(a.centres((0,0,1920,1080)),b.centres((100,50,2660,1130))):
+                self.assertAlmostEqual(x,xx-100)
+                self.assertAlmostEqual(y,yy-50)
+                self.assertAlmostEqual(d,dd)
+
+    def test_detail_can_resolve_but_not_override_conflict(self):
+        shape=[("Bond",.89),("Lithe",.88)]
+        frame=[("Lithe",.89),("Bond",.88)]
+        detail=[("Bond",.92),("Lithe",.82)]
+        self.assertEqual(refine_perk_candidate(None,shape,frame,detail),"Bond")
+        self.assertIsNone(refine_perk_candidate("Lithe",shape,frame,detail))
+        self.assertIsNone(refine_perk_candidate(None,shape,frame,[("Bond",.92),("Lithe",.91)]))

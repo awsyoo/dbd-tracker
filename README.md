@@ -29,11 +29,13 @@ The desktop interface uses a high-contrast dark theme with keyboard-friendly mat
 | Match history | Local searchable history, role filters, view, edit and delete matches |
 | Player encounters | Repeat encounters, allies and opponents, first and last seen |
 | Perks and builds | Your own and other players' perks, pairs and triples, including anonymous participants |
-| Personal statistics | In-app survivor/killer totals, rates and charts with 7/30/90-day filters; character usage in exports |
+| Personal statistics | Survivor/killer dashboards, character usage, best escape and 3+ kill streaks |
+| Encounter graph | Interactive network of observed shared matches with player profiles and filters |
+| Activity heatmap | Local weekday/hour summaries based on saved scoreboard timestamps |
 | Play sessions | Automatic grouping by saved match timestamps, configurable gap and role-specific streaks |
 | Against killers | Personal escape and team results by opposing killer, including anonymous opponents |
 | Map statistics | Per-role map results, filters and manually editable map metadata |
-| Performance | CPU, memory, actual capture rates and recognition timings |
+| Performance | Configurable capture limits, CPU, memory and recognition timings |
 | Your data | Local SQLite database, CSV exports and optional Google Sheets sync |
 
 **Local by default.** Screenshot recognition runs on your PC. No cloud OCR, Ollama, game-memory reading or gameplay automation. Google Sheets is an optional export destination; no Google account is needed for local tracking. Hidden nicknames are not retained.
@@ -52,11 +54,11 @@ The desktop interface uses a high-contrast dark theme with keyboard-friendly mat
 4. If upgrading an older installation, close it and run `migrate.bat` **before** starting the new version. Select the old folder to copy your local data and credentials without deleting the originals.
 5. Run `start.bat` and enter your in-game nickname. Google Sheets setup is optional.
 
-The first-run setup wizard offers language, nickname, capture-rate profiles and a demo match. Automatic map detection can be disabled independently of the timeline. Older matches retain an unknown map until edited.
+The first-run setup wizard offers language, nickname, balanced or lower-CPU capture profiles, and a demo match. Leave timeline recording off if you only want post-match statistics. Automatic map detection can be disabled independently of the timeline. Older matches retain an unknown map until edited.
 
 ### Navigate the desktop app
 
-All core sections now share one window, and filters stay in place when switching between them. Open the searchable command menu with **Ctrl+K** (also available by mouse). **Ctrl+1–6** switch between Overview, My statistics, Match history, Players, Characters, and Perks & builds. F9 still records the scoreboard; the Test match and Settings buttons are in the sidebar. Exports, optional Google Sheets sync and updates are available from the command menu.
+All core sections now share one window, and filters stay in place when switching between them. Open the searchable command menu with **Ctrl+K** (also available by mouse). **Ctrl+1–6** switch between Overview, My statistics, Match history, Players, Characters, and Perks & builds. **Ctrl+7** opens Overlays, **Ctrl+8** opens Live match log, and **Ctrl+9** opens Encounter graph. F9 records the scoreboard; the Test match and Settings buttons are in the sidebar. Exports, optional Google Sheets sync and updates are available from the command menu.
 
 ### Twitch streamer badges (experimental)
 
@@ -64,7 +66,7 @@ In **Overlays → Streamers**, enable the module with the default DecAPI provide
 
 ### Unhook timers (experimental)
 
-In **Overlays → Timers**, align the four circles with your survivor portraits; detection signatures are built in. Enable the independent Will to Live (Decisive Strike) and base Endurance countdowns. This estimates possible duration, not actual equipped perks. No screenshots or game files are stored. See [setup and limitations](docs/hook-timers.md).
+In **Overlays → Timers**, align the four circles with your survivor portraits; detection signatures are built in. Enable the independent Will to Live (Decisive Strike) and base Endurance countdowns. This estimates possible duration, not actual equipped perks. The purple ring shows the Will to Live estimate; the yellow shield ring shows Endurance. Buttons 1–4 preview the timers, and size and opacity are adjustable. No screenshots or game files are stored. See [setup and limitations](docs/hook-timers.md).
 
 ### Clock map overlay (experimental)
 
@@ -72,15 +74,20 @@ Open **Overlays** (Ctrl+7) to explicitly enable the separate clock callout modul
 
 ### Personal statistics
 
-Open **My statistics** to see the local dashboard with survivor and killer results, scores, rolling 7/30/90-day filters, and interactive activity and performance charts. Unknown outcomes and disconnects do not count as losses. Kill rates use only matches with all four death/escape outcomes. The dashboard updates after changes to history.
+Open **My statistics** to see the local dashboard with survivor and killer results, scores, rolling 7/30/90-day filters, and interactive activity and performance charts. Unknown outcomes and disconnects do not count as losses. Kill rates use only matches with all four death/escape outcomes. The dashboard updates after changes to history. Best escape streak and best streak of 3+ kills use known results. My statistics also links to the following views:
+
+- **Play sessions:** grouped by saved match timestamps, with a configurable idle gap. No match duration is inferred.
+- **Against killers:** your escape rate and team results for each known opposing killer, including anonymous opponents.
+- **Maps:** results by map and role; correct unknown or incorrect maps in match history.
+- **Activity heatmap:** local weekday/hour counts, scores and outcomes; [details](docs/activity-heatmap.md).
 
 ### Players
 
-Open **Players** to search by nickname, sort by match count or dates, filter allies/opponents and find repeat encounters. Open a profile to view each match, its result, characters, scores and recorded perks. Open a match directly to correct its data. Profiles refresh after edits or deletions. Matches are counted once per visible nickname; identical nicknames are not proof of the same account. Anonymous players remain in match/perk statistics, not in this directory.
+Open **Players** to search by nickname, sort by match count or dates, filter allies/opponents and find repeat encounters. Open a profile to view each match, its result, characters, scores and recorded perks. Open a match directly to correct its data. Profiles refresh after edits or deletions. Profiles support local identity labels to distinguish colliding nicknames. Identical nicknames are not proof of the same account. See [player cards](docs/player-profiles.md). Open **Encounter graph** (Ctrl+9) to explore observed co-appearances, filter by time or minimum shared matches, and inspect connections. Co-appearance is not evidence of friendship or a permanent party. See [graph guide](docs/encounter-graph.md). Anonymous players remain in match/perk statistics, not in this directory.
 
 ### Perks and builds
 
-Open **Perks & builds** to compare individual perks or exact combinations, independent of slot order. Select survivor or killer, your own builds, other players, allies or opponents, and a time period. Search in either game language and by former perk names. Confirmed picks include readable perks from partial builds; pick rates use only complete builds, including known empty slots. Outcome rates exclude disconnects and unknown outcomes (killer rates require all four survivor outcomes). Small result samples are marked in amber; recorded associations are not proof of a perk's effectiveness. Anonymous players are included.
+Open **Perks & builds** to compare individual perks or exact combinations, independent of slot order. Select survivor or killer, your own builds, other players, allies or opponents, and a time period. Compare pairs and triples as well as complete builds. Search in either game language and by former perk names. Confirmed picks include readable perks from partial builds; pick rates use only complete builds, including known empty slots. Outcome rates exclude disconnects and unknown outcomes (killer rates require all four survivor outcomes). Small result samples are marked in amber; recorded associations are not proof of a perk's effectiveness. Anonymous players are included.
 
 ### Characters
 
@@ -96,7 +103,7 @@ Click **Test match** in the main window to explore the review screen and search 
 
 ### Record your first match
 
-After each match, open **MATCH SCOREBOARD**, press **F9**, review the results, and press Save (Ctrl+Enter). Anonymous players are included in match and perk statistics, but their nicknames are not recorded. Visible nicknames are retained even when a player is replaced by a bot.
+After each match, open **MATCH SCOREBOARD**, press **F9**, review the results, and press Save (Ctrl+Enter). The tracker locates the repeated scoreboard grid across different resolutions and UI scales; unfamiliar layouts may still need a corrected game UI scale or manual review. Anonymous players are included in match and perk statistics, but their nicknames are not recorded. Visible nicknames are retained even when a player is replaced by a bot.
 
 Example of the encounter summary (fictional data):
 
@@ -107,9 +114,17 @@ Example of the encounter summary (fictional data):
 
 ## Perk recognition
 
-A built-in multi-template database of compact similarity hashes covers all 339 perk names in the current catalog. No icon download or manual installation is required. After capture, review the four perk slots per participant. Type part of a perk name to filter the live list, then select with the mouse or arrow keys and Enter. Missing fields are highlighted in red and uncertain fields in amber; saving is never blocked. Renamed perks from Halloween, Hellraiser, Chucky and the historical Stranger Things removal are treated as a single identity with both names displayed, e.g. Will to Live (Decisive Strike). Old and new names are searchable, and historical statistics are merged on export. Visually ambiguous unrelated perks may require manual selection; empty and unknown slots are distinct.
+A built-in database of 10,227 multi-template similarity signatures covers all 339 catalog labels (327 unified names). Normalized glyph shape, position and fine contours help distinguish visually similar perks. No icon download or manual installation is required. After capture, review the four perk slots per participant. Type part of a perk name to filter the live list, then select with the mouse or arrow keys and Enter. Missing fields are highlighted in red and uncertain fields in amber; saving is never blocked. Renamed perks from Halloween, Hellraiser, Chucky and the historical Stranger Things removal are treated as a single identity with both names displayed, e.g. Will to Live (Decisive Strike). Old and new names are searchable, and historical statistics are merged on export. Visually ambiguous unrelated perks may require manual selection; empty and unknown slots are distinct.
 
 The optional perk reference button (`Эталоны перков`) can import a local ZIP or extracted PNG folder, for example an updated [NightLight Default Icons](https://nightlight.gg/packs/default) pack. Local corrections stay on your PC and are preserved by updates. The repository contains only recognition hashes and names, not game images. Search by either English or Russian titles, including historical names, regardless of the selected language. The game-name catalogue is sourced from [DBD FOG](https://dbdfog.ru/perks/) and archived Russian naming references; see [assets/README.md](assets/README.md). Recognition is best-effort; unusual UI scaling and new or visually identical icons may require correction. Perk pick rates use fully recognized builds; partial builds contribute to a separate count.
+
+## Performance and optional live tracking
+
+Use Settings → Performance to adjust each module's maximum capture rate with a slider or numeric input. F9 is independent of these settings. Choose the lower-CPU setup profile or lower rates and leave the timeline off on slower computers. Lower rates can miss short HUD events. The Diagnostics page shows actual capture frequency, memory, CPU and processing times, not a game FPS benchmark.
+
+**Timeline:** recording HUD events is experimental and off by default. Enable it in Settings or Live match log (Ctrl+8). After saving with F9, open Timeline in match history. Filter multiple event categories using checkboxes, zoom the timeline and select events. Main statistics, sessions, player cards and heatmap do not require timeline data. See [timeline setup and limitations](docs/timeline.md).
+
+Optional overlays are independent of match recording. They use visible screen data only; their use is not approved by Behaviour Interactive. Read each module's limitations before enabling it.
 
 ## Google Sheets (optional)
 
@@ -145,9 +160,3 @@ Please read [Security](SECURITY.md) before sharing diagnostic data.
 ## License
 
 [MIT](LICENSE). An independent fan project, not affiliated with Behaviour Interactive. Dead by Daylight and its artwork belong to their respective rights holders. Third-party assets are not covered by the code license.
-
-### Experimental match timeline
-
-Recording visible HUD events is optional and off by default for new configurations. Enable or disable it in Settings or Live match log; open **Timeline** in match history after saving the scoreboard with F9. Other statistics work without it. See [limitations and setup](docs/timeline.md).
-
-**Activity heatmap:** open Personal statistics → Activity heatmap to explore match counts and results by local weekday and save hour. [Details](docs/activity-heatmap.md).

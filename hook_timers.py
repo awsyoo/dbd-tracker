@@ -21,6 +21,20 @@ STATES=("free","hooked","downed","carried","dead","injured","escaped","sacrifice
 DS_SECONDS=60
 ENDURANCE_SECONDS=10
 SAMPLE_INTERVAL=.15
+FADE_SECONDS=.20
+
+@dataclass(frozen=True)
+class TimerFace:
+    remaining:float
+    opacity:float=1.
+
+def timer_face(remaining):
+    """Visual-only expiry; cancellations must pass None, not zero."""
+    if remaining>0:return TimerFace(remaining)
+    if -FADE_SECONDS<remaining<=0:
+        return TimerFace(0.,max(0.,1.+remaining/FADE_SECONDS))
+    return None
+
 PRESET_PATH=Path(__file__).resolve().parent/"assets"/"hud-state-signatures.json"
 
 @dataclass(frozen=True)
@@ -64,6 +78,20 @@ class HudProfile:
 def suggested_profile():
     # Normalized placement from a standard 16:9 killer HUD; adjust once per role.
     return HudProfile(.05859375,.48090278,.06597222,.07291667)
+
+def suggested_profiles(rect):
+    """Uncalibrated left/bottom anchored HUD hypotheses; pixels remain square."""
+    l,t,r,b=rect
+    w,h=r-l,b-t
+    if min(w,h)<=0:return [suggested_profile()]
+    base=suggested_profile()
+    x=base.x*(16/9)*h/w
+    # Anchor around the objective area near the bottom of the HUD.
+    anchor=.84
+    return [HudProfile(x*f,anchor+(base.y-anchor)*f,base.diameter*f,base.pitch*f)
+            for f in (1.,.85,1.15,.7,1.3)
+            if 0<x*f<1 and anchor+(base.y-anchor)*f>0]
+
 
 def adjust_box(box,handle,dx,dy,width,height):
     """Move the existing frame or resize any of its eight handles."""
@@ -288,6 +316,15 @@ class Slot:
             return max(0.,duration-(now-start))
         return remaining(self.ds_start,DS_SECONDS,cfg.ds),remaining(self.end_start,ENDURANCE_SECONDS,cfg.endurance)
 
+    def visual_values(self,now,cfg):
+        # A normal expiry fades for 200 ms. Disabled, pending and cancelled
+        # timers disappear immediately and never fabricate a new countdown.
+        def face(start,duration,enabled):
+            if not enabled or start<=0 or now<start:return None
+            return timer_face(duration-(now-start))
+        return face(self.ds_start,DS_SECONDS,cfg.ds),face(self.end_start,ENDURANCE_SECONDS,cfg.endurance)
+
+
 class TimerController:
     def __init__(self,root,home,find_window,blocked=lambda:False,capture_broker=None):
         self.root=root;self.path=Path(home)/"overlays"/"hook-timers.json"
@@ -445,17 +482,17 @@ class TimerController:
                 self.worker=threading.Thread(target=self._scan,args=(self.generation,game,profiles),daemon=True)
                 self.worker.start()
             render=None
-            if now<self.preview_until and self.preview_slot:
+            if now<self.preview_until+FADE_SECONDS and self.preview_slot and self.preview_until>0:
                 index,role=self.preview_slot
                 profile=self.settings.profiles.get(role)
                 if profile:
                     rect=(0,0,self.root.winfo_screenwidth(),self.root.winfo_screenheight())
                     elapsed=8-(self.preview_until-now)
-                    vals=[(0.,0.)]*4;vals[index]=(max(0,48-elapsed),max(0,8-elapsed))
+                    vals=[(None,None)]*4;vals[index]=(timer_face(48-elapsed) if elapsed<8 else TimerFace(40.,max(0.,1+(8-elapsed)/FADE_SECONDS)),timer_face(8-elapsed))
                     render=(profile.centres(rect),vals,rect)
             elif game and not self.suspended and self.active in profiles:
-                vals=[s.values(now,self.settings) for s in self.slots[self.active]]
-                if any(a>0 or b>0 for a,b in vals):
+                vals=[s.visual_values(now,self.settings) for s in self.slots[self.active]]
+                if any(a is not None or b is not None for a,b in vals):
                     render=(profiles[self.active].centres(game.bbox),vals,game.bbox)
             if render:
                 from hook_timer_window import TimerWindow

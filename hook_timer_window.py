@@ -1,43 +1,89 @@
 """Original circular countdown visuals; transparent, non-activating desktop window."""
 import math
+import time
 import sys
 import ctypes
 import tkinter as tk
 from overlay_window import KEY,native_window
 
+from hook_timers import TimerFace, DS_SECONDS, ENDURANCE_SECONDS
+
 PURPLE="#c193ff"
 YELLOW="#f4c84d"
+INK="#111216"
+EDGE="#08090b"
+TRACK="#36373e"
 
 def circle(canvas,x,y,r,**kw):
     return canvas.create_oval(x-r,y-r,x+r,y+r,**kw)
 
-def arc(canvas,x,y,r,fraction,color,width):
+def arc(canvas,x,y,r,fraction,color,width,**kw):
     if fraction<=0:return
-    if fraction>=.999:circle(canvas,x,y,r,outline=color,width=width)
+    if fraction>=.999:circle(canvas,x,y,r,outline=color,width=width,**kw)
     else:canvas.create_arc(x-r,y-r,x+r,y+r,start=90,extent=-360*fraction,
-                           style="arc",outline=color,width=width)
+                           style="arc",outline=color,width=width,**kw)
 
-def draw_slot(canvas,x,y,d,ds,endurance,scale=100,min_x=0):
-    """Keep the central portrait unobscured; shield sits against its left edge."""
-    s=d*scale/100
-    if ds>0:
-        radius=max(d*.5,s*.5)
-        width=max(2,round(s*.065))
-        circle(canvas,x,y,radius,outline="#4a355e",width=width)
-        arc(canvas,x,y,radius,ds/60,PURPLE,width)
-        bottom=y+max(d*.46,s*.45)
-        bw=max(13,s*.27);bh=max(9,s*.16)
-        canvas.create_rectangle(x-bw,bottom-bh,x+bw,bottom+bh,fill="#342144",outline="#8965a8")
-        canvas.create_text(x,bottom,text=str(math.ceil(ds)),font=("Segoe UI",max(9,round(s*.27)),"bold"),fill="#ffffff")
-    if endurance>0:
-        r=max(10,s*.28);cx=max(min_x+r+2,x-d*.47-r*.72);cy=y
-        circle(canvas,cx,cy,r,fill="#242018",outline="#6d5b2e",width=max(2,round(s*.047)))
-        arc(canvas,cx,cy,r-2,endurance/10,YELLOW,max(2,round(s*.05)))
-        # Original shield pictogram, not a copied game asset.
-        z=r*.33; top=cy-r*.65
-        canvas.create_polygon(cx,top,cx+z,top+z*.3,cx+z,top+z,
-                              cx,top+z*1.6,cx-z,top+z,cx-z,top+z*.3,fill=YELLOW,outline="")
-        canvas.create_text(cx,cy+r*.20,text=str(math.ceil(endurance)),font=("Segoe UI",max(9,round(r*.92)),"bold"),fill="#fff")
+def _face(value):
+    if isinstance(value,TimerFace):return value if value.opacity>0 else None
+    return TimerFace(value) if value is not None and value>0 else None
+
+def _stipple(face,outline=False):
+    # A Tk canvas has no per-primitive alpha. Density steps approximate the
+    # short fade without changing the configured opacity of other timers.
+    if face.opacity>=.88:return {}
+    pattern="gray75" if face.opacity>=.62 else "gray50" if face.opacity>=.37 else "gray25"
+    return {"outlinestipple" if outline else "stipple":pattern}
+
+def _pulse(color,remaining,now):
+    if not 0<remaining<=3:return color
+    # Subtle luminance modulation, not flashing or a change in geometry.
+    amount=.18*(1+math.sin(now*math.tau*1.25))/2
+    channels=[int(color[i:i+2],16) for i in (1,3,5)]
+    return "#"+"".join(f"{round(c+(255-c)*amount):02x}" for c in channels)
+
+def slot_geometry(x,y,d,scale=100,min_x=0):
+    """Visual elements stay outside the square sampled by core_box()."""
+    s=d*max(.7,min(1.3,scale/100))
+    width=max(1,round(s*.045))
+    radius=max(d*.5+max(0,(s-d)*.035),math.sqrt(2)*d*.31+(width+2)/2+.75)
+    badge=max(3.5,s*.16)
+    # Right-bottom corner, away from the core and the next portrait.
+    bx=x+max(d*.51,d*.31+badge+1.5);by=y+d*.34
+    shield=max(3.5,s*.245)
+    sx=x-d*.34-shield-1.5
+    # At the left screen edge shrink instead of pushing onto the central HUD.
+    available=(x-d*.34-min_x-3)/2
+    shield=min(shield,max(0,available))
+    sx=x-d*.34-shield-1.5
+    return radius,width,bx,by,badge,sx,shield
+
+def draw_slot(canvas,x,y,d,ds,endurance,scale=100,min_x=0,now=0.):
+    """Draw thin DS progress with a round badge; shield overlaps the left edge."""
+    radius,width,bx,by,badge,cx,r=slot_geometry(x,y,d,scale,min_x)
+    ds,endurance=_face(ds),_face(endurance)
+    if ds:
+        outlines=_stipple(ds,True)
+        circle(canvas,x,y,radius,outline=EDGE,width=width+2,**outlines)
+        circle(canvas,x,y,radius,outline=TRACK,width=width,**outlines)
+        arc(canvas,x,y,radius,ds.remaining/DS_SECONDS,_pulse(PURPLE,ds.remaining,now),width,**outlines)
+        circle(canvas,bx,by,badge,fill=INK,outline=EDGE,width=1,**_stipple(ds),**outlines)
+        # Negative Tk font sizes are physical pixels, not DPI-scaled points.
+        canvas.create_text(bx,by,text=str(math.ceil(ds.remaining)),
+                           font=("Segoe UI",-max(5,round(badge*1.18)),"bold"),fill="#ffffff",**_stipple(ds))
+    if endurance and r>=3.5:
+        outlines=_stipple(endurance,True)
+        circle(canvas,cx,y,r,fill=INK,outline=EDGE,width=2,**_stipple(endurance),**outlines)
+        stroke=max(1,round(r*.14));ring=max(2,r-stroke-1)
+        circle(canvas,cx,y,ring,outline=TRACK,width=stroke,**outlines)
+        arc(canvas,cx,y,ring,endurance.remaining/ENDURANCE_SECONDS,
+            _pulse(YELLOW,endurance.remaining,now),stroke,**outlines)
+        # Thin white original shield outline; numeral is in its own lower area.
+        z=r*.25;top=y-r*.53;bottom=top+z*1.9
+        canvas.create_polygon(cx,top,cx+z,top+z*.30,cx+z,top+z,
+                              cx,bottom,cx-z,top+z,cx-z,top+z*.30,
+                              fill="",outline="#ffffff",width=max(1,round(r*.075)),**outlines)
+        canvas.create_text(cx,y+r*.29,text=str(math.ceil(endurance.remaining)),
+                           font=("Segoe UI",-max(5,round(r*.62)),"bold"),fill="#ffffff",**_stipple(endurance))
 
 class TimerWindow:
     def __init__(self,root):
@@ -51,7 +97,7 @@ class TimerWindow:
     def show(self,centres,values,scale,opacity,rect=None):
         left=math.floor(min(x-d*1.4 for x,y,d in centres))
         top=math.floor(min(y-d*.85 for x,y,d in centres))
-        right=math.ceil(max(x+d*.85 for x,y,d in centres))
+        right=math.ceil(max(x+d*.95 for x,y,d in centres))
         bottom=math.ceil(max(y+d*.95 for x,y,d in centres))
         if rect:
             left=max(left,rect[0]);top=max(top,rect[1]);right=min(right,rect[2]);bottom=min(bottom,rect[3])
@@ -73,8 +119,9 @@ class TimerWindow:
                 if not self.visible:self.win.deiconify()
             self.position=position;self.visible=True
         self.canvas.delete("all")
+        now=time.monotonic()
         for (x,y,d),(ds,endurance) in zip(centres,values):
-            draw_slot(self.canvas,x-left,y-top,d,ds,endurance,scale)
+            draw_slot(self.canvas,x-left,y-top,d,ds,endurance,scale,now=now)
 
     def hide(self):
         if self.visible:self.win.withdraw();self.visible=False

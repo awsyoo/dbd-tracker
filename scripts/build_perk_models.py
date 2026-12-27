@@ -10,7 +10,7 @@ from PIL import Image, ImageDraw
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from tracker import (PERK_NAMES,PERK_SHARED_NAMES,perk_icon_name,perk_model_signature,
-                     reference_feature,scoreboard_feature,scoreboard_fixed_feature)
+                     reference_feature,scoreboard_feature,scoreboard_fixed_feature,perk_detail_feature)
 
 def render_template(image,size,shift=(0,0),brightness=.7,background=(62,39,72)):
     scene=Image.new("RGBA",(52,52),(24,32,36,255))
@@ -42,13 +42,16 @@ def build(archive,output):
             if key in PERK_SHARED_NAMES:
                 labels.append((key[0],PERK_SHARED_NAMES[key]))
             add("shape",labels,reference_feature(im))
+            add("detail",labels,perk_detail_feature(reference_feature(im)))
             for size in (38,44,50):
                 for shift in ((0,0),(-2,0),(2,0),(0,-2),(0,2)):
                     scene=render_template(im,size,shift)
-                    add("shape",labels,scoreboard_feature(scene))
+                    shape=scoreboard_feature(scene)
+                    add("shape",labels,shape)
+                    add("detail",labels,perk_detail_feature(shape))
                     add("frame",labels,scoreboard_fixed_feature(scene))
     expected={(r,n) for r,names in PERK_NAMES.items() for n in names}
-    for mode in ("shape","frame"):
+    for mode in ("shape","frame","detail"):
         if {(r,n) for m,r,n,_ in rows if m==mode}!=expected:
             raise ValueError(f"Incomplete {mode} model: original file unchanged")
     output=Path(output);output.mkdir(parents=True,exist_ok=True)

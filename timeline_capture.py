@@ -13,7 +13,7 @@ from capture_broker import CaptureCancelled
 from contextlib import nullcontext
 from recognition_cache import ExactFeatures
 
-from hook_timers import core_box, suggested_profile
+from hook_timers import core_box, suggested_profiles
 from timeline_hud import classify_state, deep_wound, chase_marker, collapse_bar, activity, hook_ticks, objective, hud_objectives, fractional_crop
 from map_overlay import Ocr, read_end_label, read_map_banner, region
 from digit_counter import counter_box
@@ -45,7 +45,8 @@ def read_observation(now,rect,capture,ocr,profiles,recording=False,read_names=Fa
     def feature(fn,image):return features.read(fn,image) if features is not None else fn(image)
     groups=set(HUD_INTERVALS if sampled is None else sampled)
     choices=[]
-    for p in profiles:
+    auto=not profiles
+    for p in profiles or suggested_profiles(rect):
         centers=p.centres(rect)
         x,y,d=centers[-1]
         group=bounded(rect,(x-d*.68,centers[0][1]-d*.52,x+d*2.35,y+d*1.7))
@@ -54,6 +55,13 @@ def read_observation(now,rect,capture,ocr,profiles,recording=False,read_names=Fa
             a,b,c,e=box;return shot.crop(tuple(round(v) for v in (a-group[0],b-group[1],c-group[0],e-group[1])))
         states=[feature(classify_state,local(core_box(c))) for c in centers]
         choices.append((sum(s is not None for s,c in states),sum(c for s,c in states if s is not None),centers,states,p,shot,group))
+        if auto and choices[-1][0]>=3:
+            obj,digit,_=hud_objectives(local,x,y,d,with_role=True,features=features)
+            # Independent objective evidence prevents choosing a similar
+            # scenery pattern. Prefer the first convincing geometry.
+            if digit is not None or obj in ("exit","hatch"):
+                choices=[choices[-1]]
+                break
     _,_,centers,states,profile,shot,group=max(choices,key=lambda c:c[:2])
     def local(box):
         a,b,c,e=box;return shot.crop(tuple(round(v) for v in (a-group[0],b-group[1],c-group[0],e-group[1])))
@@ -68,12 +76,29 @@ def read_observation(now,rect,capture,ocr,profiles,recording=False,read_names=Fa
         # objective evidence. A skipped group must not invalidate a live HUD.
         if not recording or count<3 or role is None:groups.add("objectives")
         if "objectives" in groups:
-            obj,fast_digit,role=hud_objectives(local,x,y,d,with_role=True,features=features,
+            obj,fast_digit,detected_role=hud_objectives(local,x,y,d,with_role=True,features=features,
                 alternate_crop=lambda box:fractional_crop(shot,tuple(v-group[i%2] for i,v in enumerate(box))))
-            if chase_history is not None:
-                if role:chase_history[("role",profile)]=role
-                else:role=chase_history.get(("role",profile))
-            if obj is None:obj=feature(objective,local((x-d*.53,y+d*.70,x+d*1.55,y+d*1.65)))
+            conflict=bool(recording and role and detected_role and detected_role!=role)
+            pending_key=("role_pending",profile)
+            if conflict and chase_history is not None:
+                previous=chase_history.get(pending_key)
+                hits=previous[2]+1 if previous and previous[0]==detected_role and 0<=now-previous[1]<=3 else 1
+                chase_history[pending_key]=(detected_role,now,hits)
+                # A role estimate on the first HUD frame can itself be wrong.
+                # Only sustained evidence can recalibrate the inferred layout.
+                conflict=hits<3
+            if conflict:
+                obj=fast_digit=None
+                role=None  # Do not read survivor activities from this frame.
+            elif detected_role:
+                role=detected_role
+                if chase_history is not None:
+                    chase_history[("role",profile)]=role
+                    chase_history.pop(pending_key,None)
+            elif chase_history is not None:
+                chase_history.pop(pending_key,None)
+            if obj is None and not conflict:
+                obj=feature(objective,local((x-d*.53,y+d*.70,x+d*1.55,y+d*1.65)))
             hatch=True if obj=="hatch" else False if obj in ("exit","generator") else None
             ready=True if obj in ("exit","hatch") else False if obj=="generator" else None
             if ready is not True:
@@ -137,7 +162,7 @@ def read_observation(now,rect,capture,ocr,profiles,recording=False,read_names=Fa
     valid=((count>=3 and (gen is not None or ready is True or recording or intro is not None)) or (recording and count>=2 and (gen is not None or ready is True))) and not end
     if not valid and chase_history is not None:
         for key in list(chase_history):
-            if isinstance(key,tuple) and len(key)==2 and isinstance(key[1],int):
+            if isinstance(key,tuple) and len(key)==2 and (isinstance(key[1],int) or not recording):
                 chase_history.pop(key,None)
     if valid and read_names:
         result=[];bots=[]
@@ -447,7 +472,7 @@ class TimelineController:
             recording=self.recorder.status=="recording"
             if now-self.last_scan < self.scan_interval():return
             self.last_scan=now
-            profiles=[self.active_profile] if recording and self.active_profile else list(dict.fromkeys(self.profiles())) or [suggested_profile()]
+            profiles=[self.active_profile] if recording and self.active_profile else list(dict.fromkeys(self.profiles()))
             read_names=recording and now-self.last_names>=(12 if sum(bool(v) for v in self.recorder.names.values())<4 else 20)
             if read_names:self.last_names=now
             read_end=now-self.last_end_scan>=2
