@@ -35,6 +35,17 @@ class SharedRecognitionTests(unittest.TestCase):
         self.assertTrue(self.broker.capture(self.game,"timers",self.game.bbox,self.valid)[1])
         self.assertEqual(self.grab.call_count,2)
 
+    def test_timestamp_is_original_shared_capture_not_consumer_time(self):
+        def grab(**kwargs):
+            self.clock[0]=10.04
+            return self.image
+        self.broker._grab=grab
+        _,native,at=self.broker.capture(self.game,"maps",self.game.bbox,self.valid,include_timestamp=True)
+        self.assertTrue(native);self.assertAlmostEqual(at,10.02)
+        self.clock[0]=10.09
+        _,native,at2=self.broker.capture(self.game,"timers",self.game.bbox,self.valid,include_timestamp=True)
+        self.assertFalse(native);self.assertEqual(at2,at)
+
     def test_single_module_uses_only_requested_crop(self):
         self.broker.can_share=lambda:False
         box=(-200,-100,-100,-50)
@@ -148,5 +159,6 @@ class SharedRecognitionTests(unittest.TestCase):
             with patch("PIL.ImageGrab.grab",return_value=im.crop((l,t,r,b))),patch("dbd_tracker.hook_timers.observe_icon",return_value=HudObservation(None)) as detect:
                 c._scan(c.generation,game,{"killer":profile,"survivor":profile})
                 self.assertEqual(detect.call_count,4)
-                generation,result,error=c.results.get_nowait()
+                generation,result,error,captured_at=c.results.get_nowait()
+                self.assertGreater(captured_at,0)
                 self.assertFalse(error);self.assertEqual(len(result["killer"]),4);self.assertEqual(len(result["survivor"]),4)

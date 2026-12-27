@@ -185,7 +185,7 @@ class LifecycleTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             c=TimerController(Mock(),Path(d),lambda:None)
             c.phase=lambda:"results";c.active="killer"
-            c.results.put((c.generation,{"killer":[None]*4},""))
+            c.results.put((c.generation,{"killer":[None]*4},"",10.))
             with patch.object(c,"_observe") as observer:
                 c.tick()
                 observer.assert_not_called()

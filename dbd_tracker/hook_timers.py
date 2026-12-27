@@ -207,7 +207,8 @@ def classify_observation(observation,refs,baseline=()):
 class TimerSettings:
     ds:bool=False
     endurance:bool=False
-    delay:float=2.
+    delay:float=0.
+    timing_version:int=2
     scale:int=100
     opacity:int=90
     profile_mode:str="auto"
@@ -223,9 +224,12 @@ class TimerSettings:
         except (OSError,ValueError):return cfg
         for key in ("ds","endurance"):
             if type(raw.get(key)) is bool:setattr(cfg,key,raw[key])
-        for key,lo,hi in (("delay",0,4),("scale",70,130),("opacity",30,100)):
+        for key,lo,hi in (("delay",-2,4),("scale",70,130),("opacity",30,100)):
             v=raw.get(key)
             if type(v) in (int,float) and math.isfinite(v) and lo<=v<=hi:setattr(cfg,key,v)
+        # Legacy default was an unconditional 2s wait. Preserve custom
+        # corrections, but migrate that old default to zero.
+        if raw.get("timing_version")!=2 and cfg.delay==2:cfg.delay=0.
         if raw.get("profile_mode") in ("auto",*ROLES):cfg.profile_mode=raw["profile_mode"]
         profiles=raw.get("profiles",{})
         if isinstance(profiles,dict):
@@ -279,31 +283,45 @@ class Slot:
     end_start:float=0.
     # Avoid using an unknown icon as a new reference immediately before hooking.
     baseline:list=field(default_factory=list)
-    candidate:object=None
-    candidate_since:float=0.
+    pending_since:float=0.
+    last_sample:float|None=None
+    transition_uncertain:bool=False
 
     def reset(self):
         self.stable=self.pending=None;self.hits=0;self.armed=False;self.last_hook=0
-        self.ds_start=self.end_start=0;self.baseline.clear();self.candidate=None
+        self.ds_start=self.end_start=0;self.baseline.clear();self.pending_since=0.;self.last_sample=None;self.transition_uncertain=False
 
     def observe(self,name,now,delay,vec=None):
-        if name=="hooked":self.last_hook=now
+        if self.last_sample is not None and now<=self.last_sample:return False
+        self.last_sample=now
+        if name=="hooked":self.last_hook=now;self.transition_uncertain=False
         elif self.armed and now-self.last_hook>4:self.armed=False
         if name is None:
-            self.pending=None;self.hits=0
+            self.pending=None;self.hits=0;self.pending_since=0.;self.transition_uncertain=True
             if self.armed and now-self.last_hook>4:self.armed=False
             return False
-        if name!=self.pending:self.pending=name;self.hits=1
-        else:self.hits=min(3,self.hits+1)
+        # Injury/healthy portraits can alternate around the animation;
+        # both indicate a release from the same confirmed hook.
+        compatible=self.armed and name in ("free","injured") and self.pending in ("free","injured")
+        if name!=self.pending and not compatible:
+            self.pending=name;self.hits=1;self.pending_since=now
+        else:
+            self.pending=name;self.hits=min(3,self.hits+1)
         if self.hits<3:return False
         if name=="free" and vec is not None and len(self.baseline)<3 and not any(similarity(vec,b)>.98 for b in self.baseline):
             self.baseline.append(vec)
         if name==self.stable and not (name=="hooked" and not self.armed):return False
         self.stable=name
         if name=="hooked":
-            self.armed=True;self.ds_start=self.end_start=0.;self.candidate=None
+            self.armed=True;self.ds_start=self.end_start=0.
         elif name in ("free","injured") and self.armed and now-self.last_hook<=4:
-            self.armed=False;self.ds_start=self.end_start=now+delay;return True
+            # Estimate the transition between the last hook and first
+            # matching portrait, never from the third confirming frame.
+            # Across a long/ambiguous gap keep the first observed frame.
+            first=self.pending_since
+            span=first-self.last_hook
+            onset=first-span/2 if not self.transition_uncertain and 0<=span<=1.25 else first
+            self.armed=False;self.ds_start=self.end_start=onset+delay;return True
         elif name in ("carried","dead","escaped","sacrificed"):
             self.armed=False;self.ds_start=self.end_start=0.
         elif name=="downed":
@@ -337,7 +355,7 @@ class TimerController:
         self.preview_slot=None;self.preview_until=0.;self.calibrating=False
         self.status="waiting" if self.settings.enabled else "disabled"
         self.last_states={role:[None]*4 for role in ROLES}
-        self._reference_cache=None;self.hud_misses=0;self.hud_last_seen=None;self.features=ExactFeatures()
+        self._reference_cache=None;self.hud_misses=0;self.hud_last_seen=None;self.last_sample_at=None;self.features=ExactFeatures()
 
     def save(self,reset=False):
         self.settings.save(self.path)
@@ -346,7 +364,7 @@ class TimerController:
         self.error=""
 
     def finish_match(self):
-        self.generation+=1;self.active=None;self.preview_until=0.;self.last_game=None;self.hud_misses=0;self.hud_last_seen=None;self.features=ExactFeatures()
+        self.generation+=1;self.active=None;self.preview_until=0.;self.last_game=None;self.hud_misses=0;self.hud_last_seen=None;self.last_sample_at=None;self.features=ExactFeatures()
         self.last_states={role:[None]*4 for role in ROLES}
         for slots in self.slots.values():
             for slot in slots:slot.reset()
@@ -395,17 +413,21 @@ class TimerController:
                     min(r,max(v[2] for v in flat)),min(b,max(v[3] for v in flat)))
             if region[0]>=region[2] or region[1]>=region[3]:return
             def active():return not self.closed and self.settings.enabled and self.phase() in ("unknown","match") and generation==self.generation and not self.blocked() and self.find_window()==game
-            shot=(self.capture_broker.capture(game,"timers",region,active)[0] if self.capture_broker is not None
-                  else ImageGrab.grab(bbox=region,all_screens=True))
+            if self.capture_broker is not None:
+                shot,_,captured_at=self.capture_broker.capture(game,"timers",region,active,include_timestamp=True)
+            else:
+                before=time.monotonic()
+                shot=ImageGrab.grab(bbox=region,all_screens=True)
+                captured_at=(before+time.monotonic())/2
             if generation!=self.generation or self.blocked() or self.find_window()!=game:return
             # Identical calibrated layouts share features, but slots retain their own state.
             features=self.features
             unique={bbox:features.read(observe_icon,shot.crop((bbox[0]-region[0],bbox[1]-region[1],bbox[2]-region[0],bbox[3]-region[1])))
                     for bbox in dict.fromkeys(flat)}
             result={role:[unique[bbox] for bbox in group] for role,group in boxes.items()}
-            self.results.put((generation,result,""))
+            self.results.put((generation,result,"",captured_at))
         except CaptureCancelled:return
-        except Exception as exc:self.results.put((generation,{},str(exc)[:150]))
+        except Exception as exc:self.results.put((generation,{},str(exc)[:150],time.monotonic()))
 
     def _observe(self,result,now):
         if self._reference_cache is None:
@@ -467,11 +489,13 @@ class TimerController:
             phase=self.phase()
             if phase not in ("unknown","match") and (self.last_game is not None or self.active is not None):self.finish_match()
             while True:
-                try:generation,result,error=self.results.get_nowait()
+                try:generation,result,error,captured_at=self.results.get_nowait()
                 except queue.Empty:break
                 if generation!=self.generation or phase not in ("unknown","match"):continue
-                self.error=error
-                if not error:self._observe(result,now)
+                if not 0<=time.monotonic()-captured_at<=max(2.5,3*self.capture_interval()):continue
+                if self.last_sample_at is not None and captured_at<=self.last_sample_at:continue
+                self.last_sample_at=captured_at;self.error=error
+                if not error:self._observe(result,captured_at)
             self.expire_missing_hud(now)
             game=None
             if (phase in ("unknown","match") and sys.platform=="win32" and self.settings.enabled

@@ -49,7 +49,9 @@ class HookTimerTests(unittest.TestCase):
             self.assertEqual([slot.armed for slot in c.slots["killer"]],[False,True,False,False])
             transitioned=list(observations);transitioned[1]=observations[2]
             for t in (11.,11.2,11.4):c._observe({"killer":transitioned},t)
-            self.assertEqual([slot.values(13.4,c.settings) for slot in c.slots["killer"]],[(0,0),(60,10),(0,0),(0,0)])
+            self.assertAlmostEqual(c.slots["killer"][1].values(13.4,c.settings)[0],57.3)
+            self.assertAlmostEqual(c.slots["killer"][1].values(13.4,c.settings)[1],7.3)
+            self.assertTrue(all(slot.values(13.4,c.settings)==(0,0) for i,slot in enumerate(c.slots["killer"]) if i!=1))
             c.close()
 
     def test_pale_portrait_is_free(self):
@@ -94,8 +96,10 @@ class HookTimerTests(unittest.TestCase):
         for t in (11.,11.2):self.assertFalse(a.observe("free",t,cfg.delay))
         self.assertTrue(a.observe("free",11.4,cfg.delay))
         self.assertEqual(a.values(12,cfg),(0,0))
-        self.assertEqual(a.values(13.4,cfg),(60,10))
-        self.assertAlmostEqual(a.values(18.4,cfg)[0],55)
+        self.assertAlmostEqual(a.values(12.7,cfg)[0],60)
+        self.assertAlmostEqual(a.values(13.4,cfg)[0],59.3)
+        self.assertAlmostEqual(a.values(13.4,cfg)[1],9.3)
+        self.assertAlmostEqual(a.values(18.4,cfg)[0],54.3)
         self.assertEqual(b.values(18.4,cfg),(0,0))
         self.assertEqual(a.values(24,cfg)[1],0)
         for t in (25.,25.2,25.4):a.observe("carried",t,cfg.delay)
@@ -104,6 +108,52 @@ class HookTimerTests(unittest.TestCase):
         for t in (31.,31.2,31.4):a.observe("dead",t,cfg.delay)
         self.assertEqual(a.values(32,cfg),(0,0))
         self.assertFalse(a.armed)
+
+    def test_exact_capture_transition_not_confirmation_or_processing_time(self):
+        cfg=TimerSettings(ds=True,endurance=True)
+        s=Slot()
+        for t in (10,10.15,10.3,10.45):s.observe("hooked",t,cfg.delay)
+        self.assertFalse(s.observe("injured",10.60,cfg.delay))
+        self.assertFalse(s.observe("free",10.75,cfg.delay))
+        self.assertTrue(s.observe("injured",10.90,cfg.delay))
+        self.assertAlmostEqual(s.ds_start,10.525)
+        self.assertAlmostEqual(s.end_start,10.525)
+        self.assertAlmostEqual(s.values(11.25,cfg)[0],59.275)
+        self.assertAlmostEqual(s.values(11.25,cfg)[1],9.275)
+        self.assertAlmostEqual(s.values(20.525,cfg)[1],0)
+
+    def test_unknown_transition_and_duplicate_frames_are_conservative(self):
+        s=Slot()
+        for t in (10,10.2,10.4):s.observe("hooked",t,0.)
+        s.observe(None,10.6,0.)
+        s.observe("free",10.8,0.)
+        s.observe("free",10.8,0.) # same frame must not count twice
+        self.assertFalse(s.observe("free",11.,0.))
+        self.assertTrue(s.observe("injured",11.2,0.))
+        self.assertAlmostEqual(s.ds_start,10.8)
+
+    def test_default_migration_and_signed_offset(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/"settings.json"
+            p.write_text(json.dumps({"delay":2,"ds":True}))
+            self.assertEqual(TimerSettings.load(p).delay,0.)
+            p.write_text(json.dumps({"delay":1.5}))
+            self.assertEqual(TimerSettings.load(p).delay,1.5)
+            cfg=TimerSettings(delay=2.);cfg.save(p)
+            self.assertEqual(TimerSettings.load(p).delay,2.)
+            cfg.delay=-.4;cfg.save(p)
+            self.assertEqual(TimerSettings.load(p).delay,-.4)
+
+    def test_queued_capture_preserves_capture_time(self):
+        with tempfile.TemporaryDirectory() as d:
+            c=TimerController(Mock(),Path(d),lambda:None)
+            c.results.put((c.generation,{"killer":[None]*4},"",10.))
+            with patch("dbd_tracker.hook_timers.time.monotonic",return_value=10.6),patch.object(c,"_observe") as obs:
+                c.tick()
+                obs.assert_called_once_with({"killer":[None]*4},10.)
+            c.results.put((c.generation,{"killer":[None]*4},"",9.))
+            with patch("dbd_tracker.hook_timers.time.monotonic",return_value=11.),patch.object(c,"_observe") as obs:
+                c.tick();obs.assert_not_called()
 
     def test_unknown_and_unconfirmed_frames_never_trigger(self):
         s=Slot()
@@ -125,7 +175,7 @@ class HookTimerTests(unittest.TestCase):
                             "survivor":[vector(2)]*4},t)
             self.assertEqual(c.active,"killer")
             for t in (11.,11.2,11.4):c._observe({"killer":[vector(1)]*4},t)
-            self.assertEqual(c.slots["killer"][0].values(13.4,c.settings),(60,0))
+            self.assertAlmostEqual(c.slots["killer"][0].values(13.4,c.settings)[0],57.3)
             self.assertEqual(c.slots["killer"][1].values(13.4,c.settings),(0,0))
             c.finish_match();self.assertIsNone(c.active)
             self.assertEqual(c.slots["killer"][0].values(14,c.settings),(0,0))

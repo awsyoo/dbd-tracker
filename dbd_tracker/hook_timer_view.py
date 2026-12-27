@@ -174,7 +174,7 @@ def open_timers(parent,controller,language):
     def mode(_):
         cfg.profile_mode=("auto",*ROLES)[profile_combo.current()];save(True)
     profile_combo.bind("<<ComboboxSelected>>",mode)
-    for label,prop,lo,hi in ((tr("Задержка (с)","Start delay (s)"),"delay",0,4),
+    for label,prop,lo,hi in ((tr("Поправка времени (с)","Timing offset (s)"),"delay",-2,4),
                              (tr("Размер (%)","Size (%)"),"scale",70,130),(tr("Непрозрачность (%)","Opacity (%)"),"opacity",30,100)):
         r=ttk.Frame(left);r.pack(fill="x",pady=(2,0))
         ttk.Label(r,text=label).pack(side="left")
@@ -183,6 +183,7 @@ def open_timers(parent,controller,language):
             n=round(float(v),1) if prop=="delay" else round(float(v));setattr(cfg,prop,n);value.configure(text=str(n))
         slider=ttk.Scale(left,from_=lo,to=hi,command=change);slider.set(getattr(cfg,prop));slider.pack(fill="x")
         slider.bind("<ButtonRelease-1>",lambda _:save());slider.bind("<KeyRelease>",lambda _:save())
+    ttk.Label(left,text=tr("0 = момент изменения HUD. Плюс сдвигает отсчёт позже, минус раньше.","0 = HUD transition. Positive starts later, negative earlier."),style="Muted.TLabel",wraplength=400).pack(anchor="w",pady=(4,0))
     status=tk.StringVar(master=page)
     ttk.Label(left,textvariable=status,style="Muted.TLabel",wraplength=400).pack(anchor="w",pady=(6,0))
     ttk.Label(right,text=tr("Предпросмотр","Preview"),style="Section.TLabel").pack(anchor="w")

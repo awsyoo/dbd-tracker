@@ -20,8 +20,11 @@ class CaptureBroker:
         self._closed=False
         self.monitor=PerformanceMonitor(clock)
 
-    def capture(self, game, consumer, box, valid):
+    def capture(self, game, consumer, box, valid, *, include_timestamp=False):
         """Return an independent crop and whether a native grab was necessary.
+
+        With include_timestamp, also return the original monotonic capture time,
+        even for frames shared by another module.
 
         A consumer never receives the same snapshot twice; independent
         confirmations still require independent frames. Validate focus/cancel
@@ -45,21 +48,24 @@ class CaptureBroker:
             # to consume a tiny crop, and retain nothing for hypothetical peers.
             if not self.can_share():
                 self._frame=None
+                before=self._clock()
                 image=grab(bbox=box,all_screens=True)
+                captured_at=(before+self._clock())/2
                 check()
                 native,shared=self._counts;self._counts=(native+1,shared)
                 self.monitor.capture(consumer,True,(time.perf_counter()-started)*1000)
-                return image,True
+                return (image,True,captured_at) if include_timestamp else (image,True)
             now=self._clock()
             frame=self._frame
             if frame is not None and frame[0]==game and now-frame[1]<=self.max_age and consumer not in frame[3]:
-                _,_,image,used=frame
+                _,captured_at,image,used=frame
                 native=False
             else:
                 self._frame=None
                 image=grab(bbox=game.bbox,all_screens=True)
                 used=set()
-                self._frame=(game,now,image,used)
+                captured_at=(now+self._clock())/2
+                self._frame=(game,captured_at,image,used)
                 native=True
             check()
             used.add(consumer)
@@ -67,7 +73,7 @@ class CaptureBroker:
             self._counts=(native_count+int(native),shared_count+int(not native))
             result=image.crop((x-a,y-b,r-a,t-b))
             self.monitor.capture(consumer,native,(time.perf_counter()-started)*1000)
-            return result,native
+            return (result,native,captured_at) if include_timestamp else (result,native)
 
     def prune(self, blocked=False):
         """Release the one cached image promptly without blocking the UI."""
