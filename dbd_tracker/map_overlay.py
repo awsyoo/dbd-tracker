@@ -207,7 +207,7 @@ class OverlayController:
         self.root=root; self.home=Path(home)/"overlays";self.path=self.home/"settings.json"
         self.settings=OverlaySettings.load(self.path);self.library=MapLibrary(self.home/"maps")
         self.find_window=find_window;self.blocked=blocked;self.state=DetectionState();self.capture_broker=capture_broker;self.ocr_pool=ocr_pool
-        self.phase=lambda:"unknown";self.capture_interval=lambda:.8;self.last_phase="unknown";self.map_hint=lambda:None
+        self.phase=lambda:"unknown";self.capture_interval=lambda:.8;self.last_phase="unknown";self.map_hint=lambda:None;self.on_map_detected=lambda map_id,now:None
         self.generation=0;self.results=queue.Queue();self.worker=None;self.timer=None;self.ocr=None;self.ocr_language=None
         self.last_scan=0.;self.last_end_scan=0.;self.retry_at=0.;self.error="";self.game=None;self.window=None;self.preview_until=0.;self.manual=None
         self.listeners=[];self.closed=False;self.suspended=False
@@ -302,6 +302,7 @@ class OverlayController:
                     self.state.observe(map_id,end,now)
                     confirmed=(map_id is not None and self.state.current==map_id and
                                self.state.pending==map_id and self.state.hits>=2)
+                    if confirmed and (self.state.hits==2 or self.state.current!=old):self.on_map_detected(map_id,now)
                     if self.state.current!=old or confirmed:self.manual=None
                 self.notify()
             phase=self.phase()

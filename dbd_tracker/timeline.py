@@ -116,7 +116,7 @@ class Recorder:
     """Confirm coherent observations with shared boundaries, never invent unseen stages."""
     def __init__(self):
         self.id=None; self.started=0.; self.last=0.; self.partial=True
-        self.start_candidate=None; self.intro=None; self.end_hits=0; self.end_seen=None
+        self.start_candidate=None; self.intro=None; self.awaiting_hud=False; self.end_hits=0; self.end_seen=None
         self.stable=[None]*4; self.pending=[None]*4; self.intervals={}
         self.gen=None; self.gen_pending=None; self.gap=False
         self.names={}; self.name_pending={}; self.score_visible={}; self.events=[]; self.status="idle"
@@ -134,6 +134,12 @@ class Recorder:
         self.id=uuid.uuid4().hex; self.started=now; self.last=now; self.started_at=wall_time()
         self.partial=not bool(intro); self.status="recording"
         self.emit("start","match",now,payload={"partial":self.partial,"map":intro})
+
+    def begin_from_intro(self,now,map_id):
+        """A confirmed map banner starts the session before HUD appears."""
+        if self.id or not map_id:return
+        self.intro=(map_id,now)
+        self.begin(now,map_id);self.awaiting_hud=True
 
     def close_interval(self,slot,now,complete=True,approximate=False,missing_intermediate=False):
         item=self.intervals.pop(slot,None)
@@ -382,7 +388,7 @@ class Recorder:
         for slot in list(self.intervals):self.close_interval(slot,self.state_seen[slot] if self.state_seen[slot] is not None else self.last,False)
         for slot in list(self.chase_started):self.close_chase(slot,self.flag_seen.get(("chase",slot),self.last),False)
         for slot in list(self.activity_started):self.close_activity(slot,self.activity_seen.get(slot,self.last),False)
-        self.partial=self.partial or not confirmed or self.gap
+        self.partial=self.partial or not confirmed or self.gap or self.awaiting_hud
         self.emit("end" if confirmed else "interrupted","match",self.last)
         self.status="finished" if confirmed else "interrupted"
 
@@ -400,15 +406,16 @@ class Recorder:
             self.end_hits=0;self.end_seen=None
         if not o.valid:
             self.start_candidate=None
-            if self.id and o.now-self.last>=3:self.lose(o.now)
+            if self.id and not self.awaiting_hud and o.now-self.last>=3:self.lose(o.now)
             return
         if not self.id:
             if all(s in ("escaped","sacrificed","dead") for s in o.states):return
             if self.start_candidate is None:self.start_candidate=o.now;return
-            if o.now-self.start_candidate>5:self.start_candidate=o.now;return
+            if o.now-self.start_candidate>10:self.start_candidate=o.now;return
             intro=self.intro[0] if self.intro and o.now-self.intro[1]<15 else None
             self.begin(self.start_candidate,intro)
-        if o.now-self.last>STATE_TIMEOUT:self.lose(o.now)
+        if not self.awaiting_hud and o.now-self.last>STATE_TIMEOUT:self.lose(o.now)
+        self.awaiting_hud=False
         if self.gap:
             self.emit("resume","match",o.now);self.gap=False
         self.last=o.now
@@ -512,9 +519,13 @@ class TimelineStore:
                 if len(anon)==1 and sum(name_key(v)==name_key(nick) for v in names.values())==1:
                     mapping[slot]={"slot":anon[0].slot,"nickname":"","character":anon[0].character}
         nonempty=sum(bool(v) for v in names.values())
-        if nonempty>=2 and not mapping:return
-        db.execute("UPDATE timeline_sessions SET match_id=?,participants=?,names='{}' WHERE id=?",
-                   (match_id,json.dumps(mapping,ensure_ascii=False),session_id))
+        # The session was explicitly reserved for this scoreboard by F9.
+        # OCR disagreement must not erase the entire chronology. Keep only
+        # uniquely verified identities, leaving other HUD slots unnamed.
+        db.execute("""UPDATE timeline_sessions SET match_id=?,participants=?,names='{}',
+                   partial=CASE WHEN ? THEN 1 ELSE partial END
+                   WHERE id=? AND NOT EXISTS(SELECT 1 FROM timeline_sessions WHERE match_id=?)""",
+                   (match_id,json.dumps(mapping,ensure_ascii=False),int(nonempty>len(mapping)),session_id,match_id))
 
     def live(self,session_id):
         if not session_id:return None

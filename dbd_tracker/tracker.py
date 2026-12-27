@@ -29,7 +29,7 @@ from dbd_tracker.capture_rates import normalize_rates, interval as capture_inter
 from dbd_tracker.map_stats import canonical_map_id,map_label,map_choices
 from scripts.update_app import latest_release, validate_checkout
 
-VERSION = "0.9.27"
+VERSION = "0.9.28"
 FROZEN = bool(getattr(sys, "frozen", False))
 # Bundled assets are in PyInstaller's _internal directory, not beside the exe.
 ROOT = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parents[1]
@@ -2210,6 +2210,9 @@ class Store:
             result=db.execute("""INSERT OR IGNORE INTO matches(id,fingerprint,played_at,my_role,my_character,my_score,anonymous_count,bot_count,skipped_count,my_outcome,dead_count,escape_count,left_count,outcome_count,my_perks,my_slot,map_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",(next_id,fingerprint,played_at or datetime.now().astimezone().isoformat(timespec="seconds"),*match_values(rows,own,result_data),canonical_map_id(map_id)))
             if not result.rowcount:
                 mid,old_known,old_role,old_my_perks,edited=db.execute("SELECT id,outcome_count,my_role,my_perks,manually_edited FROM matches WHERE fingerprint=?",(fingerprint,)).fetchone()
+                if timeline_id:
+                    from dbd_tracker.timeline import TimelineStore
+                    TimelineStore.link(db,timeline_id,mid,rows)
                 if edited:return False
                 if canonical_map_id(map_id):db.execute("UPDATE matches SET map_id=? WHERE id=? AND map_id=''",(map_id,mid))
                 if known and known>=old_known:
@@ -3101,7 +3104,9 @@ def run_gui(cfg, store, *, preview_driver=None):
         for module,controller in (("maps",overlay),("timers",timers),("streamers",streamers),("timeline",timeline),("phase",phases)):
             controller.capture_interval=lambda module=module:capture_interval(cfg,module)
         overlay.map_hint=timeline.map_hint=phases.map_hint
+        overlay.on_map_detected=timeline.begin_from_map
         phases.track_maps=lambda:cfg.get("map_tracking_enabled",True)
+        phases.timeline_maps=timeline.enabled
         # A confirmed independent phase now gates lobby checks; timeline is not required.
         captures.can_share=lambda:sum(on and phases.allows(module) for on,module in zip(enabled_modules(),("maps","timers","streamers","timeline")))>=1
     except Exception:
@@ -3980,14 +3985,16 @@ def run_gui(cfg, store, *, preview_driver=None):
             events.put(("image",image))
         except Exception as exc:events.put(("complete",L(str(exc)),False))
     capture_map=""
+    capture_at=None
     def pump():
-        nonlocal update_checking,pending_update,capture_map,update_tag
+        nonlocal update_checking,pending_update,capture_map,capture_at,update_tag
         if stop.is_set():captures.close();return
         captures.prune(busy.is_set())
         try:
             while True:
                 e=events.get_nowait()
                 if e[0]=="capture_request":
+                    capture_at=time.monotonic()
                     capture_map=phases.map_visit.candidate(time.monotonic()) if cfg.get("map_tracking_enabled",True) else ""
                     # Remove our own overlay before grabbing the scoreboard.
                     overlay.finish_match()
@@ -4004,9 +4011,9 @@ def run_gui(cfg, store, *, preview_driver=None):
                 elif e[0]=="recognized":
                     rows=e[2]
                     timeline_id=None
-                    if cfg.get("timeline_enabled",False) and len(rows)==5 and sum(bool(r.character) for r in rows)>=4:
-                        try:timeline_id=timeline.freeze()
-                        except sqlite3.Error:pass
+                    if cfg.get("timeline_enabled",False) and len(rows)==5:
+                        try:timeline_id=timeline.freeze(capture_at)
+                        except sqlite3.Error as exc:timeline.error=str(exc)[:160]
                     review(e[1],rows,timeline_id=timeline_id,map_id=capture_map)
                 elif e[0]=="update":
                     update_checking=False

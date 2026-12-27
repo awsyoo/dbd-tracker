@@ -55,6 +55,7 @@ def open_live_timeline(parent,controller,language,embedded=False,set_enabled=Non
     labels={"disabled":L("Отключено","Disabled"),"busy":L("Пауза: обработка матча","Paused: processing match"),
         "unfocused":L("Ожидание активного окна DBD","Waiting for DBD foreground"),"phase_wait":L("Ожидание матча","Waiting for match"),"error":L("Ошибка распознавания","Recognition error"),
         "finished":L("Матч завершён","Match finished"),"interrupted":L("Запись прервана","Interrupted"),
+        "intro":L("Запись начата: карта определена, ожидание HUD","Recording started: map detected, waiting for HUD"),
         "scanning":L("Поиск HUD","Looking for HUD"),"hud_missing":L("HUD не подтверждён","HUD not confirmed"),
         "confirming":L("Подтверждение начала матча","Confirming match start"),"recording":L("Запись идёт","Recording")}
     def label_event(e):
@@ -106,7 +107,7 @@ def open_live_timeline(parent,controller,language,embedded=False,set_enabled=Non
                       f" · OCR {p['ocr_ms']:.1f} "+L("мс","ms")+
                       f" · "+L("Повторы OCR из кэша","OCR cache hits")+f": {p['ocr_cache_hits']} · "+L("Общие кадры","Shared frames")+f": {p.get('shared_grabs',0)}") if p else "")
             elapsed.set(clock(snap.get("elapsed_ms") or snap.get("duration_ms") or 0).split(".")[0])
-            current.configure(text=labels.get(mode,mode),fg=theme.OK if mode=="recording" else theme.MISSING_TEXT if mode=="error" else theme.UNCERTAIN_TEXT)
+            current.configure(text=labels.get(mode,mode),fg=theme.OK if mode in ("recording","intro") else theme.MISSING_TEXT if mode=="error" else theme.UNCERTAIN_TEXT)
             age=f"{snap['age']:.1f}s" if snap["age"] is not None else "—"
             phase_labels={"menu":L("Меню","Menu"),"lobby":L("Лобби","Lobby"),"loading":L("Загрузка","Loading"),"match":L("Матч","Match"),"results":L("Результаты","Results"),"unknown":L("Не определён","Unknown")}
             phase_label=phase_labels.get(snap.get("phase"),phase_labels["unknown"])

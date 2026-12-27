@@ -337,7 +337,7 @@ class TimerController:
         self.preview_slot=None;self.preview_until=0.;self.calibrating=False
         self.status="waiting" if self.settings.enabled else "disabled"
         self.last_states={role:[None]*4 for role in ROLES}
-        self._reference_cache=None;self.hud_misses=0;self.features=ExactFeatures()
+        self._reference_cache=None;self.hud_misses=0;self.hud_last_seen=None;self.features=ExactFeatures()
 
     def save(self,reset=False):
         self.settings.save(self.path)
@@ -346,7 +346,7 @@ class TimerController:
         self.error=""
 
     def finish_match(self):
-        self.generation+=1;self.active=None;self.preview_until=0.;self.last_game=None;self.hud_misses=0;self.features=ExactFeatures()
+        self.generation+=1;self.active=None;self.preview_until=0.;self.last_game=None;self.hud_misses=0;self.hud_last_seen=None;self.features=ExactFeatures()
         self.last_states={role:[None]*4 for role in ROLES}
         for slots in self.slots.values():
             for slot in slots:slot.reset()
@@ -421,11 +421,12 @@ class TimerController:
         choices=[]
         for role,vecs in result.items():
             slots=self.slots[role];score=0.
-            for i,(slot,observation) in enumerate(zip(slots,vecs)):
-                name,confidence=classify_observation(observation,refs,slot.baseline)
+            classified=[classify_observation(observation,refs,slot.baseline) for slot,observation in zip(slots,vecs)]
+            coherent=sum(name is not None for name,_ in classified)>=2
+            for i,(slot,observation,(name,confidence)) in enumerate(zip(slots,vecs,classified)):
                 self.last_states[role][i]=name
                 vec=observation.vector if isinstance(observation,HudObservation) else observation
-                slot.observe(name,now,self.settings.delay,vec)
+                slot.observe(name if coherent else None,now,self.settings.delay,vec)
                 if name=="hooked" and slot.stable=="hooked":score=max(score,confidence)
             if score:choices.append((score,role))
         if (self.active is None or not self._has_active_timer(now)) and choices:
@@ -439,7 +440,19 @@ class TimerController:
                     self.active=choices[0][1]
         if self.active is None and self.settings.profile_mode in result:
             self.active=self.settings.profile_mode
-        self.hud_misses=0 if any(any(s is not None for s in self.last_states[role]) for role in result) else min(3,self.hud_misses+1)
+        # A stray portrait-like patch on a menu is not evidence of a HUD.
+        # Only a coherent layout renews the lease; one missing frame is harmless.
+        roles=(self.active,) if self.active in result else result
+        visible=any(sum(s is not None for s in self.last_states[role])>=2 for role in roles)
+        if visible:self.hud_last_seen=now;self.hud_misses=0
+        else:self.hud_misses=min(3,self.hud_misses+1)
+
+    def expire_missing_hud(self,now):
+        if self.hud_last_seen is None:return
+        # Respect the configured rate on slower machines, including OCR/capture stalls.
+        if now-self.hud_last_seen>=max(2.5,3*self.capture_interval()):
+            self.finish_match()
+
 
     def scan_interval(self,now):
         if self.error:return max(1.,self.capture_interval())
@@ -451,15 +464,16 @@ class TimerController:
         if self.closed:return
         now=time.monotonic();game=None;render=None;profiles={};ready=False
         try:
+            phase=self.phase()
+            if phase not in ("unknown","match") and (self.last_game is not None or self.active is not None):self.finish_match()
             while True:
                 try:generation,result,error=self.results.get_nowait()
                 except queue.Empty:break
-                if generation!=self.generation:continue
+                if generation!=self.generation or phase not in ("unknown","match"):continue
                 self.error=error
                 if not error:self._observe(result,now)
-            phase=self.phase()
+            self.expire_missing_hud(now)
             game=None
-            if phase not in ("unknown","match") and self.last_game is not None:self.finish_match()
             if (phase in ("unknown","match") and sys.platform=="win32" and self.settings.enabled
                     and not self.calibrating and not self.blocked()):
                 game=self.find_window()

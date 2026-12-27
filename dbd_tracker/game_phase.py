@@ -125,7 +125,7 @@ class PhaseController:
         self.capture_interval=lambda:.85;self.state=PhaseState();self.game=None;self.generation=0;self.timer=None;self.worker=None;self.closed=False
         self.results=queue.Queue();self.last_scan=-1e9;self.last_map=-1e9;self.features=ExactFeatures()
         self.ocr=None;self.ocr_lang=None;self.ocr_cache=None;self.control_cache=None;self.error=""
-        self.map_visit=MapVisit();self.track_maps=lambda:False
+        self.map_visit=MapVisit();self.track_maps=lambda:False;self.timeline_maps=lambda:False
     def current(self):return self.state.current(time.monotonic())
     def allows(self,module):return self.state.allows(module,time.monotonic())
     def map_hint(self):
@@ -165,7 +165,7 @@ class PhaseController:
             from types import SimpleNamespace
             controls=ExactOCR(lambda:SimpleNamespace(read=engine().read_control),check,self.control_cache)
             with (self.pool.guard(active) if self.pool is not None else nullcontext()):
-                evidence=probe(game.bbox,frame.capture,reader.read,profiles,self.features,read_map,controls.read,self.track_maps())
+                evidence=probe(game.bbox,frame.capture,reader.read,profiles,self.features,read_map,controls.read,self.track_maps() or self.timeline_maps())
             check();self.results.put((generation,now,evidence,""))
         except CaptureCancelled:return
         except Exception as exc:
@@ -197,9 +197,9 @@ class PhaseController:
             if now-self.last_scan<interval:return
             self.last_scan=now
             read_map=(self.state.pending=="loading" or self.state.pending_map is not None or now-self.last_map>=2.5) and self.current()!="match"
-            if self.track_maps() and self.current()=="unknown" and self.state.pending=="match":
+            if (self.track_maps() or self.timeline_maps()) and self.current()=="unknown" and self.state.pending=="match":
                 read_map=True
-            if self.track_maps() and self.state.pending_map and not self.state.map_id:read_map=True
+            if (self.track_maps() or self.timeline_maps()) and self.state.pending_map and not self.state.map_id:read_map=True
             if read_map:self.last_map=now
             self.worker=threading.Thread(target=self.scan,args=(self.generation,game,list(self.profiles()),self.language(),read_map),daemon=True)
             self.worker.start()
