@@ -4,7 +4,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from ui_controls import popup_bounds,CheckboxDropdown
+from dbd_tracker.ui_controls import popup_bounds,CheckboxDropdown
 
 class PopupLogicTests(unittest.TestCase):
     def test_bounds_below_or_above_inside_client(self):
@@ -30,8 +30,8 @@ class DropdownTests(unittest.TestCase):
     def test_checkbox_click_search_escape_outside_and_unmap(self):
         import tkinter as tk
         from tkinter import ttk
-        import desktop_theme as theme
-        from ui_controls import CheckboxDropdown
+        from dbd_tracker import desktop_theme as theme
+        from dbd_tracker.ui_controls import CheckboxDropdown
         root=tk.Tk()
         try:
             theme.apply_theme(root);root.geometry("720x520")
@@ -67,9 +67,9 @@ class DropdownTests(unittest.TestCase):
     def test_search_clear_and_perk_popup_are_owned_by_window(self):
         import tkinter as tk
         from tkinter import ttk
-        import desktop_theme as theme
-        from ui_controls import search_field,AnchoredPanel
-        from tracker import make_perk_picker
+        from dbd_tracker import desktop_theme as theme
+        from dbd_tracker.ui_controls import search_field,AnchoredPanel
+        from dbd_tracker.tracker import make_perk_picker
         root=tk.Tk()
         try:
             theme.apply_theme(root);root.geometry("700x450")

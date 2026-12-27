@@ -3,8 +3,8 @@ import os
 import sys
 import unittest
 from unittest.mock import Mock
-from desktop_shell import Command, search_commands, Workspace
-import desktop_theme as theme
+from dbd_tracker.desktop_shell import Command, search_commands, Workspace
+from dbd_tracker import desktop_theme as theme
 
 
 class WorkspaceSearchTests(unittest.TestCase):

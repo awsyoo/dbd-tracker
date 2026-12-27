@@ -9,7 +9,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from tracker import (PERK_NAMES,PERK_SHARED_NAMES,perk_icon_name,perk_model_signature,
+from dbd_tracker.tracker import (PERK_NAMES,PERK_SHARED_NAMES,perk_icon_name,perk_model_signature,
                      reference_feature,scoreboard_feature,scoreboard_fixed_feature,perk_detail_feature)
 
 def render_template(image,size,shift=(0,0),brightness=.7,background=(62,39,72)):

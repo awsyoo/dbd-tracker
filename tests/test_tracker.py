@@ -11,7 +11,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
-import tracker
+from dbd_tracker import tracker
 from scripts.migrate import migrate
 
 def rows(seed, own="survivor"):

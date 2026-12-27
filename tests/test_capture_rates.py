@@ -4,13 +4,13 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import Mock
-from capture_rates import RATES,normalize_rates,parse_rate,interval,poll_delay
-from hook_timers import TimerController
-from timeline_capture import TimelineController
-from tracker import config,save_config,validate_settings,Store,CHARACTERS
-from map_overlay import OverlayController
-from lobby_streamers import StreamerController
-from game_phase import PhaseController
+from dbd_tracker.capture_rates import RATES,normalize_rates,parse_rate,interval,poll_delay
+from dbd_tracker.hook_timers import TimerController
+from dbd_tracker.timeline_capture import TimelineController
+from dbd_tracker.tracker import config,save_config,validate_settings,Store,CHARACTERS
+from dbd_tracker.map_overlay import OverlayController
+from dbd_tracker.lobby_streamers import StreamerController
+from dbd_tracker.game_phase import PhaseController
 
 class CaptureRatesTests(unittest.TestCase):
     def test_legacy_invalid_and_numeric_config(self):
@@ -75,7 +75,7 @@ class CaptureRatesTests(unittest.TestCase):
     @unittest.skipUnless(sys.platform=="win32" or os.environ.get("DISPLAY"),"Requires a desktop display")
     def test_linked_input_and_slider(self):
         import tkinter as tk
-        from capture_rate_view import CaptureRateView
+        from dbd_tracker.capture_rate_view import CaptureRateView
         root=tk.Tk()
         try:
             panel=CaptureRateView(root,{},"ru");panel.pack()

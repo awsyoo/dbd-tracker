@@ -6,9 +6,9 @@ import sys
 import time
 import unittest
 
-from encounter_graph import GraphIndex, Viewport, bounded_view, edge_width, layout_graph, pair, period_bounds
+from dbd_tracker.encounter_graph import GraphIndex, Viewport, bounded_view, edge_width, layout_graph, pair, period_bounds
 from test_players import encounter
-from tracker import MatchData
+from dbd_tracker.tracker import MatchData
 
 
 class GraphTests(unittest.TestCase):
@@ -94,8 +94,8 @@ class GraphTests(unittest.TestCase):
     def test_desktop_graph_search_navigation_and_refresh(self):
         import tkinter as tk
         from tkinter import ttk
-        import desktop_theme as theme
-        from encounter_graph_view import open_graph
+        from dbd_tracker import desktop_theme as theme
+        from dbd_tracker.encounter_graph_view import open_graph
         for lang in ("ru","en"):
             root=tk.Tk();root.geometry("1080x680")
             errors=[];root.report_callback_exception=lambda *exc:errors.append(exc)

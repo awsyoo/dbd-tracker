@@ -3,12 +3,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock,patch
 from PIL import Image,ImageDraw
-from digit_counter import recognize_counter_resampled
-from hook_timers import suggested_profile
-from timeline_hud import fractional_crop,hud_objectives
-from timeline_capture import read_observation,TimelineController
-from timeline import Observation,Recorder
-from tracker import Store
+from dbd_tracker.digit_counter import recognize_counter_resampled
+from dbd_tracker.hook_timers import suggested_profile
+from dbd_tracker.timeline_hud import fractional_crop,hud_objectives
+from dbd_tracker.timeline_capture import read_observation,TimelineController
+from dbd_tracker.timeline import Observation,Recorder
+from dbd_tracker.tracker import Store
 
 
 class ObjectiveStabilityTests(unittest.TestCase):
@@ -19,16 +19,16 @@ class ObjectiveStabilityTests(unittest.TestCase):
         b=fractional_crop(im,(2.75,1.,7.75,10.))
         self.assertEqual(a.size,(5,9))
         self.assertNotEqual(a.tobytes(),b.tobytes())
-        with patch("digit_counter.rank",return_value=[(.48,5),(.43,3)]),patch("digit_counter.recognize_counter_robust",return_value=5):
+        with patch("dbd_tracker.digit_counter.rank",return_value=[(.48,5),(.43,3)]),patch("dbd_tracker.digit_counter.recognize_counter_robust",return_value=5):
             self.assertEqual(recognize_counter_resampled(im,a),5)
-        with patch("digit_counter.rank",return_value=[(.48,5),(.43,3)]),patch("digit_counter.recognize_counter_robust",return_value=3):
+        with patch("dbd_tracker.digit_counter.rank",return_value=[(.48,5),(.43,3)]),patch("dbd_tracker.digit_counter.recognize_counter_robust",return_value=3):
             self.assertIsNone(recognize_counter_resampled(im,a))
 
     def test_rounded_detection_stays_primary_and_does_not_scan_hatch_while_generators_remain(self):
         crop=Mock(return_value=Image.new("RGB",(20,20)))
         alternate=Mock(return_value=Image.new("RGB",(20,20)))
         # killer exit, killer generator, survivor exit, survivor generator.
-        with patch("timeline_hud.score_bank",side_effect=[.30,.93,.30,.40]):
+        with patch("dbd_tracker.timeline_hud.score_bank",side_effect=[.30,.93,.30,.40]):
             self.assertEqual(hud_objectives(crop,100,100,55,True,read_digit=False,alternate_crop=alternate),("generator",None,"killer"))
         self.assertEqual(crop.call_count,4)
         alternate.assert_not_called()
@@ -37,21 +37,21 @@ class ObjectiveStabilityTests(unittest.TestCase):
         crop=Mock(return_value=Image.new("RGB",(20,20)))
         alternate=Mock(return_value=Image.new("RGB",(20,20)))
         # Primary is almost a killer generator; the alternative improves it.
-        with patch("timeline_hud.score_bank",side_effect=[.35,.75,.30,.40,.35,.92,.30,.40]):
+        with patch("dbd_tracker.timeline_hud.score_bank",side_effect=[.35,.75,.30,.40,.35,.92,.30,.40]):
             self.assertEqual(hud_objectives(crop,100,100,55,True,read_digit=False,alternate_crop=alternate),("generator",None,"killer"))
         # The alternative instead reads a survivor generator. Reject it.
-        with patch("timeline_hud.score_bank",side_effect=[.35,.75,.30,.40,.35,.45,.30,.92]):
+        with patch("dbd_tracker.timeline_hud.score_bank",side_effect=[.35,.75,.30,.40,.35,.45,.30,.92]):
             self.assertEqual(hud_objectives(crop,100,100,55,True,read_digit=False,alternate_crop=alternate),(None,None,None))
 
     def test_no_collapse_scan_during_generators_and_partial_terminal_hud(self):
         p=suggested_profile()
         rect=(0,0,1280,720)
         def capture(box):return Image.new("RGB",(max(1,round(box[2]-box[0])),max(1,round(box[3]-box[1]))))
-        with patch("timeline_capture.classify_state",return_value=("free",.9)),patch("timeline_capture.hud_objectives",return_value=("generator",4,"killer")),patch("timeline_capture.collapse_bar") as bar:
+        with patch("dbd_tracker.timeline_capture.classify_state",return_value=("free",.9)),patch("dbd_tracker.timeline_capture.hud_objectives",return_value=("generator",4,"killer")),patch("dbd_tracker.timeline_capture.collapse_bar") as bar:
             o,_,_=read_observation(1,rect,capture,Mock(),[p],True,False,False,False,False)
             self.assertTrue(o.valid);self.assertFalse(o.collapse)
             bar.assert_not_called()
-        with patch("timeline_capture.classify_state",side_effect=[("free",.9),("escaped",.9),(None,0),(None,0)]),patch("timeline_capture.hud_objectives",return_value=("exit",None,"killer")),patch("timeline_capture.collapse_bar",return_value=True):
+        with patch("dbd_tracker.timeline_capture.classify_state",side_effect=[("free",.9),("escaped",.9),(None,0),(None,0)]),patch("dbd_tracker.timeline_capture.hud_objectives",return_value=("exit",None,"killer")),patch("dbd_tracker.timeline_capture.collapse_bar",return_value=True):
             o,_,_=read_observation(1,rect,capture,Mock(),[p],True,False,False,False,False)
             self.assertTrue(o.valid);self.assertTrue(o.collapse)
 
@@ -100,9 +100,9 @@ class ObjectiveStabilityTests(unittest.TestCase):
     def test_valid_layout_not_suppressed_by_ambiguous_higher_similarity(self):
         crop=Mock(return_value=Image.new("RGB",(20,20)))
         # Killer exit and generator are nearly identical, survivor generator wins.
-        with patch("timeline_hud.score_bank",side_effect=[.92,.91,.20,.88]):
+        with patch("dbd_tracker.timeline_hud.score_bank",side_effect=[.92,.91,.20,.88]):
             self.assertEqual(hud_objectives(crop,100,100,55,True,read_digit=False),("generator",None,"survivor"))
-        with patch("timeline_hud.score_bank",side_effect=[.20,.91,.20,.90]):
+        with patch("dbd_tracker.timeline_hud.score_bank",side_effect=[.20,.91,.20,.90]):
             self.assertEqual(hud_objectives(crop,100,100,55,True,read_digit=False),(None,None,None))
 
     def test_role_conflict_cannot_change_counter_mid_match(self):
@@ -110,7 +110,7 @@ class ObjectiveStabilityTests(unittest.TestCase):
         rect=(0,0,1280,720)
         def capture(box):return Image.new("RGB",(max(1,round(box[2]-box[0])),max(1,round(box[3]-box[1]))))
         history={("role",p):"killer"}
-        with patch("timeline_capture.classify_state",return_value=("free",.9)),patch("timeline_capture.hud_objectives",return_value=("generator",2,"survivor")),patch("timeline_capture.objective") as broad:
+        with patch("dbd_tracker.timeline_capture.classify_state",return_value=("free",.9)),patch("dbd_tracker.timeline_capture.hud_objectives",return_value=("generator",2,"survivor")),patch("dbd_tracker.timeline_capture.objective") as broad:
             o,_,_=read_observation(1,rect,capture,Mock(),[p],True,False,False,False,False,chase_history=history)
             self.assertIsNone(o.generators);self.assertEqual(history[("role",p)],"killer")
             broad.assert_not_called()
@@ -140,7 +140,7 @@ class ObjectiveStabilityTests(unittest.TestCase):
         rect=(0,0,1280,720)
         def capture(box):return Image.new("RGB",(max(1,round(box[2]-box[0])),max(1,round(box[3]-box[1]))))
         history={("role",p):"killer"}
-        with patch("timeline_capture.classify_state",return_value=("free",.9)),patch("timeline_capture.hud_objectives",return_value=("generator",2,"survivor")),patch("timeline_capture.activity",return_value="repair"):
+        with patch("dbd_tracker.timeline_capture.classify_state",return_value=("free",.9)),patch("dbd_tracker.timeline_capture.hud_objectives",return_value=("generator",2,"survivor")),patch("dbd_tracker.timeline_capture.activity",return_value="repair"):
             for time in (1,1.5):
                 o,_,_=read_observation(time,rect,capture,Mock(),[p],True,False,False,False,False,chase_history=history)
                 self.assertIsNone(o.generators)

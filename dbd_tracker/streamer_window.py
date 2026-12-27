@@ -1,0 +1,103 @@
+"""Click-through, non-activating native badges positioned beside floating names."""
+import ctypes
+import sys
+import tkinter as tk
+import time
+from dbd_tracker.overlay_window import native_window, KEY
+from dbd_tracker.twitch_api import advertises
+
+LABELS={"live_dbd":("TV","#ad2439"),"live":("TV","#ad2439"),
+        "offline":("–","#4a4a50"),"ambiguous":("?","#765a2c"),
+        "channel_unknown":("?","#765a2c"),
+        "live_cached":("TV~","#ad2439"),"live_dbd_cached":("TV~","#ad2439"),
+        "no_channel":("×","#38383d"),"unknown":("?","#765a2c"),"error":("!","#765a2c"),
+        "anonymous":("–","#38383d"),"self":("–","#38383d"),"unsupported":("?","#38383d"),
+        "ambiguous_ocr":("?","#765a2c"),"interrupted":("?","#765a2c")}
+PENDING={"recognizing","queued","checking"}
+
+
+
+class Badge:
+    def __init__(self,root):
+        self.win=tk.Toplevel(root)
+        self.win.withdraw();self.win.overrideredirect(True)
+        self.win.attributes("-topmost",True)
+        # Tk initializes the layered window attributes; setting the Win32
+        # LAYERED style alone can leave an otherwise visible window unpainted.
+        if sys.platform=="win32":self.win.attributes("-transparentcolor",KEY)
+        self.label=tk.Label(self.win,font=("Segoe UI",9,"bold"),fg="white",padx=5,pady=1,bd=0)
+        self.label.pack(fill="both",expand=True)
+        self.visible=False
+        self.position=None
+
+    def show(self,text,color,x,y,right):
+        self.label.configure(text=text,bg=color)
+        self.win.update_idletasks()
+        w,h=self.label.winfo_reqwidth(),self.label.winfo_reqheight()
+        x=min(x,right-w);y-=h//2
+        pos=(x,y,w,h)
+        if self.visible and self.position==pos:return
+        if sys.platform=="win32":
+            self.win.geometry(f"{w}x{h}")
+            self.win.update_idletasks()
+            u,hwnd=native_window(self.win)
+            if not self.visible:
+                self.win.deiconify();self.win.update_idletasks();u,hwnd=native_window(self.win)
+            # Exclude only our own overlay from screen captures when supported.
+            try:
+                u.SetWindowDisplayAffinity.argtypes=[ctypes.c_void_p,ctypes.c_uint]
+                u.SetWindowDisplayAffinity(hwnd,0x11)
+            except (AttributeError,OSError):
+                pass
+            if not u.SetWindowPos(hwnd,ctypes.c_void_p(-1),x,y,w,h,0x0010|0x0040):
+                raise OSError("Could not position streamer badge")
+            u.IsWindowVisible.argtypes=[ctypes.c_void_p]
+            u.IsWindowVisible.restype=ctypes.c_int
+            if not u.IsWindowVisible(hwnd):raise OSError("Streamer badge not visible")
+        else:
+            self.win.geometry(f"{w}x{h}+{max(0,x)}+{max(0,y)}");self.win.deiconify()
+        self.position=pos;self.visible=True
+
+    def hide(self):
+        self.win.withdraw()
+        self.visible=False
+
+    def destroy(self):
+        self.win.destroy()
+
+
+class StreamerWindow:
+    def __init__(self,root):
+        self.root=root
+        self.badges={}
+
+    def show(self,rect,players,statuses,offline,meetings=None):
+        meetings=meetings or {}
+        l,t,r,b=rect;w=r-l;h=b-t
+        used=set()
+        for nick,(kind,login) in statuses.items():
+            if nick not in players:continue
+            if kind=="offline" and not offline and not meetings.get(nick):continue
+            if kind not in LABELS and kind not in PENDING:continue
+            used.add(nick)
+            if nick not in self.badges:self.badges[nick]=Badge(self.root)
+            box=players[nick].box
+            if kind in PENDING:
+                text="◴◷◶◵"[int(time.monotonic()*5)%4];color="#38383d"
+            else:text,color=LABELS[kind]
+            if kind in ("live","live_dbd","live_cached","live_dbd_cached") and not advertises(nick):text+="?"
+            if kind=="offline" and not offline:text=""
+            if meetings.get(nick) is not None:
+                text=(text+" " if text else "")+f"({meetings[nick]})"
+            # Tiny gap and vertical alignment, no overlay over the nickname.
+            self.badges[nick].show(text,color,l+round(box[2]*w)+8,t+round((box[1]+box[3])*h/2),r)
+        for nick in set(self.badges)-used:
+            self.badges.pop(nick).destroy()
+        return len(used)
+
+    def hide(self):
+        for badge in self.badges.values():badge.hide()
+
+    def destroy(self):
+        for badge in self.badges.values():badge.destroy()
+        self.badges.clear()

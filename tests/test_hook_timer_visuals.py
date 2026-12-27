@@ -2,8 +2,8 @@ import math
 import unittest
 from unittest.mock import Mock
 
-from hook_timer_window import draw_slot, slot_geometry, _pulse, PURPLE
-from hook_timers import Slot, TimerFace, TimerSettings, timer_face
+from dbd_tracker.hook_timer_window import draw_slot, slot_geometry, _pulse, PURPLE
+from dbd_tracker.hook_timers import Slot, TimerFace, TimerSettings, timer_face
 
 
 class HookTimerVisualTests(unittest.TestCase):

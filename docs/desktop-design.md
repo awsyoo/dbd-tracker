@@ -8,7 +8,7 @@ The 0.5.0 update takes navigation hierarchy and visual restraint from [Linear](h
 - Strong text contrast, semantic text and symbols in addition to warning colors.
 - Readable Segoe UI, consistent spacing, native Windows window controls.
 - Resizable match review, scrolling for small displays, fixed save and cancel actions, keyboard search and navigation.
-- One shared palette in `desktop_theme.py`; no extra installed UI framework.
+- One shared palette in `dbd_tracker/desktop_theme.py`; no extra installed UI framework.
 
 The contrast test targets WCAG AA (4.5:1 for normal text) for primary palette pairs. OS dialogs can remain system-themed. Dark title bars are applied only if supported.
 

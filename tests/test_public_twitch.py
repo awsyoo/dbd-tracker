@@ -4,9 +4,9 @@ import threading
 import unittest
 from pathlib import Path
 from urllib.parse import urlsplit
-from public_twitch import PublicResolver, Budget, Response, OFFLINE
-from lobby_streamers import Settings
-from twitch_api import TwitchError
+from dbd_tracker.public_twitch import PublicResolver, Budget, Response, OFFLINE
+from dbd_tracker.lobby_streamers import Settings
+from dbd_tracker.twitch_api import TwitchError
 
 
 class FakeTransport:

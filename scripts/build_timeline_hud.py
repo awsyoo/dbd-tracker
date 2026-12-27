@@ -8,8 +8,8 @@ from pathlib import Path
 import sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from PIL import Image
-from hook_timers import HudProfile, STATES, core_box, descriptor, suggested_profile
-from timeline_hud import ACTIVITY_TYPES,activity_shape
+from dbd_tracker.hook_timers import HudProfile, STATES, core_box, descriptor, suggested_profile
+from dbd_tracker.timeline_hud import ACTIVITY_TYPES,activity_shape
 
 def build(manifest,output):
     data=json.loads(output.read_text(encoding="utf-8")) if output.exists() else {"version":1,"references":{}}

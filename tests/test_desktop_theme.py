@@ -5,9 +5,9 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch, Mock
-import desktop_theme as theme
-import tracker
-from localization import translate
+from dbd_tracker import desktop_theme as theme
+from dbd_tracker import tracker
+from dbd_tracker.localization import translate
 
 def luminance(color):
     rgb=[int(color[i:i+2],16)/255 for i in (1,3,5)]

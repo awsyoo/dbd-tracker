@@ -6,14 +6,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
-from game_phase import Evidence, PhaseState
-from map_catalog import MAPS
-from map_stats import MapVisit, analyze_maps
-from performance_monitor import PerformanceMonitor, ProcessSampler, measured_scan
-from perk_analysis import Observation, build_analysis
-from setup_wizard import setup_values, PROFILES
+from dbd_tracker.game_phase import Evidence, PhaseState
+from dbd_tracker.map_catalog import MAPS
+from dbd_tracker.map_stats import MapVisit, analyze_maps
+from dbd_tracker.performance_monitor import PerformanceMonitor, ProcessSampler, measured_scan
+from dbd_tracker.perk_analysis import Observation, build_analysis
+from dbd_tracker.setup_wizard import setup_values, PROFILES
 from test_tracker import rows
-from tracker import MatchData, Store
+from dbd_tracker.tracker import MatchData, Store
 
 A,B=MAPS[0].id,MAPS[1].id
 DATE="2026-12-25T13:00:00+00:00"

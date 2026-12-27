@@ -2,8 +2,8 @@ import json
 import unittest
 from pathlib import Path
 from unittest.mock import Mock
-from lobby_streamers import Characters, Line, Player, Presence, pair_labels, lobby_controls, Settings
-from twitch_api import candidates, Resolver, TwitchError, TwitchClient, AuthRequired
+from dbd_tracker.lobby_streamers import Characters, Line, Player, Presence, pair_labels, lobby_controls, Settings
+from dbd_tracker.twitch_api import candidates, Resolver, TwitchError, TwitchClient, AuthRequired
 
 CAT=Characters(json.loads((Path(__file__).resolve().parents[1]/"assets"/"characters.json").read_text(encoding="utf-8")))
 

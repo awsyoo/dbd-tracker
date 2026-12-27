@@ -37,7 +37,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          version="$(python -c 'import ast; a=ast.parse(open("tracker.py",encoding="utf-8").read()); print(next(n.value.value for n in a.body if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=="VERSION" for t in n.targets)))')"
+          version="$(python -c 'import ast; a=ast.parse(open("dbd_tracker/tracker.py",encoding="utf-8").read()); print(next(n.value.value for n in a.body if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=="VERSION" for t in n.targets)))')"
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           tag="v$version"
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then

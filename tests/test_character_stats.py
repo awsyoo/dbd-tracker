@@ -10,10 +10,10 @@ import time
 import unittest
 from unittest.mock import patch
 
-import tracker
-from localization import translate
-from character_stats import build_character_stats,sort_characters
-from perk_analysis import Observation
+from dbd_tracker import tracker
+from dbd_tracker.localization import translate
+from dbd_tracker.character_stats import build_character_stats,sort_characters
+from dbd_tracker.perk_analysis import Observation
 
 NOW=datetime.fromisoformat("2026-12-25T12:00:00+05:00")
 DATE="2026-12-24T12:00:00+05:00"

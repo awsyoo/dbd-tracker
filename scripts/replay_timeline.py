@@ -9,10 +9,10 @@ from pathlib import Path
 import sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from PIL import Image
-from hook_timers import HudProfile, suggested_profile
-from map_overlay import Ocr
-from timeline import Recorder
-from timeline_capture import read_observation, bounded
+from dbd_tracker.hook_timers import HudProfile, suggested_profile
+from dbd_tracker.map_overlay import Ocr
+from dbd_tracker.timeline import Recorder
+from dbd_tracker.timeline_capture import read_observation, bounded
 
 def replay(video,ocr,profile,step=.5):
     import cv2

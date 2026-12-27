@@ -6,8 +6,8 @@ import sys
 import tempfile
 import unittest
 
-import tracker
-from activity_heatmap import prepare_matches, build_heatmap, MetricValue, color_for, scale_max, METRICS
+from dbd_tracker import tracker
+from dbd_tracker.activity_heatmap import prepare_matches, build_heatmap, MetricValue, color_for, scale_max, METRICS
 
 TZ=timezone(timedelta(hours=5))
 NOW=datetime(2027,1,1,12,tzinfo=TZ)
@@ -79,8 +79,8 @@ class HeatmapTests(unittest.TestCase):
     @unittest.skipUnless(sys.platform=="win32" or os.environ.get("DISPLAY"),"Requires a desktop display")
     def test_native_heatmap_filters_and_hover(self):
         import tkinter as tk
-        import desktop_theme as theme
-        from activity_heatmap_view import open_heatmap
+        from dbd_tracker import desktop_theme as theme
+        from dbd_tracker.activity_heatmap_view import open_heatmap
         stamp=(datetime.now().astimezone()-timedelta(days=1)).isoformat()
         rows=[match(1,outcome="escaped",stamp=stamp),match(2,"killer",dead=4,escaped=0,known=4,character="THE SPIRIT",stamp=stamp)]
         for lang in ("ru","en"):

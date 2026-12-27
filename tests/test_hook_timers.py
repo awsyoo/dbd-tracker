@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import Mock,patch
 import numpy as np
 from PIL import Image,ImageDraw
-from hook_timers import (HudProfile,TimerSettings,Slot,TimerController,descriptor,
+from dbd_tracker.hook_timers import (HudProfile,TimerSettings,Slot,TimerController,descriptor,
                          classify,core_box,STATES,adjust_box,suggested_profile,builtin_references,HudObservation,classify_observation)
 
 def vector(index):
@@ -135,9 +135,9 @@ class HookTimerTests(unittest.TestCase):
     def test_native_timer_settings_and_preview(self):
         import tkinter as tk
         from tkinter import ttk
-        from hook_timer_view import open_timers
-        from hook_timer_window import TimerWindow
-        import desktop_theme as theme
+        from dbd_tracker.hook_timer_view import open_timers
+        from dbd_tracker.hook_timer_window import TimerWindow
+        from dbd_tracker import desktop_theme as theme
         root=tk.Tk()
         try:
             theme.apply_theme(root);root.geometry("950x630")

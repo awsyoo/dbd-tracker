@@ -7,8 +7,8 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
-import tracker
-from localization import translate
+from dbd_tracker import tracker
+from dbd_tracker.localization import translate
 
 
 class HistoryEditorTests(unittest.TestCase):

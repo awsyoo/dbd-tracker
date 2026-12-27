@@ -9,8 +9,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-import tracker
-from personal_stats import build_stats
+from dbd_tracker import tracker
+from dbd_tracker.personal_stats import build_stats
 
 NOW=datetime(2026,12,25,12,0,tzinfo=timezone(timedelta(hours=5)))
 
@@ -107,8 +107,8 @@ class PersonalStatsTests(unittest.TestCase):
     def test_native_dashboard_filters_charts_and_live_history_updates(self):
         import tkinter as tk
         from tkinter import ttk,messagebox
-        from statistics_view import TrendChart
-        from localization import translate
+        from dbd_tracker.statistics_view import TrendChart
+        from dbd_tracker.localization import translate
         for language in ("ru","en"):
             with self.subTest(language=language),tempfile.TemporaryDirectory() as d:
                 home=Path(d);store=tracker.Store(home/"db.sqlite")

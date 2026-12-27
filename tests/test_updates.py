@@ -5,8 +5,8 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-import tracker
-from localization import translate
+from dbd_tracker import tracker
+from dbd_tracker.localization import translate
 from scripts import update_app
 
 class LocalizationTests(unittest.TestCase):
@@ -104,6 +104,22 @@ class UpdateTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             update_app.version_tuple("v0.4.0\n")
 
+    def test_package_layout_preserves_legacy_entry_point_and_paths(self):
+        import sys
+        import importlib
+        from dbd_tracker import hook_timers, digit_counter, timeline_hud
+        self.assertIs(importlib.import_module("tracker"), tracker)
+        root=Path(__file__).resolve().parents[1]
+        self.assertEqual(root, tracker.ROOT)
+        self.assertEqual(root, update_app.ROOT)
+        self.assertTrue(hook_timers.PRESET_PATH.is_file())
+        self.assertTrue((root/"assets"/"counter-digit-templates.json").is_file())
+        self.assertTrue((root/"assets"/"timeline-hud-features.json").is_file())
+        with tempfile.TemporaryDirectory() as directory:
+            result=subprocess.run([sys.executable,str(root/"tracker.py"),"--version"],
+                                  cwd=directory,check=True,capture_output=True,text=True)
+            self.assertEqual(result.stdout.strip(),tracker.VERSION)
+
     def test_checkout_guard_and_data_preservation(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory)
@@ -124,8 +140,10 @@ class UpdateTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"Local source changes"):
                 update_app.validate_checkout(clone)
             g(clone,"restore","tracker.py")
-            (remote/"tracker.py").write_text("VERSION='0.4.1'\n")
-            g(remote,"commit","-am","new version");g(remote,"tag","v0.4.1")
+            (remote/"dbd_tracker").mkdir()
+            (remote/"dbd_tracker"/"tracker.py").write_text("VERSION='0.4.1'\n")
+            (remote/"tracker.py").write_text("from dbd_tracker.tracker import VERSION\n")
+            g(remote,"add",".");g(remote,"commit","-m","new layout");g(remote,"tag","v0.4.1")
             original=subprocess.run
             def run(command,**kwargs):
                 if command[1:3]==["-m","pip"]:
@@ -133,7 +151,8 @@ class UpdateTests(unittest.TestCase):
                 return original(command,**kwargs)
             with patch.object(update_app,"UPSTREAM",str(remote)),patch.object(update_app.subprocess,"run",side_effect=run):
                 update_app.update(clone,"v0.4.1")
-            self.assertIn("0.4.1",(clone/"tracker.py").read_text())
+            self.assertIn("0.4.1",(clone/"dbd_tracker"/"tracker.py").read_text())
+            self.assertIn("from dbd_tracker.tracker",(clone/"tracker.py").read_text())
             self.assertEqual((clone/"data"/"history.txt").read_text(),"keep")
             g(clone,"switch","-c","local-work")
             with self.assertRaisesRegex(ValueError,"main branch"):

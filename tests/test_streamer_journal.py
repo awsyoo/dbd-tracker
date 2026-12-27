@@ -4,9 +4,9 @@ import os
 import sys
 from pathlib import Path
 from unittest.mock import Mock, patch
-from lobby_streamers import Characters, LobbyOCR, Line
-from streamer_journal import LobbyJournal, Observation, LobbyMembership
-from twitch_api import candidates
+from dbd_tracker.lobby_streamers import Characters, LobbyOCR, Line
+from dbd_tracker.streamer_journal import LobbyJournal, Observation, LobbyMembership
+from dbd_tracker.twitch_api import candidates
 
 CAT=Characters(json.loads((Path(__file__).resolve().parents[1]/"assets"/"characters.json").read_text(encoding="utf-8")))
 
@@ -24,7 +24,7 @@ class PublicLobbyTests(unittest.TestCase):
              labels("RENATO LYRA","25*",.47,.38)+
              labels("TAURIE CAIN","Taurie Cain",.44,.47))
         audit=[]
-        with patch("lobby_streamers.killer_button",return_value=False):
+        with patch("dbd_tracker.lobby_streamers.killer_button",return_value=False):
             lobby,players=ocr.scan(None,CAT,"",audit)
         self.assertTrue(lobby)
         self.assertEqual({p.nickname for p in players},{"PlayerTTV","25*"})
@@ -36,7 +36,7 @@ class PublicLobbyTests(unittest.TestCase):
         ocr=LobbyOCR.__new__(LobbyOCR)
         ocr.read_control=Mock(return_value="PLAY")
         ocr.read_zone=Mock()
-        with patch("lobby_streamers.killer_button",return_value=True):
+        with patch("dbd_tracker.lobby_streamers.killer_button",return_value=True):
             self.assertEqual(ocr.scan(None,CAT,""),(False,[]))
         self.assertEqual(ocr.gate_reason,"main_menu")
         ocr.read_zone.assert_not_called()
@@ -47,13 +47,13 @@ class PublicLobbyTests(unittest.TestCase):
         ocr.read_zone=Mock(return_value=labels("STEVE HARRINGTON","SelfPlayer",.825,.16)+
                           labels("MEG THOMAS","OtherPlayer",.65,.22))
         audit=[]
-        with patch("lobby_streamers.killer_button",return_value=False):
+        with patch("dbd_tracker.lobby_streamers.killer_button",return_value=False):
             lobby,players=ocr.scan(None,CAT,"SelfPlayer",audit)
         self.assertTrue(lobby)
         self.assertEqual([p.nickname for p in players],["OtherPlayer"])
         self.assertEqual([a.state for a in audit],["self","candidate"])
         ocr.read_control=Mock(side_effect=["READY","","BACK"])
-        with patch("lobby_streamers.killer_button",return_value=False):
+        with patch("dbd_tracker.lobby_streamers.killer_button",return_value=False):
             self.assertEqual(ocr.scan(None,CAT,"Missing"),(False,[]))
 
 
@@ -137,7 +137,7 @@ class MembershipTests(unittest.TestCase):
 
 class JournalInteractionTests(unittest.TestCase):
     def test_tooltip_stays_on_cursor_monitor(self):
-        from journal_view import tooltip_position
+        from dbd_tracker.journal_view import tooltip_position
         cases=[
             ((2200,300),(250,100),(1920,0,3840,1040),(2214,320)),
             ((-1600,300),(250,100),(-1920,0,0,1040),(-1586,320)),
@@ -148,7 +148,7 @@ class JournalInteractionTests(unittest.TestCase):
             self.assertEqual(tooltip_position(cursor,size,area),expected)
 
     def test_live_channels_only_and_fixed_twitch_host(self):
-        from journal_view import stream_url
+        from dbd_tracker.journal_view import stream_url
         for state in ("live","live_dbd","live_cached","live_dbd_cached"):
             self.assertEqual(stream_url(state,"Player_42"),"https://www.twitch.tv/player_42")
         for state in ("offline","no_channel","unknown","anonymous","ambiguous","checking"):
@@ -161,7 +161,7 @@ class OverlayUI(unittest.TestCase):
     def test_icons_use_own_tk_interpreter(self):
         import tkinter as tk
         from tkinter import ttk
-        from overlay_workspace import OverlayTabs
+        from dbd_tracker.overlay_workspace import OverlayTabs
         a=tk.Tk()
         try:
             a.withdraw()
@@ -177,9 +177,9 @@ class OverlayUI(unittest.TestCase):
     def test_tabs_and_journal(self):
         import tkinter as tk
         from tkinter import ttk
-        import desktop_theme
-        from overlay_workspace import OverlayTabs
-        from journal_view import JournalPanel
+        from dbd_tracker import desktop_theme
+        from dbd_tracker.overlay_workspace import OverlayTabs
+        from dbd_tracker.journal_view import JournalPanel
         root=tk.Tk()
         try:
             root.withdraw();desktop_theme.apply_theme(root)
@@ -198,7 +198,7 @@ class OverlayUI(unittest.TestCase):
             self.assertEqual(panel.count.get(),"1/4")
             self.assertIn("@player",panel.rows[0][2].cget("text"))
             self.assertEqual(panel.rows[0][2].cget("cursor"),"hand2")
-            with patch("journal_view.webbrowser.open") as launch:
+            with patch("dbd_tracker.journal_view.webbrowser.open") as launch:
                 panel.open_stream(0)
                 launch.assert_called_once_with("https://www.twitch.tv/player",new=2)
                 journal.scan([],{},3);panel.render(journal)
@@ -207,7 +207,7 @@ class OverlayUI(unittest.TestCase):
                 self.assertEqual(launch.call_count,1)
             tabs.show("maps");tabs.show("streamers")
             self.assertIs(panel.master,tabs.pages["streamers"])
-            from streamer_window import Badge
+            from dbd_tracker.streamer_window import Badge
             badge=Badge(root)
             badge.show("TV (2)","#ad2439",100,100,500)
             root.update_idletasks()
@@ -223,9 +223,9 @@ class NativeShutdownTest(unittest.TestCase):
         import tkinter as tk
         import threading
         import tempfile
-        import tracker
-        from lobby_streamers import StreamerController
-        from streamer_window import StreamerWindow, Badge
+        from dbd_tracker import tracker
+        from dbd_tracker.lobby_streamers import StreamerController
+        from dbd_tracker.streamer_window import StreamerWindow, Badge
         root=tk.Tk()
         with tempfile.TemporaryDirectory() as d:
             controller=StreamerController(root,d,lambda:None,lambda:False,{},lambda:"")

@@ -2,12 +2,12 @@ import unittest
 from unittest.mock import Mock,patch
 from PIL import Image,ImageDraw,ImageEnhance
 import numpy as np
-from digit_counter import counter_box,recognize_counter_robust
-from timeline_hud import objective_descriptor,collapse_bar
-from timeline_capture import digit_count,read_observation
-from hook_timers import suggested_profile
-from map_overlay import read_map_banner,read_end_label
-from ocr_filters import local_text_contrast,filtered_bgr
+from dbd_tracker.digit_counter import counter_box,recognize_counter_robust
+from dbd_tracker.timeline_hud import objective_descriptor,collapse_bar
+from dbd_tracker.timeline_capture import digit_count,read_observation
+from dbd_tracker.hook_timers import suggested_profile
+from dbd_tracker.map_overlay import read_map_banner,read_end_label
+from dbd_tracker.ocr_filters import local_text_contrast,filtered_bgr
 
 
 class ContrastTests(unittest.TestCase):
@@ -27,9 +27,9 @@ class ContrastTests(unittest.TestCase):
         self.assertAlmostEqual(sum(counter_box(100,100,100,"killer")[::2])/2,190)
         self.assertAlmostEqual(sum(counter_box(100,100,100,"survivor")[::2])/2,88)
         im=Image.new("RGB",(40,50))
-        with patch("digit_counter.rank",side_effect=[[(.49,5),(.45,3)],[(.80,5),(.50,3)]]):
+        with patch("dbd_tracker.digit_counter.rank",side_effect=[[(.49,5),(.45,3)],[(.80,5),(.50,3)]]):
             self.assertEqual(recognize_counter_robust(im),5)
-        with patch("digit_counter.rank",side_effect=[[(.49,5),(.45,3)],[(.80,3),(.50,5)]]):
+        with patch("dbd_tracker.digit_counter.rank",side_effect=[[(.49,5),(.45,3)],[(.80,3),(.50,5)]]):
             self.assertIsNone(recognize_counter_robust(im))
         self.assertIsNone(digit_count([("0",.99)]))
         self.assertIsNone(digit_count([("0",.99),("5",.99)]))
@@ -40,7 +40,7 @@ class ContrastTests(unittest.TestCase):
         capture=lambda box:Image.new("RGB",tuple(max(1,round(box[i+2]-box[i])) for i in range(2)))
         for obj in (None,"exit","hatch"):
             ocr=Mock()
-            with patch("timeline_capture.classify_state",return_value=("free",.95)),patch("timeline_capture.hud_objectives",return_value=(obj,None,None)),patch("timeline_capture.objective",return_value=None):
+            with patch("dbd_tracker.timeline_capture.classify_state",return_value=("free",.95)),patch("dbd_tracker.timeline_capture.hud_objectives",return_value=(obj,None,None)),patch("dbd_tracker.timeline_capture.objective",return_value=None):
                 obs,_,_=read_observation(1,rect,capture,ocr,[p],True,False,False,False,False,True)
                 self.assertIsNone(obs.generators)
                 ocr.read.assert_not_called()

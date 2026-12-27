@@ -4,9 +4,9 @@ import unittest
 import numpy as np
 from PIL import Image
 
-from hook_timers import descriptor,score_bank,suggested_profile
-from timeline import Observation,Recorder
-from timeline_capture import ScanFrame,ExactOCR,performance_summary,read_observation
+from dbd_tracker.hook_timers import descriptor,score_bank,suggested_profile
+from dbd_tracker.timeline import Observation,Recorder
+from dbd_tracker.timeline_capture import ScanFrame,ExactOCR,performance_summary,read_observation
 
 
 def legacy_descriptor(image):
@@ -82,7 +82,7 @@ class PerformanceTests(unittest.TestCase):
         grab=Mock(return_value=image);f=ScanFrame(rect,grab,Mock())
         ocr=Mock();ocr.read.return_value=[("4",.99)]
         p=suggested_profile()
-        with patch("timeline_capture.classify_state",return_value=("injured",.95)),patch("timeline_capture.hud_objectives",return_value=("generator",None,"survivor")):
+        with patch("dbd_tracker.timeline_capture.classify_state",return_value=("injured",.95)),patch("dbd_tracker.timeline_capture.hud_objectives",return_value=("generator",None,"survivor")):
             obs,_,diag=read_observation(10,rect,f.capture,ocr,[p],True,True,True,False,True,True,{})
         self.assertTrue(obs.valid);self.assertEqual(obs.generators,4)
         self.assertEqual(f.grabs,1);self.assertEqual(f.crops,6)  # no top-bar scan while generators are visible

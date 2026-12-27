@@ -7,9 +7,9 @@ from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from killer_matchups import analyze_matchups
-from session_stats import build_sessions
-from tracker import MatchData, Store, character_display_name
+from dbd_tracker.killer_matchups import analyze_matchups
+from dbd_tracker.session_stats import build_sessions
+from dbd_tracker.tracker import MatchData, Store, character_display_name
 from test_tracker import rows
 
 NOW=datetime(2026,12,26,15,tzinfo=timezone.utc)
@@ -99,8 +99,8 @@ class AnalyticsUITests(unittest.TestCase):
     def test_both_pages_render_refresh_and_open_match(self):
         import tkinter as tk
         from tkinter import ttk
-        import desktop_theme as theme
-        from match_analytics_view import open_sessions,open_matchups
+        from dbd_tracker import desktop_theme as theme
+        from dbd_tracker.match_analytics_view import open_sessions,open_matchups
         root=tk.Tk()
         try:
             theme.apply_theme(root)

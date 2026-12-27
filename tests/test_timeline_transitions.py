@@ -2,9 +2,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from timeline import Observation, Recorder, TimelineStore
-from timeline_catalog import event_group
-from tracker import Store
+from dbd_tracker.timeline import Observation, Recorder, TimelineStore
+from dbd_tracker.timeline_catalog import event_group
+from dbd_tracker.tracker import Store
 
 
 class StateTransitions(unittest.TestCase):

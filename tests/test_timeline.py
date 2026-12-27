@@ -3,9 +3,9 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from timeline import Observation, Recorder, TimelineStore, parse_scores
-from timeline_capture import digit_count
-from tracker import Store, demo_match
+from dbd_tracker.timeline import Observation, Recorder, TimelineStore, parse_scores
+from dbd_tracker.timeline_capture import digit_count
+from dbd_tracker.tracker import Store, demo_match
 
 class TimelineTests(unittest.TestCase):
     def sample(self,r,t,states=("free",)*4,gen=5,**kw):
@@ -113,7 +113,7 @@ class TimelineTests(unittest.TestCase):
         self.assertNotIn("semantic",events[2].payload)
 
     def test_diagnostic_groups_and_ocr_variants(self):
-        from timeline_catalog import notification_details,event_group,event_label
+        from dbd_tracker.timeline_catalog import notification_details,event_group,event_label
         r=self.started()
         for t,label in [(13,"SURVIVORFOUND"),(14,"SURVIVOR FOUND")]:
             self.sample(r,t,scores=parse_scores([(label+" +500",.99)]))
@@ -198,7 +198,7 @@ class TimelineTests(unittest.TestCase):
         self.assertEqual([e.payload["stage"] for e in r.events if e.type=="hook_stage"],[2])
 
     def test_tick_ridges(self):
-        from timeline_hud import hook_ticks
+        from dbd_tracker.timeline_hud import hook_ticks
         from PIL import Image,ImageDraw
         a=Image.new("RGB",(31,31),"#333333")
         self.assertIsNone(hook_ticks(a))
@@ -223,8 +223,8 @@ class TimelineTests(unittest.TestCase):
         self.assertEqual(r.gen,4)
 
     def test_no_points_or_injury_interval_in_view(self):
-        from timeline_view import display_label,visible_event
-        from timeline_catalog import event_label
+        from dbd_tracker.timeline_view import display_label,visible_event
+        from dbd_tracker.timeline_catalog import event_label
         action={"type":"score","payload":{"event":"hit","points":300},"participant_id":None}
         self.assertEqual(event_label(action,True),"Нанёс удар")
         self.assertFalse(visible_event({"type":"injured_interval","payload":{}}))
@@ -234,7 +234,7 @@ class TimelineTests(unittest.TestCase):
 
     def test_static_obsession_never_chasing(self):
         from PIL import Image,ImageDraw
-        from timeline_hud import chase_marker
+        from dbd_tracker.timeline_hud import chase_marker
         im=Image.new("RGB",(126,95),"#171717");d=ImageDraw.Draw(im)
         d.line([(30,10),(14,38),(18,69),(32,82)],fill="#888888",width=5)
         d.line([(96,10),(112,38),(108,69),(94,82)],fill="#888888",width=5)
@@ -244,8 +244,8 @@ class TimelineTests(unittest.TestCase):
         self.assertTrue(h.get("obsession"))
 
     def test_activity_glyphs_and_intervals(self):
-        from timeline_hud import ACTIVITY_TYPES,references
-        from timeline_catalog import event_group
+        from dbd_tracker.timeline_hud import ACTIVITY_TYPES,references
+        from dbd_tracker.timeline_catalog import event_group
         self.assertEqual(len(ACTIVITY_TYPES),10)
         for k in ACTIVITY_TYPES:self.assertIn("activity_symbol_"+k,references())
         r=self.started()
@@ -256,7 +256,7 @@ class TimelineTests(unittest.TestCase):
         self.assertEqual(event_group({"type":"open_chest_interval","payload":{}}),"objectives")
 
     def test_hud_features_file(self):
-        from timeline_hud import references,collapse_bar,deep_wound,gate_ready
+        from dbd_tracker.timeline_hud import references,collapse_bar,deep_wound,gate_ready
         from PIL import Image,ImageDraw
         self.assertTrue({"free","injured","downed","carried","hooked","exit_ready"}.issubset(references()))
         a=Image.new("RGB",(300,85),"#222222")

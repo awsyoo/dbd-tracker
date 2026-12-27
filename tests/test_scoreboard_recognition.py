@@ -2,7 +2,7 @@ import unittest
 from unittest.mock import patch,Mock
 from PIL import Image
 import numpy as np
-import tracker as t
+from dbd_tracker import tracker as t
 
 class ScoreboardRecognitionTests(unittest.TestCase):
     def test_split_character_name_preserves_exact_nickname_and_bot(self):

@@ -149,6 +149,16 @@ Run unit tests locally after installation:
 python -m unittest discover -s tests -v
 ```
 
+## Project structure
+
+- `dbd_tracker/`: application source, recognition, analytics and desktop interface.
+- `assets/`: bundled recognition references and branding.
+- `scripts/`: update, migration and maintenance tools.
+- `tests/`: automated tests and fixtures.
+- `docs/`: detailed guides.
+
+The root `tracker.py` is a compatibility launcher; `install.bat`, `start.bat` and `update.bat` work as before. Existing portable data remains in its original location.
+
 ## Help the project
 
 - Try it for a few real matches and [report recognition errors or installation problems](https://github.com/awsyoo/dbd-tracker/issues/new/choose).

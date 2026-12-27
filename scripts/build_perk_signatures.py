@@ -11,7 +11,7 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from PIL import Image
-from tracker import PERK_NAMES, PERK_SHARED_NAMES, perk_icon_name, reference_feature, perk_signature
+from dbd_tracker.tracker import PERK_NAMES, PERK_SHARED_NAMES, perk_icon_name, reference_feature, perk_signature
 
 
 def build(source, output):

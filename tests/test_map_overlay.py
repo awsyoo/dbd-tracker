@@ -4,10 +4,10 @@ import unittest
 import os
 import sys
 from unittest.mock import Mock, patch
-from map_download import parse_classic_index, download_missing, safe_url
+from dbd_tracker.map_download import parse_classic_index, download_missing, safe_url
 from PIL import Image
-from map_catalog import MAPS, match_map, match_filename
-from map_overlay import OverlaySettings,MapLibrary,DetectionState,detect_map,detect_end,fit_rect,region,OverlayController
+from dbd_tracker.map_catalog import MAPS, match_map, match_filename
+from dbd_tracker.map_overlay import OverlaySettings,MapLibrary,DetectionState,detect_map,detect_end,fit_rect,region,OverlayController
 
 class MapOverlayTests(unittest.TestCase):
     def test_catalog_and_ambiguous_maps(self):
@@ -50,14 +50,14 @@ class MapOverlayTests(unittest.TestCase):
         self.assertIsNone(safe_url("https://hens333.com.evil.test/_astro/x.webp","/_astro/"))
     def test_download_is_local_and_skips_existing(self):
         from io import BytesIO
-        from map_catalog import BY_ID
+        from dbd_tracker.map_catalog import BY_ID
         with tempfile.TemporaryDirectory() as d:
             library=MapLibrary(Path(d)/"maps")
             buffer=BytesIO()
             Image.new("RGBA",(80,80),(30,50,90,128)).save(buffer,format="WEBP",lossless=True)
             image=buffer.getvalue()
             html=b'<a href="/callouts/coal-tower"><img data-style="classic" src="/_astro/coal-tower.a.webp"></a>'
-            with patch("map_download.MAPS",[BY_ID["coaltower"]]), patch("map_download.fetch",side_effect=[html,image]) as fetch:
+            with patch("dbd_tracker.map_download.MAPS",[BY_ID["coaltower"]]), patch("dbd_tracker.map_download.fetch",side_effect=[html,image]) as fetch:
                 self.assertEqual(download_missing(library),(["coaltower"],[]))
                 self.assertTrue(library.available("coaltower"))
                 self.assertEqual(download_missing(library),([],[]))
@@ -80,7 +80,7 @@ class MapOverlayTests(unittest.TestCase):
             c.settings.enabled=True
             c.set_manual("gasheaven")
             self.assertEqual(c.state.current,"gasheaven")
-            with patch("map_overlay.sys.platform","win32"), patch("map_overlay.threading.Thread") as thread:
+            with patch("dbd_tracker.map_overlay.sys.platform","win32"), patch("dbd_tracker.map_overlay.threading.Thread") as thread:
                 thread.return_value.is_alive.return_value=False
                 c.tick()
                 # The worker now reads the map banner, even after manual selection.
@@ -170,9 +170,9 @@ class MapOverlayTests(unittest.TestCase):
     def test_native_page_and_preview(self):
         import tkinter as tk
         from tkinter import ttk
-        import desktop_theme as theme
-        from overlay_view import open_overlay
-        from overlay_window import OverlayWindow
+        from dbd_tracker import desktop_theme as theme
+        from dbd_tracker.overlay_view import open_overlay
+        from dbd_tracker.overlay_window import OverlayWindow
         root=tk.Tk()
         try:
             theme.apply_theme(root);root.geometry("780x650")

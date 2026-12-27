@@ -6,9 +6,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-import tracker
-from localization import translate
-from player_directory import build_players, filter_players, encounter_outcome, profile_stats, player_timeline, co_players
+from dbd_tracker import tracker
+from dbd_tracker.localization import translate
+from dbd_tracker.player_directory import build_players, filter_players, encounter_outcome, profile_stats, player_timeline, co_players
 
 
 def encounter(mid,nick,relation="ally",status="player",slot=1,date="2026-12-24T12:00:00+05:00",role="survivor"):
@@ -109,7 +109,7 @@ class PlayersTests(unittest.TestCase):
             self.assertFalse(store.player_twitch("DemoScout"))
 
     def test_streamer_candidates_only_from_active_lookup(self):
-        from lobby_streamers import StreamerController
+        from dbd_tracker.lobby_streamers import StreamerController
         from unittest.mock import Mock
         with tempfile.TemporaryDirectory() as d:
             saved=Mock()

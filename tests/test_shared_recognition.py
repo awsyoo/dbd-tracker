@@ -7,11 +7,11 @@ from pathlib import Path
 from unittest.mock import Mock,patch
 from PIL import Image
 
-from capture_broker import CaptureBroker,CaptureCancelled
-from recognition_cache import ExactFeatures,OCRPool
-from timeline_capture import ScanFrame,TimelineController
-from timeline import Observation
-from hook_timers import TimerController,suggested_profile,HudObservation
+from dbd_tracker.capture_broker import CaptureBroker,CaptureCancelled
+from dbd_tracker.recognition_cache import ExactFeatures,OCRPool
+from dbd_tracker.timeline_capture import ScanFrame,TimelineController
+from dbd_tracker.timeline import Observation
+from dbd_tracker.hook_timers import TimerController,suggested_profile,HudObservation
 
 
 class SharedRecognitionTests(unittest.TestCase):
@@ -142,10 +142,10 @@ class SharedRecognitionTests(unittest.TestCase):
             c=TimerController(Mock(),Path(d),lambda:game)
             profile=suggested_profile()
             im=Image.effect_noise((1920,1080),50).convert("RGB")
-            from hook_timers import core_box
+            from dbd_tracker.hook_timers import core_box
             boxes=[core_box(x) for x in profile.centres(game.bbox)]
             l=min(b[0] for b in boxes);t=min(b[1] for b in boxes);r=max(b[2] for b in boxes);b=max(b[3] for b in boxes)
-            with patch("PIL.ImageGrab.grab",return_value=im.crop((l,t,r,b))),patch("hook_timers.observe_icon",return_value=HudObservation(None)) as detect:
+            with patch("PIL.ImageGrab.grab",return_value=im.crop((l,t,r,b))),patch("dbd_tracker.hook_timers.observe_icon",return_value=HudObservation(None)) as detect:
                 c._scan(c.generation,game,{"killer":profile,"survivor":profile})
                 self.assertEqual(detect.call_count,4)
                 generation,result,error=c.results.get_nowait()

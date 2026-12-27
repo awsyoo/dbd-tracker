@@ -4,9 +4,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from tracker import Store, config, validate_settings
-from timeline import Observation
-from timeline_capture import TimelineController
+from dbd_tracker.tracker import Store, config, validate_settings
+from dbd_tracker.timeline import Observation
+from dbd_tracker.timeline_capture import TimelineController
 
 
 class FakeRoot:
@@ -29,7 +29,7 @@ class TimelineSwitchTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             root=FakeRoot();enabled=[False];find=Mock()
             c=TimelineController(root,Store(Path(d)/"db.sqlite").path,Path(d),find,lambda:False,lambda:enabled[0],lambda:[],lambda:"en")
-            with patch("timeline_capture.Ocr") as ocr:
+            with patch("dbd_tracker.timeline_capture.Ocr") as ocr:
                 c.start()
                 self.assertFalse(root.jobs);self.assertIsNone(c.freeze())
                 c.scan(c.generation,SimpleNamespace(bbox=(0,0,100,100)),[],"en",False,False,False,False)

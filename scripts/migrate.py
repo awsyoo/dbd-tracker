@@ -6,7 +6,7 @@ import shutil
 import sqlite3
 import tempfile
 
-import tracker
+from dbd_tracker import tracker
 
 
 def migrate(source, destination):

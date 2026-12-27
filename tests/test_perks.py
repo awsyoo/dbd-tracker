@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 import zipfile
 from PIL import Image, ImageDraw
 import numpy as np
-import tracker as t
+from dbd_tracker import tracker as t
 
 
 def make_rows(seed=1, own_index=4):

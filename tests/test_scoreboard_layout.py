@@ -1,8 +1,8 @@
 import unittest
 from PIL import Image, ImageDraw
-from scoreboard_layout import height_normalized, locate, FIRST, PITCH_X, PITCH_Y
-from tracker import refine_perk_candidate
-from hook_timers import suggested_profiles
+from dbd_tracker.scoreboard_layout import height_normalized, locate, FIRST, PITCH_X, PITCH_Y
+from dbd_tracker.tracker import refine_perk_candidate
+from dbd_tracker.hook_timers import suggested_profiles
 
 class ScoreboardLayoutTests(unittest.TestCase):
     def scene(self,width,scale,dx,dy,colour="#9b51b0"):

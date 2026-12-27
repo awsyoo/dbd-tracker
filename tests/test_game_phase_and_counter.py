@@ -3,13 +3,13 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock,patch
 from PIL import Image
-from game_phase import PhaseState,Evidence,phase_from_controls,probe,PhaseController
-from recognition_cache import ExactFeatures
-from timeline import Recorder,Observation
-from tracker import Store
-from timeline_capture import HudSchedule,TimelineController,read_observation
-from hook_timers import suggested_profile
-from digit_counter import recognize_counter,recognize_counter_alternate,templates,accepted
+from dbd_tracker.game_phase import PhaseState,Evidence,phase_from_controls,probe,PhaseController
+from dbd_tracker.recognition_cache import ExactFeatures
+from dbd_tracker.timeline import Recorder,Observation
+from dbd_tracker.tracker import Store
+from dbd_tracker.timeline_capture import HudSchedule,TimelineController,read_observation
+from dbd_tracker.hook_timers import suggested_profile
+from dbd_tracker.digit_counter import recognize_counter,recognize_counter_alternate,templates,accepted
 
 
 def lines(*words):return [(w,.98) for w in words]
@@ -55,16 +55,16 @@ class PhaseTests(unittest.TestCase):
         rect=(0,0,1920,1080)
         capture=lambda box:Image.new("RGB",(box[2]-box[0],box[3]-box[1]))
         read=Mock(return_value=[])
-        with patch("game_phase.classify_state",return_value=("free",.9)),patch("game_phase.hud_objectives",return_value=("generator",None,"killer")):
+        with patch("dbd_tracker.game_phase.classify_state",return_value=("free",.9)),patch("dbd_tracker.game_phase.hud_objectives",return_value=("generator",None,"killer")):
             e=probe(rect,capture,read,[],ExactFeatures())
             self.assertEqual(e.phase,"match");read.assert_not_called()
-        with patch("game_phase.classify_state",return_value=("free",.9)),patch("game_phase.hud_objectives",return_value=(None,None,None)):
+        with patch("dbd_tracker.game_phase.classify_state",return_value=("free",.9)),patch("dbd_tracker.game_phase.hud_objectives",return_value=(None,None,None)):
             self.assertEqual(probe(rect,capture,read,[],ExactFeatures(),False).phase,"unknown")
 
     def test_phase_does_not_start_capture_when_all_modules_disabled(self):
         root=Mock();find=Mock()
         p=PhaseController(root,Path("."),find,lambda:False,lambda:False,lambda:[],lambda:"en",Mock())
-        with patch("game_phase.sys.platform","win32"),patch("game_phase.threading.Thread") as worker:
+        with patch("dbd_tracker.game_phase.sys.platform","win32"),patch("dbd_tracker.game_phase.threading.Thread") as worker:
             p.tick()
             find.assert_not_called();worker.assert_not_called()
         p.close()
@@ -105,7 +105,7 @@ class SamplingTests(unittest.TestCase):
         rect=(0,0,1920,1080);profile=suggested_profile()
         capture=lambda box:Image.new("RGB",(box[2]-box[0],box[3]-box[1]))
         ocr=Mock()
-        with patch("timeline_capture.classify_state",return_value=("free",.9)),patch("timeline_capture.hud_objectives") as objectives,patch("timeline_capture.activity") as activity,patch("timeline_capture.hook_ticks") as hooks:
+        with patch("dbd_tracker.timeline_capture.classify_state",return_value=("free",.9)),patch("dbd_tracker.timeline_capture.hud_objectives") as objectives,patch("dbd_tracker.timeline_capture.activity") as activity,patch("dbd_tracker.timeline_capture.hook_ticks") as hooks:
             o,_,_=read_observation(3,rect,capture,ocr,[profile],True,False,False,False,False,False,{("role",profile):"survivor"},sampled={"chase"})
         self.assertTrue(o.valid)
         objectives.assert_not_called();activity.assert_not_called();hooks.assert_not_called();ocr.read.assert_not_called()
@@ -119,5 +119,5 @@ class CounterTests(unittest.TestCase):
         self.assertEqual(accepted([(.85,2),(.60,3)]),2)
 
     def test_alternate_disagreement_does_not_guess(self):
-        with patch("digit_counter.rank",side_effect=[[(.48,3),(.42,5)],[(.8,5),(.5,3)]]):
+        with patch("dbd_tracker.digit_counter.rank",side_effect=[[(.48,3),(.42,5)],[(.8,5),(.5,3)]]):
             self.assertIsNone(recognize_counter_alternate(None,None))

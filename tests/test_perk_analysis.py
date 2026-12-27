@@ -10,9 +10,9 @@ import time
 import unittest
 from unittest.mock import patch
 
-import tracker
-from localization import translate
-from perk_analysis import Observation, build_analysis, sort_usage
+from dbd_tracker import tracker
+from dbd_tracker.localization import translate
+from dbd_tracker.perk_analysis import Observation, build_analysis, sort_usage
 
 NOW=datetime.fromisoformat("2026-12-25T12:00:00+05:00")
 RECENT="2026-12-24T12:00:00+05:00"

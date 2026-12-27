@@ -2,7 +2,7 @@ import unittest
 from unittest.mock import patch
 
 from PIL import Image, ImageDraw, ImageEnhance
-from timeline_hud import hook_skull_shape, classify_state, chase_marker, activity
+from dbd_tracker.timeline_hud import hook_skull_shape, classify_state, chase_marker, activity
 
 
 class HudDisambiguationTests(unittest.TestCase):
@@ -25,8 +25,8 @@ class HudDisambiguationTests(unittest.TestCase):
         self.assertIsNone(hook_skull_shape(Image.new("RGB",(36,36),"#444444")))
 
     def test_hook_is_not_terminal_even_if_skull_reference_ranks_first(self):
-        with patch("timeline_hud.references",return_value={"hooked":.87,"sacrificed":.94}), \
-             patch("timeline_hud.score_bank",side_effect=lambda vec,bank:bank if isinstance(bank,float) else -1):
+        with patch("dbd_tracker.timeline_hud.references",return_value={"hooked":.87,"sacrificed":.94}), \
+             patch("dbd_tracker.timeline_hud.score_bank",side_effect=lambda vec,bank:bank if isinstance(bank,float) else -1):
             self.assertEqual(classify_state(self.glyph("hooked"))[0],"hooked")
             self.assertEqual(classify_state(self.glyph("sacrificed"))[0],"sacrificed")
 
@@ -77,10 +77,10 @@ class HudDisambiguationTests(unittest.TestCase):
         def evaluate(second):
             def score(v,bank):
                 return ({"recover":.805,"repair":.72} if v=="raw" else second).get(bank,-1) if isinstance(bank,str) else -1
-            with patch("timeline_hud.references",return_value=refs), \
-                 patch("timeline_hud.activity_shape",side_effect=["raw","detail"]), \
-                 patch("timeline_hud.match_feature",return_value=None), \
-                 patch("timeline_hud.score_bank",side_effect=score):
+            with patch("dbd_tracker.timeline_hud.references",return_value=refs), \
+                 patch("dbd_tracker.timeline_hud.activity_shape",side_effect=["raw","detail"]), \
+                 patch("dbd_tracker.timeline_hud.match_feature",return_value=None), \
+                 patch("dbd_tracker.timeline_hud.score_bank",side_effect=score):
                 return activity(Image.new("RGB",(40,40)))
         self.assertEqual(evaluate({"recover":.775,"repair":.74}),"recover_dying")
         self.assertIsNone(evaluate({"recover":.74,"repair":.80}))

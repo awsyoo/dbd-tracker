@@ -10,4 +10,4 @@ DBD Tracker groups equivalent perk names by role, displays the current name firs
 - [Stranger Things return announcement](https://deadbydaylight.com/news/stranger-things-chapter-returns/)
 - [Stranger Things patch 7.3.3, official Steam news](https://store.steampowered.com/news/posts/?appids=381210&enddate=1699459283&feed=steam_community_announcements)
 
-The mapping is maintained in `PERK_RENAMES` in [tracker.py](../tracker.py).
+The mapping is maintained in `PERK_RENAMES` in [tracker.py](../dbd_tracker/tracker.py).
