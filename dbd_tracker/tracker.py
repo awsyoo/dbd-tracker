@@ -29,7 +29,7 @@ from dbd_tracker.capture_rates import normalize_rates, interval as capture_inter
 from dbd_tracker.map_stats import canonical_map_id,map_label,map_choices
 from scripts.update_app import latest_release, validate_checkout
 
-VERSION = "0.9.33"
+VERSION = "0.9.34"
 FROZEN = bool(getattr(sys, "frozen", False))
 # Bundled assets are in PyInstaller's _internal directory, not beside the exe.
 ROOT = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parents[1]

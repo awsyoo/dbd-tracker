@@ -7,7 +7,7 @@ import numpy as np
 from PIL import Image,ImageDraw
 from dbd_tracker.hook_stage import read_hook_bar,BarReading,HookStageTracker,HookFace
 from dbd_tracker.hook_timers import TimerController,TimerSettings,suggested_profile
-from dbd_tracker.hook_timer_window import draw_slot
+from dbd_tracker.hook_timer_window import draw_slot,hook_badge_geometry
 
 def image_bar(a,b,width=112,height=24,background=(164,150,119),color=(180,64,58)):
     im=Image.new("RGB",(width,height),background)
@@ -99,10 +99,29 @@ class HookStageTests(unittest.TestCase):
         canvas=Mock()
         draw_slot(canvas,100,100,76,None,None,hook=HookFace(2,30,True,False,.5))
         texts=[c.kwargs['text'] for c in canvas.create_text.call_args_list]
-        self.assertEqual(texts,["‖","~30"])
+        self.assertEqual(texts,["‖ ~30"])
         canvas.reset_mock()
         draw_slot(canvas,100,100,76,None,None,hook=HookFace(1,36,False,True,.52))
         self.assertEqual([c.kwargs['text'] for c in canvas.create_text.call_args_list],["~36"])
+
+    def test_badge_is_outside_bar_and_has_text_padding(self):
+        from dbd_tracker.hook_stage import bar_box
+        for d in (24,42,76,108):
+            for scale in (70,100,130):
+                for h in (HookFace(1,8),HookFace(1,68),HookFace(2,599,True)):
+                    x,y=120,100
+                    left,cy,w,height,size,text=hook_badge_geometry(x,y,d,h,scale)
+                    self.assertGreater(left,bar_box((x,y,d))[2]+1)
+                    self.assertGreaterEqual(w,size*.78*len(text)+6)
+                    self.assertGreater(height,size)
+                    self.assertAlmostEqual(cy,y+d*.36)
+                    canvas=Mock()
+                    draw_slot(canvas,x,y,d,None,None,scale,hook=h,max_x=left+w-1)
+                    canvas.create_text.assert_not_called()
+                    draw_slot(canvas,x,y,d,None,None,scale,hook=h,max_x=left+w+2)
+                    canvas.create_text.assert_called_once()
+                    self.assertEqual(canvas.create_text.call_args.args,(left+w/2,cy))
+                    self.assertEqual(canvas.create_line.call_count,2)
 
     def test_controller_only_uses_bar_for_confirmed_hook(self):
         def vec(i):

@@ -235,6 +235,11 @@ def open_timers(parent,controller,language):
                 if animated and preview[0]==i:
                     if preview_kind.get()=="hook":
                         remaining=36-min(elapsed,4)
+                        # Native-style bar only in the demo; the live overlay
+                        # draws the capsule, not a second progress bar.
+                        for a,b,f in ((.73,1.35,1.),(1.39,2.01,remaining/70)):
+                            canvas.create_rectangle(x+d*a,y+d*.30,x+d*b,y+d*.42,fill="#393338",outline="")
+                            canvas.create_rectangle(x+d*a,y+d*.30,x+d*(a+(b-a)*f),y+d*.42,fill="#b95053",outline="")
                         draw_slot(canvas,x,y,d,None,None,cfg.scale,now=time.monotonic(),
                                   hook=HookFace(1,remaining,elapsed>=4,elapsed<4,remaining/70))
                     else:

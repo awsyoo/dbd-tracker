@@ -57,7 +57,21 @@ def slot_geometry(x,y,d,scale=100,min_x=0):
     sx=x-d*.34-shield-1.5
     return radius,width,bx,by,badge,sx,shield
 
-def draw_slot(canvas,x,y,d,ds,endurance,scale=100,min_x=0,now=0.,hook=None):
+def hook_badge_geometry(x,y,d,hook,scale=100):
+    """Place the compact label outside the native sacrifice-bar capture."""
+    if d<=0:return None
+    scale=max(.7,min(1.3,scale/100))
+    size=max(8,round(d*scale*.17))
+    height=size+max(6,round(size*.46))
+    text=("‖ " if hook.paused else "")+"~"+str(math.ceil(hook.remaining))
+    padding=max(3,round(size*.30))
+    width=max(height+2,math.ceil(size*.78*len(text))+2*padding)
+    # The sampled bar spans up to x+2.12d. Never draw inside that crop.
+    left=math.ceil(x+d*2.12)+max(3,round(d*.04))
+    cy=y+d*.36
+    return left,cy,width,height,size,text
+
+def draw_slot(canvas,x,y,d,ds,endurance,scale=100,min_x=0,now=0.,hook=None,max_x=float("inf")):
     """Draw thin DS progress with a round badge; shield overlaps the left edge."""
     radius,width,bx,by,badge,cx,r=slot_geometry(x,y,d,scale,min_x)
     ds,endurance=_face(ds),_face(endurance)
@@ -85,23 +99,15 @@ def draw_slot(canvas,x,y,d,ds,endurance,scale=100,min_x=0,now=0.,hook=None):
         canvas.create_text(cx,y+r*.29,text=str(math.ceil(endurance.remaining)),
                            font=("Segoe UI",-max(5,round(r*.62)),"bold"),fill="#ffffff",**_stipple(endurance))
 
-    if hook and r>=3.5:
-        # The left badge is shared with Endurance, which is not active on a hook.
-        color=YELLOW if hook.paused else "#ed7777"
-        circle(canvas,cx,y,r,fill=INK,outline=EDGE,width=2)
-        stroke=max(1,round(r*.14));ring=max(2,r-stroke-1)
-        circle(canvas,cx,y,ring,outline=TRACK,width=stroke)
-        arc(canvas,cx,y,ring,hook.fraction,color,stroke)
-        if hook.paused:
-            canvas.create_text(cx,y-r*.38,text="‖",font=("Segoe UI",-max(5,round(r*.48)),"bold"),fill=color)
-        # Approximate reading, even when the rate has been measured.
-        seconds=math.ceil(hook.remaining)
-        display="~"+str(seconds)
-        # No stage label: the game's own hook ticks already communicate it.
-        size=.55 if hook.paused else .71
-        if seconds>=100:size*=.8
-        canvas.create_text(cx,y+(r*.25 if hook.paused else 0),text=display,
-                           font=("Segoe UI",-max(5,round(r*size)),"bold"),fill="#ffffff")
+    if hook:
+        left,cy,width,height,size,text=hook_badge_geometry(x,y,d,hook,scale)
+        if left+width+1<=max_x:
+            # One quiet, rounded capsule. It does not duplicate the native bar.
+            x0=left+height/2;x1=left+width-height/2
+            canvas.create_line(x0,cy,x1,cy,fill="#09090b",width=height+2,capstyle="round")
+            canvas.create_line(x0,cy,x1,cy,fill="#202126",width=height,capstyle="round")
+            color=YELLOW if hook.paused else "#ed7777" if hook.remaining<=10 else "#f5f5f6"
+            canvas.create_text(left+width/2,cy,text=text,font=("Segoe UI",-size,"bold"),fill=color)
 
 class TimerWindow:
     def __init__(self,root):
@@ -116,6 +122,10 @@ class TimerWindow:
         left=math.floor(min(x-d*1.4 for x,y,d in centres))
         top=math.floor(min(y-d*.85 for x,y,d in centres))
         right=math.ceil(max(x+d*.95 for x,y,d in centres))
+        for (x,y,d),row in zip(centres,values):
+            if len(row)>2 and row[2]:
+                bx,_,bw,_,_,_=hook_badge_geometry(x,y,d,row[2],scale)
+                right=max(right,math.ceil(bx+bw+2))
         bottom=math.ceil(max(y+d*.95 for x,y,d in centres))
         if rect:
             left=max(left,rect[0]);top=max(top,rect[1]);right=min(right,rect[2]);bottom=min(bottom,rect[3])
@@ -140,7 +150,7 @@ class TimerWindow:
         now=time.monotonic()
         for (x,y,d),row in zip(centres,values):
             ds,endurance=row[:2]
-            draw_slot(self.canvas,x-left,y-top,d,ds,endurance,scale,now=now,hook=row[2] if len(row)>2 else None)
+            draw_slot(self.canvas,x-left,y-top,d,ds,endurance,scale,now=now,hook=row[2] if len(row)>2 else None,max_x=width)
 
     def hide(self):
         if self.visible:self.win.withdraw();self.visible=False
