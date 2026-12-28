@@ -209,7 +209,7 @@ class PhaseController:
                 except queue.Empty:break
                 if g==self.generation and game is not None and now-at<=3:
                     self.state.observe(evidence,at);self.error=error
-                    if self.track_maps():
+                    if self.track_maps() or self.timeline_maps():
                         verified=self.state.map_id if at-self.state.map_at<=3 else None
                         self.map_visit.observe(self.state.current(at),verified,at)
                     else:self.map_visit.reset()
@@ -221,6 +221,12 @@ class PhaseController:
             if (self.track_maps() or self.timeline_maps()) and self.current()=="unknown" and self.state.pending=="match":
                 read_map=True
             if (self.track_maps() or self.timeline_maps()) and self.state.pending_map and not self.state.map_id:read_map=True
+            # The gameplay HUD can appear before the intro text fades. Continue
+            # reading the banner briefly even after match confirmation.
+            if (self.track_maps() or self.timeline_maps()) and self.current()=="match" and not self.map_visit.map_id:
+                entered=self.map_visit.entered_at
+                if entered is None or now-entered<=15:
+                    read_map=read_map or now-self.last_map>=2.5
             if read_map:self.last_map=now
             self.worker=threading.Thread(target=self.scan,args=(self.generation,game,list(self.profiles()),self.language(),read_map),daemon=True)
             self.worker.start()

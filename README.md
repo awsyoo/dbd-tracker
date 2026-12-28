@@ -70,6 +70,10 @@ In **Overlays → Timers**, align the four circles with your survivor portraits;
 
 Open **Overlays** (Ctrl+7) to explicitly enable the separate clock callout module. Download missing Classic images directly from Hens for local use or import your own, set position, size and opacity, and test the window. F10 hides or resumes it. Artwork is not bundled pending permission; automatic detection is experimental. See [setup and limitations](docs/map-overlay.md).
 
+**Overlay layout:** open **Overlays → Layout** to drag the map, calibrate the four HUD portraits separately for killer and survivor, and adjust the position and size of Twitch badges relative to nicknames. Use the built-in preview, load a screenshot or capture the foreground game once after three seconds. Save to apply; preview images are not stored.
+
+Map detection for match history is independent of the callout overlay and the timeline, is enabled by default in Settings, and does not require map artwork. The detected map is prefilled in the F9 review; you can correct it there.
+
 ### Personal statistics
 
 Open **My statistics** to see the local dashboard with survivor and killer results, scores, rolling 7/30/90-day filters, and interactive activity and performance charts. Unknown outcomes and disconnects do not count as losses. Kill rates use only matches with all four death/escape outcomes. The dashboard updates after changes to history. Best escape streak and best streak of 3+ kills use known results. My statistics also links to the following views:

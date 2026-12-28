@@ -29,7 +29,7 @@ from dbd_tracker.capture_rates import normalize_rates, interval as capture_inter
 from dbd_tracker.map_stats import canonical_map_id,map_label,map_choices
 from scripts.update_app import latest_release, validate_checkout
 
-VERSION = "0.9.34"
+VERSION = "0.9.35"
 FROZEN = bool(getattr(sys, "frozen", False))
 # Bundled assets are in PyInstaller's _internal directory, not beside the exe.
 ROOT = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parents[1]
@@ -3104,7 +3104,12 @@ def run_gui(cfg, store, *, preview_driver=None):
         for module,controller in (("maps",overlay),("timers",timers),("streamers",streamers),("timeline",timeline),("phase",phases)):
             controller.capture_interval=lambda module=module:capture_interval(cfg,module)
         overlay.map_hint=timeline.map_hint=phases.map_hint
-        overlay.on_map_detected=timeline.begin_from_map
+        def confirmed_map(map_id,now):
+            # Only confirmed automatic OCR reaches here; manual overlay selection never does.
+            if cfg.get("map_tracking_enabled",True):
+                phases.map_visit.observe("match" if phases.current()=="match" or phases.map_visit.phase=="match" else "loading",map_id,now)
+            timeline.begin_from_map(map_id,now)
+        overlay.on_map_detected=confirmed_map
         phases.track_maps=lambda:cfg.get("map_tracking_enabled",True)
         phases.timeline_maps=timeline.enabled
         timeline.window_alive=lambda hwnd:bool(ctypes.windll.user32.IsWindow(ctypes.c_void_p(hwnd)))
@@ -3144,11 +3149,13 @@ def run_gui(cfg, store, *, preview_driver=None):
         nonlocal overlay_page
         if overlay_page is None or not overlay_page.winfo_exists():
             from dbd_tracker.overlay_workspace import OverlayTabs
+            from dbd_tracker.overlay_layout_view import open_layout
             lang=language_of(cfg)
             overlay_page=OverlayTabs(workspace.content,lang,(
                 ("maps",lambda parent:open_overlay(parent,overlay,lang)),
                 ("timers",lambda parent:open_timers(parent,timers,lang)),
                 ("streamers",lambda parent:open_streamers(parent,streamers,lang)),
+                ("layout",lambda parent:open_layout(parent,overlay,timers,streamers,lang)),
             ))
         workspace.show("overlays",overlay_page)
     def open_overview_page():

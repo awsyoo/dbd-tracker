@@ -123,6 +123,7 @@ def open_overlay(parent, controller, language):
     canvas.pack(fill="x",pady=(8,5))
     ttk.Label(right,text=tr("Перетащи карту в области предпросмотра.","Drag the map in the preview area."),style="Muted.TLabel").pack(anchor="w",pady=(0,8))
     opacity=tk.IntVar(master=page,value=cfg.opacity);size=tk.IntVar(master=page,value=cfg.size)
+    placement_sliders={}
     def slider(label,var,low,high,prop):
         row=ttk.Frame(right);row.pack(fill="x",pady=(4,0))
         ttk.Label(row,text=label).pack(side="left")
@@ -130,6 +131,7 @@ def open_overlay(parent, controller, language):
         def adjust(v):
             n=round(float(v));var.set(n);setattr(cfg,prop,n);value.configure(text=f"{n}%");render()
         scale=ttk.Scale(right,from_=low,to=high,variable=var,command=adjust)
+        placement_sliders[prop]=(var,value)
         scale.pack(fill="x",pady=(0,4));scale.bind("<ButtonRelease-1>",lambda _:save());scale.bind("<KeyRelease>",lambda _:save())
     slider(tr("Непрозрачность","Opacity"),opacity,15,100,"opacity")
     slider(tr("Размер","Size"),size,10,65,"size")
@@ -223,5 +225,10 @@ def open_overlay(parent, controller, language):
     controller.listeners.append(status)
     page.bind("<Destroy>",lambda e:controller.listeners.remove(status) if e.widget is page and status in controller.listeners else None,add="+")
     bind_scrollwheel(side_canvas,right)
+    def refresh_layout():
+        for prop,(var,label) in placement_sliders.items():
+            n=getattr(cfg,prop);var.set(n);label.configure(text=f"{n}%")
+        render()
+    page.refresh_layout=refresh_layout
     refresh_tree();status()
     return page

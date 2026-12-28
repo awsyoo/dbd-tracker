@@ -18,9 +18,10 @@ class OverlayTabs(ttk.Frame):
         self.bar=ttk.Frame(self,padding=(20,10,20,0))
         self.bar.pack(fill="x")
         labels={"maps":tr("Карты","Maps"),"timers":tr("Таймеры","Timers"),
-                "streamers":tr("Стримеры","Streamers")}
-        glyphs={"maps":"overlays","timers":"history","streamers":"streamers"}
+                "streamers":tr("Стримеры","Streamers"),"layout":tr("Расположение","Layout")}
+        glyphs={"maps":"overlays","timers":"history","streamers":"streamers","layout":"overlays"}
         for key in labels:
+            if key not in self.factories:continue
             cell=ttk.Frame(self.bar);cell.pack(side="left",padx=(0,6))
             self.icons[key]=(navigation_icon(glyphs[key],theme.MUTED,self),navigation_icon(glyphs[key],theme.KILLER,self))
             button=ttk.Button(cell,text=labels[key],image=self.icons[key][0],compound="left",
@@ -39,6 +40,7 @@ class OverlayTabs(ttk.Frame):
         if self.active:self.pages[self.active].pack_forget()
         self.active=key
         self.pages[key].pack(fill="both",expand=True)
+        if hasattr(self.pages[key],"refresh_layout"):self.pages[key].refresh_layout()
         for name,button in self.buttons.items():
             active=name==key
             button.configure(style="TabActive.TButton" if active else "Tab.TButton",image=self.icons[name][int(active)])

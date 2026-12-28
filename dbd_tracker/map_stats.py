@@ -19,21 +19,22 @@ class MapVisit:
     """Latch a verified intro for the current foreground match, never the overlay's manual map."""
     def __init__(self):self.reset()
     def reset(self):
-        self.phase="unknown";self.map_id="";self.at=None
+        self.phase="unknown";self.map_id="";self.at=None;self.entered_at=None
     def observe(self,phase,map_id,now):
         if phase not in ("menu","lobby","loading","match","results"):return
-        if self.at is not None and now-self.at>30:self.reset()
+        if self.at is not None and now-self.at>180:self.reset()
         if phase in ("menu","lobby") or (phase=="loading" and self.phase in ("match","results")) or (phase=="match" and self.phase=="results"):
             self.map_id=""
         if phase in ("loading","match") and canonical_map_id(map_id):
             self.map_id=map_id
+        if phase!=self.phase:self.entered_at=now
         self.phase=phase;self.at=now
     def candidate(self,now):
         if self.at is None or not self.map_id:return ""
         age=now-self.at
         # F9 may be pressed before phase confirmation; the review remains editable.
         if self.phase=="results" and 0<=age<=30:return self.map_id
-        if self.phase=="match" and 0<=age<=8:return self.map_id
+        if self.phase in ("loading","match") and 0<=age<=30:return self.map_id
         return ""
 
 @dataclass(frozen=True)

@@ -17,6 +17,11 @@ PENDING={"recognizing","queued","checking"}
 
 
 
+def badge_anchor(rect,box,offset_x=0.,offset_y=0.):
+    l,t,r,b=rect;w=r-l;h=b-t
+    return l+round((box[2]+offset_x)*w)+8,t+round(((box[1]+box[3])/2+offset_y)*h)
+
+
 class Badge:
     def __init__(self,root):
         self.win=tk.Toplevel(root)
@@ -30,11 +35,14 @@ class Badge:
         self.visible=False
         self.position=None
 
-    def show(self,text,color,x,y,right):
-        self.label.configure(text=text,bg=color)
+    def show(self,text,color,x,y,right,*,left=None,top=None,bottom=None,scale=100):
+        self.label.configure(text=text,bg=color,font=("Segoe UI",max(6,round(9*scale/100)),"bold"),padx=max(2,round(5*scale/100)))
         self.win.update_idletasks()
         w,h=self.label.winfo_reqwidth(),self.label.winfo_reqheight()
         x=min(x,right-w);y-=h//2
+        if left is not None:x=max(left,x)
+        if top is not None:y=max(top,y)
+        if bottom is not None:y=min(y,bottom-h)
         pos=(x,y,w,h)
         if self.visible and self.position==pos:return
         if sys.platform=="win32":
@@ -71,7 +79,7 @@ class StreamerWindow:
         self.root=root
         self.badges={}
 
-    def show(self,rect,players,statuses,offline,meetings=None):
+    def show(self,rect,players,statuses,offline,meetings=None,settings=None):
         meetings=meetings or {}
         l,t,r,b=rect;w=r-l;h=b-t
         used=set()
@@ -90,7 +98,8 @@ class StreamerWindow:
             if meetings.get(nick) is not None:
                 text=(text+" " if text else "")+f"({meetings[nick]})"
             # Tiny gap and vertical alignment, no overlay over the nickname.
-            self.badges[nick].show(text,color,l+round(box[2]*w)+8,t+round((box[1]+box[3])*h/2),r)
+            x,y=badge_anchor(rect,box,getattr(settings,"badge_x",0.),getattr(settings,"badge_y",0.))
+            self.badges[nick].show(text,color,x,y,r,left=l,top=t,bottom=b,scale=getattr(settings,"badge_scale",100))
         for nick in set(self.badges)-used:
             self.badges.pop(nick).destroy()
         return len(used)

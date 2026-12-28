@@ -189,6 +189,7 @@ def open_timers(parent,controller,language):
     def mode(_):
         cfg.profile_mode=("auto",*ROLES)[profile_combo.current()];save(True)
     profile_combo.bind("<<ComboboxSelected>>",mode)
+    placement_sliders={}
     for label,prop,lo,hi in ((tr("Поправка времени (с)","Timing offset (s)"),"delay",-2,4),
                              (tr("Размер (%)","Size (%)"),"scale",70,130),(tr("Непрозрачность (%)","Opacity (%)"),"opacity",30,100)):
         r=ttk.Frame(left);r.pack(fill="x",pady=(2,0))
@@ -197,6 +198,7 @@ def open_timers(parent,controller,language):
         def change(v,prop=prop,value=value):
             n=round(float(v),1) if prop=="delay" else round(float(v));setattr(cfg,prop,n);value.configure(text=str(n))
         slider=ttk.Scale(left,from_=lo,to=hi,command=change);slider.set(getattr(cfg,prop));slider.pack(fill="x")
+        placement_sliders[prop]=(slider,value)
         slider.bind("<ButtonRelease-1>",lambda _:save());slider.bind("<KeyRelease>",lambda _:save())
     ttk.Label(left,text=tr("0 = момент изменения HUD. Плюс сдвигает отсчёт позже, минус раньше.","0 = HUD transition. Positive starts later, negative earlier."),style="Muted.TLabel",wraplength=400).pack(anchor="w",pady=(4,0))
     status=tk.StringVar(master=page)
@@ -260,5 +262,10 @@ def open_timers(parent,controller,language):
                 except tk.TclError:pass
     page.bind("<Destroy>",destroy,add="+")
     bind_scrollwheel(left_canvas,left)
+    def refresh_layout():
+        refresh()
+        for prop,(slider,value) in placement_sliders.items():
+            n=getattr(cfg,prop);slider.set(n);value.configure(text=str(n))
+    page.refresh_layout=refresh_layout
     refresh();page.refresh_loop=VisibleRefresh(page,render)
     return page

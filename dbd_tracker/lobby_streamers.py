@@ -269,6 +269,9 @@ class Settings:
     show_offline: bool=True
     language: str="en"
     provider: str="decapi"
+    badge_x: float=0.0
+    badge_y: float=0.0
+    badge_scale: int=100
 
     @classmethod
     def load(cls,path):
@@ -281,8 +284,11 @@ class Settings:
             # Existing users only opted into official Twitch, not third-party
             # lookups; require a new enable action if the provider changes.
             enabled=raw.get("enabled") is True and not (legacy and not client)
+            def bounded(key,low,high,default):
+                v=raw.get(key)
+                return v if type(v) in (int,float) and low<=v<=high else default
             return cls(enabled,client,raw.get("show_offline") is not False,
-                       raw.get("language") if raw.get("language") in ("en","ru") else "en",provider)
+                       raw.get("language") if raw.get("language") in ("en","ru") else "en",provider,bounded("badge_x",-.15,.15,0.),bounded("badge_y",-.15,.15,0.),int(bounded("badge_scale",70,150,100)))
         except (OSError,ValueError,TypeError,KeyError,AttributeError):
             return cls()
 
@@ -611,7 +617,7 @@ class StreamerController:
                     indicators={row.nickname:(row.state,row.channel) for row in self.journal.rows}
                     try:
                         count=self.window.show(game.bbox,self.positions,indicators,self.settings.show_offline,
-                                         {r.nickname:r.meetings for r in self.journal.rows})
+                                         {r.nickname:r.meetings for r in self.journal.rows},self.settings)
                         if self.journal.overlay_error or count!=self.journal.overlay_count:
                             self.journal.overlay_error=False;self.journal.overlay_count=count;self.notify()
                     except (OSError,RuntimeError):
