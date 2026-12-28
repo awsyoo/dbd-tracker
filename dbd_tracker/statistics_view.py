@@ -4,7 +4,10 @@ from __future__ import annotations
 import tkinter as tk
 from tkinter import ttk
 import math
-from dbd_tracker.personal_stats import build_stats
+from dbd_tracker.personal_stats import build_stats,filter_matches
+from dbd_tracker.character_artwork import favorite_characters
+from dbd_tracker.portrait_view import PortraitLabel
+from datetime import datetime
 from dbd_tracker.localization import translate
 from dbd_tracker import desktop_theme as theme
 
@@ -131,7 +134,7 @@ class TrendChart(ttk.Frame):
             self.detail.set(detail)
 
 
-def open_dashboard(parent,fetch_matches,language,*,embedded=False,open_heatmap=None,open_maps=None,open_sessions=None,open_matchups=None):
+def open_dashboard(parent,fetch_matches,language,*,embedded=False,open_heatmap=None,open_maps=None,open_sessions=None,open_matchups=None,portraits=None,display_character=lambda s:s):
     L=lambda t:translate(language,t)
     win=theme.page_window(parent,L("DBD Tracker · Моя статистика"),(1180, 850),(760, 500),embedded)
     mast=ttk.Frame(win,padding=(20,14,20,8));mast.pack(fill="x")
@@ -184,7 +187,7 @@ def open_dashboard(parent,fetch_matches,language,*,embedded=False,open_heatmap=N
     roles=ttk.Frame(content);roles.pack(fill="x")
     roles.columnconfigure(0,weight=1,uniform="role");roles.columnconfigure(1,weight=1,uniform="role")
     metrics={}
-    distribution=[]
+    distribution=[];favorites={}
     def role_panel(role,column,accent):
         panel=ttk.Frame(roles,style="Card.TFrame",padding=(15,12))
         panel.grid(row=0,column=column,sticky="nsew",padx=(0,6) if column==0 else (6,0))
@@ -208,6 +211,15 @@ def open_dashboard(parent,fetch_matches,language,*,embedded=False,open_heatmap=N
                 ttk.Label(strip,textvariable=value,style="Surface.TLabel",font=("Segoe UI",10,"bold")).grid(row=1,column=i)
         else:
             ttk.Label(panel,text=L("Выходы и неизвестные исходы не входят в процент побегов."),style="SurfaceMuted.TLabel",wraplength=320).grid(row=10,column=0,columnspan=2,sticky="w",pady=(7,0))
+        if portraits is not None:
+            favorite=ttk.Frame(panel,style="Surface.TFrame")
+            favorite.grid(row=11,column=0,columnspan=2,sticky="ew",pady=(10,0))
+            icon=PortraitLabel(favorite,portraits,width=36,height=38,style="Surface.TLabel")
+            icon.pack(side="left",padx=(0,8))
+            texts=ttk.Frame(favorite,style="Surface.TFrame");texts.pack(side="left",fill="x",expand=True)
+            ttk.Label(texts,text="Самый частый персонаж" if language=="ru" else "Most played character",style="SurfaceMuted.TLabel").pack(anchor="w")
+            label=ttk.Label(texts,style="Surface.TLabel",wraplength=215);label.pack(anchor="w")
+            favorites[role]=(favorite,icon,label)
     role_panel("survivor",0,BLUE);role_panel("killer",1,RED)
     ttk.Label(content,text=L("Убийства учитываются только в матчах с известными исходами всех четырёх выживших."),style="Muted.TLabel",wraplength=900).pack(anchor="w",pady=(5,10))
     ttk.Label(content,text=L("Серии: выбранный период, отдельно по ролям. Неизвестный исход прерывает серию; три подтверждённых убийства достаточны."),style="Muted.TLabel",wraplength=900).pack(anchor="w",pady=(0,10))
@@ -219,7 +231,14 @@ def open_dashboard(parent,fetch_matches,language,*,embedded=False,open_heatmap=N
     ttk.Label(content,textvariable=notice,style="Muted.TLabel",wraplength=900).pack(anchor="w")
     def render():
         days=next((d for d,name in periods.items() if name==selected.get()),None)
-        stats=build_stats(fetch_matches(),days)
+        matches=list(fetch_matches());now=datetime.now().astimezone()
+        stats=build_stats(matches,days,now)
+        if favorites:
+            chosen=favorite_characters(filter_matches(matches,days,now),portraits._canonical)
+            for role,(block,icon,label) in favorites.items():
+                if role not in chosen:block.grid_remove();continue
+                name,count=chosen[role]
+                block.grid();icon.show(role,name);label.configure(text=f"{display_character(name)} · {number(count)}")
         for col,s in enumerate(stats.activity,1):
             for key in ("total","survivor","killer","unknown"):
                 value=getattr(s,key)

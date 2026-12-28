@@ -6,6 +6,7 @@ from dbd_tracker.ui_controls import search_field
 from dbd_tracker.localization import translate
 from dbd_tracker.character_stats import build_character_stats, sort_characters
 from dbd_tracker.perk_icon_view import PerkRows,PerkSlot
+from dbd_tracker.portrait_view import PortraitRows,PortraitLabel
 
 PAGE = 100
 ROLES = {"survivor":"Выживший","killer":"Убийца"}
@@ -14,7 +15,7 @@ OUTCOMES = {"escaped":"Побег","dead":"Погиб","left":"Выход","unkn
 
 
 def open_characters(parent, fetch, catalog, language, display_character, search_character,
-                    display_perk, date, open_match, *, embedded=False, artwork=None):
+                    display_perk, date, open_match, *, embedded=False, artwork=None, portraits=None, import_artwork=None):
     L=lambda s:translate(language,s)
     win=theme.page_window(parent,L("DBD Tracker · Персонажи"),(1200, 750),(790, 500),embedded)
     shell=ttk.Frame(win,padding=20);shell.pack(fill="both",expand=True)
@@ -59,7 +60,9 @@ def open_characters(parent, fetch, catalog, language, display_character, search_
         tree.grid(row=0,column=0,sticky="nsew");vs.grid(row=0,column=1,sticky="ns");hs.grid(row=1,column=0,sticky="ew")
         return tree
 
-    ttk.Label(listing,text=L("Персонажи"),style="Heading.TLabel").pack(anchor="w")
+    listing_head=ttk.Frame(listing);listing_head.pack(fill="x")
+    ttk.Label(listing_head,text=L("Персонажи"),style="Heading.TLabel").pack(side="left")
+    if import_artwork:ttk.Button(listing_head,text="Импорт изображений" if language=="ru" else "Import artwork",style="Toolbar.TButton",command=import_artwork).pack(side="right")
     filters=ttk.Frame(listing);filters.pack(fill="x",pady=(12,10))
     sources={"self":"Мои","others":"Другие игроки","ally":"Союзники","opponent":"Противники","unknown":"Не определено","all":"Все участники"}
     periods={None:"За всё время",7:"Последние 7 дней",30:"Последние 30 дней",90:"Последние 90 дней"}
@@ -86,6 +89,7 @@ def open_characters(parent, fetch, catalog, language, display_character, search_
     cols=("name","matches","picks","share","known","rate","score","last")
     headings=("Персонаж","Матчей","Выборов","Частота выбора","Исходов известно","Побеги, %","Средние очки","Последняя встреча")
     tree=make_table(listing,cols,headings,(220,80,80,115,125,105,125,150))
+    character_pictures=PortraitRows(tree,portraits)
     notice=tk.StringVar(master=win)
     ttk.Label(listing,textvariable=notice,style="Muted.TLabel",wraplength=1000).pack(anchor="w",pady=(8,0))
     foot=ttk.Frame(listing);foot.pack(fill="x",pady=(10,0))
@@ -110,11 +114,11 @@ def open_characters(parent, fetch, catalog, language, display_character, search_
         rows=[r for r in a.rows if (r.picks or unused.get()) and
               (not q or search_character(r.name,q) or (not r.name and q.casefold() in name("").casefold()))]
         rows=sort_characters(rows,state["sort"],state["desc"],name)
-        tree.delete(*tree.get_children());state["visible"]=rows
+        tree.delete(*tree.get_children());character_pictures.clear();state["visible"]=rows
         chosen=None
         for i,r in enumerate(rows):
             group="missing" if r.known==0 else "small" if r.known<10 else "normal"
-            tree.insert("","end",iid=str(i),values=(name(r.name),r.matches,r.picks,pct(r.share),r.known,pct(r.result_rate),
+            tree.insert("","end",iid=str(i),image=character_pictures.image(selected("role"),r.name),values=(name(r.name),r.matches,r.picks,pct(r.share),r.known,pct(r.result_rate),
                         number(r.average_score),date(r.last) or "—"),tags=(f"{group}{i%2}",))
             if old and old.name==r.name:chosen=str(i)
         if chosen is not None:tree.selection_set(chosen);tree.see(chosen)
@@ -141,6 +145,7 @@ def open_characters(parent, fetch, catalog, language, display_character, search_
     # Character profile uses the same filtered snapshot and retains the directory state.
     top=ttk.Frame(profile);top.pack(fill="x")
     ttk.Button(top,text=L("Назад к персонажам"),command=lambda:back()).pack(side="left",padx=(0,12))
+    hero=PortraitLabel(top,portraits,width=48,height=52);hero.pack(side="left",padx=(0,10))
     title=tk.StringVar(master=win);ttk.Label(top,textvariable=title,style="Heading.TLabel").pack(side="left",fill="x",expand=True)
     pstats=tk.StringVar(master=win);pstats_label=ttk.Label(profile,textvariable=pstats,wraplength=1030,justify="left")
     pstats_label.pack(anchor="w",pady=(12,8))
@@ -245,7 +250,7 @@ def open_characters(parent, fetch, catalog, language, display_character, search_
         p=next((r for r in a.rows if r.name==state["key"]),None)
         if p is None:back();return
         state["profile_data"]=p;state["builds"]=p.builds(selected("role"))
-        title.set(name(p.name))
+        title.set(name(p.name));hero.show(selected("role"),p.name)
         outcome_label=L("Побеги, %" if selected("role")=="survivor" else "Убийства, %")
         pstats.set(L("Матчей: {matches} · Выборов: {picks} · Исходов: {known}/{picks} · Средние очки: {score}").format(
             matches=p.matches,picks=p.picks,known=p.known,score=number(p.average_score))+

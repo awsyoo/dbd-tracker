@@ -7,6 +7,7 @@ from dbd_tracker.ui_controls import search_field
 from dbd_tracker.statistics_view import number,percent,decimal
 from dbd_tracker.session_stats import build_sessions,GAPS,DEFAULT_GAP
 from dbd_tracker.killer_matchups import analyze_matchups
+from dbd_tracker.portrait_view import PortraitRows
 
 def _table(parent,cols,height=None,expand=True):
     frame=ttk.Frame(parent);frame.pack(fill="both" if expand else "x",expand=expand)
@@ -20,10 +21,11 @@ def _table(parent,cols,height=None,expand=True):
     tree.tag_configure("unknown",foreground=theme.MUTED)
     return tree
 
-def _replace(tree,items):
+def _replace(tree,items,images=None):
     old=tree.get_children()
     if old:tree.delete(*old)
-    for iid,values,tags in items:tree.insert("","end",iid=str(iid),values=values,tags=tags)
+    if images:images.clear()
+    for iid,values,tags,*portrait in items:tree.insert("","end",iid=str(iid),values=values,tags=tags,image=images.image(*portrait[0]) if images and portrait else "")
 
 def _selector(parent,label,values,default,callback,width=19):
     cell=ttk.Frame(parent);cell.pack(side="left",padx=(0,12))
@@ -44,12 +46,13 @@ def _outcome(m,L):
         return f"{m.dead}K" if m.complete else L("Частичный итог","Partial outcome") if m.known else L("Неизвестно","Unknown")
     return {"escaped":L("Побег","Escaped"),"dead":L("Погиб","Died"),"left":L("Выход","Disconnected")}.get(m.my_outcome,L("Неизвестно","Unknown"))
 
-def _match_table(parent,L,display,open_match):
+def _match_table(parent,L,display,open_match,portraits=None):
     ttk.Label(parent,text=L("Матчи выбранной записи","Matches in selected entry"),style="Section.TLabel").pack(anchor="w",pady=(12,4))
     tree=_table(parent,[("id","№",55),("date",L("Дата","Date"),165),("role",L("Роль","Role"),90),("character",L("Мой персонаж","My character"),180),("result",L("Итог","Result"),130),("score",L("Очки","Points"),90)],height=5,expand=False)
+    pictures=PortraitRows(tree,portraits)
     def show(matches):
         roles={"survivor":L("Выживший","Survivor"),"killer":L("Убийца","Killer")}
-        _replace(tree,[(m.id,(m.id,_local(m.date),roles.get(m.role,L("Неизвестно","Unknown")),display(m.character),_outcome(m,L),number(m.score if m.score>=0 else None)),()) for m in matches])
+        _replace(tree,[(m.id,(m.id,_local(m.date),roles.get(m.role,L("Неизвестно","Unknown")),display(m.character),_outcome(m,L),number(m.score if m.score>=0 else None)),(),(m.role,m.character)) for m in matches],pictures)
     def invoke(*_):
         if tree.selection():open_match(int(tree.selection()[0]),parent)
     tree.bind("<Double-1>",invoke);tree.bind("<Return>",invoke)
@@ -64,7 +67,7 @@ def _page(parent,title,back,L):
     coverage=tk.StringVar(master=win);ttk.Label(shell,textvariable=coverage,style="Muted.TLabel",wraplength=900).pack(anchor="w",pady=(0,8))
     return win,shell,filters,coverage
 
-def open_sessions(parent,fetch,language,display,open_match,back):
+def open_sessions(parent,fetch,language,display,open_match,back,*,portraits=None):
     L=lambda a,b:a if language=="ru" else b
     win,shell,filters,coverage=_page(parent,L("Игровые сессии","Play sessions"),back,L)
     periods=_periods(L);gaps={f"{x} "+L("мин","min"):x for x in GAPS}
@@ -73,7 +76,7 @@ def open_sessions(parent,fetch,language,display,open_match,back):
     tree=_table(shell,[("start",L("Первый матч","First match"),145),("end",L("Последний матч","Last match"),145),("total",L("Матчи","Matches"),70),("surv",L("Выж.","Surv."),65),("escaped",L("Побеги, %","Escape %"),90),("killer",L("Уб.","Kill."),65),("kills",L("Убийства, %","Kill %"),90)])
     detail=tk.StringVar(master=win)
     ttk.Label(shell,textvariable=detail,style="Surface.TLabel",wraplength=900,justify="left",padding=(8,6)).pack(fill="x",pady=(8,0))
-    show_matches=_match_table(shell,L,display,open_match)
+    show_matches=_match_table(shell,L,display,open_match,portraits)
     ttk.Label(shell,text=L("Сессия строится по времени сохранения итогов. Это не точное игровое время. Серии считаются отдельно по ролям; неизвестные исходы их прерывают.","Sessions use scoreboard save timestamps, not actual play time. Streaks are role-specific; unknown outcomes break them."),style="Muted.TLabel",wraplength=900).pack(anchor="w",pady=(8,0))
     state={"matches":[],"rows":{}}
     def selected(*_):
@@ -103,7 +106,7 @@ def open_sessions(parent,fetch,language,display,open_match,back):
     def refresh():state["matches"]=fetch();render()
     win.refresh_analytics=refresh;refresh();return win
 
-def open_matchups(parent,fetch,language,display,open_match,back):
+def open_matchups(parent,fetch,language,display,open_match,back,*,portraits=None):
     L=lambda a,b:a if language=="ru" else b
     win,shell,filters,coverage=_page(parent,L("Против убийц","Against killers"),back,L)
     periods=_periods(L);period,_=_selector(filters,L("Период","Period"),list(periods),next(iter(periods)),lambda _:render())
@@ -113,9 +116,10 @@ def open_matchups(parent,fetch,language,display,open_match,back):
     ttk.Label(cell,text=L("Поиск убийцы","Find killer"),style="Muted.TLabel").pack(anchor="w")
     query=tk.StringVar(master=win);search_box,_=search_field(cell,query,L("Очистить","Clear"),20);search_box.pack(fill="x")
     tree=_table(shell,[("name",L("Убийца","Killer"),175),("matches",L("Матчи","Matches"),70),("share",L("Встречаемость","Encounter rate"),95),("known",L("Исходы","Outcomes"),70),("escaped",L("Побеги","Escapes"),65),("rate",L("Побеги, %","Escape %"),90),("team",L("Побеги команды","Team escape %"),115),("score",L("Мои очки","My points"),85)])
+    pictures=PortraitRows(tree,portraits)
     detail=tk.StringVar(master=win)
     ttk.Label(shell,textvariable=detail,style="Surface.TLabel",wraplength=900,padding=(8,6)).pack(fill="x",pady=(8,0))
-    show_matches=_match_table(shell,L,display,open_match)
+    show_matches=_match_table(shell,L,display,open_match,portraits)
     ttk.Label(shell,text=L("Жёлтый: менее 10 известных личных исходов. Командный процент учитывает только полные результаты без отключений. Анонимные убийцы учитываются по персонажу.","Yellow: fewer than 10 known personal outcomes. Team rate uses only complete results without disconnects. Anonymous killers count by character."),style="Muted.TLabel",wraplength=900).pack(anchor="w",pady=(8,0))
     state={"matches":[],"seats":[],"rows":{},"sort":"matches","desc":True}
     headings={k:tree.heading(k,"text") for k in ("name","matches","share","known","escaped","rate","team","score")}
@@ -136,7 +140,7 @@ def open_matchups(parent,fetch,language,display,open_match,back):
         get=getters[state["sort"]]
         rows=sorted([r for r in rows if get(r) is not None],key=get,reverse=state["desc"])+[r for r in rows if get(r) is None]
         state["rows"]={r.character or "__unknown__":r for r in rows}
-        _replace(tree,[(r.character or "__unknown__",(name(r),r.personal.matches,percent(r.share,language),f"{r.personal.known}/{r.personal.matches}",r.personal.wins,percent(r.personal.escape_rate,language),percent(r.team_escape_rate,language),number(round(r.personal.avg_score) if r.personal.avg_score is not None else None)),("unknown",) if not r.personal.known else ("small",) if r.personal.known<10 else ()) for r in rows])
+        _replace(tree,[(r.character or "__unknown__",(name(r),r.personal.matches,percent(r.share,language),f"{r.personal.known}/{r.personal.matches}",r.personal.wins,percent(r.personal.escape_rate,language),percent(r.team_escape_rate,language),number(round(r.personal.avg_score) if r.personal.avg_score is not None else None)),("unknown",) if not r.personal.known else ("small",) if r.personal.known<10 else (),( "killer",r.character)) for r in rows],pictures)
         if rows:
             tree.selection_set(previous[0] if previous and previous[0] in state["rows"] else rows[0].character or "__unknown__")
             tree.see(tree.selection()[0])

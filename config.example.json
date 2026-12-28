@@ -6,6 +6,7 @@
   "language": "en",
   "auto_check_updates": true,
   "auto_check_catalog": true,
+  "ui_animations": true,
   "auto_sync_google": false,
   "timeline_enabled": false,
   "map_tracking_enabled": true,

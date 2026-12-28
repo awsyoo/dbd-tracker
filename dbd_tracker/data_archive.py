@@ -29,7 +29,7 @@ COLUMNS = {
 }
 COLUMNS = {k: v.split() for k, v in COLUMNS.items()}
 PREFERENCES = ("my_nickname", "language", "auto_review_min_confidence", "auto_check_updates", "auto_check_catalog",
-               "timeline_enabled", "map_tracking_enabled", "capture_fps")
+               "timeline_enabled", "map_tracking_enabled", "capture_fps", "ui_animations")
 LAYOUT = {
     "settings.json": {"x": (0, 1), "y": (0, 1), "size": (10, 65), "opacity": (15, 100)},
     "hook-timers.json": {"scale": (70, 130), "opacity": (30, 100), "profiles": None},

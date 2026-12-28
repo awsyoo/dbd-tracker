@@ -11,6 +11,8 @@ from dbd_tracker.statistics_view import number,percent
 from dbd_tracker.localization import translate
 from dbd_tracker.personal_stats import summarize,filter_matches
 from datetime import datetime
+from dbd_tracker.ui_motion import Motion,fade_palette
+from dbd_tracker.portrait_view import PortraitRows
 
 
 def search_key(text):
@@ -96,9 +98,10 @@ def palette_bounds(owner,workarea):
 
 class Workspace:
     """The sidebar remains mounted while lazily created pages retain their filters."""
-    def __init__(self,root,L,logo,version,status,ref_status,can_open_commands):
+    def __init__(self,root,L,logo,version,status,ref_status,can_open_commands,*,animations=lambda:True):
         self.root=root;self.L=L;self.pages={};self.nav={};self.commands=[];self.icons={}
         self.active=None;self.palette=None;self.can_open_commands=can_open_commands
+        self.animations=animations;self.motion=Motion(root,animations);self.indicator_y=None
         self.frame=ttk.Frame(root);self.frame.pack(fill="both",expand=True)
         self.sidebar=ttk.Frame(self.frame,style="Sidebar.TFrame",padding=(12,16,12,10),width=218)
         self.sidebar.pack(side="left",fill="y");self.sidebar.pack_propagate(False)
@@ -107,6 +110,8 @@ class Workspace:
         ttk.Label(brand,image=logo,style="Sidebar.TLabel").pack(side="left",padx=(0,8))
         ttk.Label(brand,text="DBD Tracker",style="Brand.TLabel").pack(side="left")
         self.navigation=ttk.Frame(self.sidebar,style="Sidebar.TFrame");self.navigation.pack(fill="x")
+        self.nav_indicator=tk.Frame(self.sidebar,bg=theme.KILLER,width=3,height=18,highlightthickness=0,bd=0)
+        self.sidebar.bind("<Configure>",lambda _:self.position_indicator(False),add="+")
         self.tools=ttk.Frame(self.sidebar,style="Sidebar.TFrame");self.tools.pack(side="bottom",fill="x",before=self.navigation)
         self.version=ttk.Label(self.tools,text=f"v{version}",style="SidebarMuted.TLabel")
         self.version.pack(side="bottom",anchor="w",padx=10,pady=(12,1))
@@ -133,6 +138,8 @@ class Workspace:
     def install_notifications(self,action):
         self.notification_icons=(navigation_icon("notifications",theme.MUTED,self.root),
                                  navigation_icon("notifications",theme.MISSING_TEXT,self.root))
+        self.notice_frames=tuple(navigation_icon("notifications",color,self.root) for color in
+            ("#B3AFB3","#C7A6AB","#DBA1AA","#EEA9B0","#FFB5B8"))
         self.notification_button=ttk.Button(self.header,compound="left",style="Toolbar.TButton",
                                             command=lambda:self.run_shortcut(action))
         self.notification_button.pack(side="right",padx=(0,8))
@@ -140,11 +147,18 @@ class Workspace:
         self.add_tool("notifications","Уведомления",action,("notifications","inbox","ошибки","обновления"),visible=False)
 
     def set_notification_count(self,count):
+        previous=self.notification_count
         self.notification_count=count
+        self.motion.cancel("notice")
         if self.notification_button is not None:
             suffix=("  "+("99+" if count>99 else str(count))) if count else ""
             self.notification_button.configure(text=self.L("Уведомления")+suffix,
                     image=self.notification_icons[int(count>0)])
+            if count>previous:
+                def draw(p):
+                    if self.notification_button.winfo_exists():
+                        self.notification_button.configure(image=self.notice_frames[min(4,round(p*4))])
+                self.motion.animate("notice",draw,.16)
 
     def install_changelog(self,action,unread=False):
         from dbd_tracker.journal_view import HoverTip
@@ -187,6 +201,25 @@ class Workspace:
         if self.can_open_commands():action()
         return "break"
 
+    def position_indicator(self,animate=True):
+        if not self.active:return
+        key="history" if self.active=="timeline" else "statistics" if self.active in ("heatmap","map_stats","sessions","matchups") else self.active
+        item=self.nav.get(key)
+        self.motion.cancel("navigation")
+        if not item or not item[0].winfo_ismapped():
+            self.nav_indicator.place_forget();self.indicator_y=None
+            return
+        button=item[0]
+        height=max(12,button.winfo_height()-14)
+        target=button.winfo_rooty()-self.sidebar.winfo_rooty()+7
+        start=self.indicator_y if self.indicator_y is not None else target
+        def draw(p):
+            self.indicator_y=round(start+(target-start)*p)
+            self.nav_indicator.place(x=5,y=self.indicator_y,width=3,height=height)
+            self.nav_indicator.lift()
+        if animate and start!=target:self.motion.animate("navigation",draw,.14)
+        else:draw(1)
+
     def show(self,key,page):
         if page is None or not page.winfo_exists():return
         self.pages={k:p for k,p in self.pages.items() if p.winfo_exists()}
@@ -199,6 +232,7 @@ class Workspace:
         for active,p in self.pages.items():
             if p.winfo_exists() and active!=key:p.pack_forget()
         page.pack(fill="both",expand=True)
+        changed=self.active!=key
         self.active=key
         self.set_changelog_unread(self.changelog_unread)
         for k,(b,title) in self.nav.items():
@@ -206,6 +240,7 @@ class Workspace:
             b.configure(style="NavActive.TButton" if active_nav else "Nav.TButton",image=self.icons[k][int(active_nav)])
         page.lift()
         self.root.update_idletasks()
+        self.position_indicator(changed)
 
     def relocalize(self):
         for b,title in self.nav.values():b.configure(text=self.L(title))
@@ -271,10 +306,11 @@ class Workspace:
             hwnd=u.GetAncestor(pop.winfo_id(),2) or pop.winfo_id()
             u.SetWindowPos(hwnd,None,x,y,0,0,0x0001|0x0004|0x0010)
         pop.grab_set();entry.focus_set()
+        fade_palette(pop,self.animations)
         return "break"
 
 
-def open_overview(parent,fetch_matches,language,display_character,format_date,outcome,open_history,open_match):
+def open_overview(parent,fetch_matches,language,display_character,format_date,outcome,open_history,open_match,*,portraits=None):
     L=lambda s:translate(language,s)
     page=ttk.Frame(parent,padding=(20,20))
     ttk.Label(page,text=L("Обзор"),style="Heading.TLabel").pack(anchor="w")
@@ -298,6 +334,7 @@ def open_overview(parent,fetch_matches,language,display_character,format_date,ou
     tree=ttk.Treeview(tf,columns=("date","role","character","result"),show="headings",selectmode="browse",height=6)
     for c,label,w in (("date","Дата",152),("role","Моя роль",110),("character","Мой персонаж",210),("result","Мой итог",105)):
         tree.heading(c,text=L(label),anchor="w");tree.column(c,width=w,minwidth=70,anchor="w",stretch=c in ("date","character"))
+    pictures=PortraitRows(tree,portraits)
     tree.tag_configure("killer",foreground=theme.KILLER);tree.tag_configure("survivor",foreground=theme.SURVIVOR)
     sc=ttk.Scrollbar(tf,orient="vertical",command=tree.yview);tree.configure(yscrollcommand=sc.set)
     sc.pack(side="right",fill="y");tree.pack(fill="both",expand=True)
@@ -310,8 +347,8 @@ def open_overview(parent,fetch_matches,language,display_character,format_date,ou
         matches=list(fetch_matches())
         stats=summarize(matches);recent=filter_matches(matches,7,datetime.now().astimezone())
         for var,val in zip(values,(number(stats.total),number(len(recent)),percent(stats.survivor.escape_rate,language),percent(stats.killer.kill_rate,language))):var.set(val)
-        tree.delete(*tree.get_children())
+        tree.delete(*tree.get_children());pictures.clear()
         for m in matches[:8]:
-            tree.insert("","end",iid=str(m.id),values=(format_date(m.date),L({"survivor":"Выживший","killer":"Убийца"}.get(m.role,"Не определена")),display_character(m.character),L(outcome(m))),tags=(m.role,))
+            tree.insert("","end",iid=str(m.id),image=pictures.image(m.role,m.character),values=(format_date(m.date),L({"survivor":"Выживший","killer":"Убийца"}.get(m.role,"Не определена")),display_character(m.character),L(outcome(m))),tags=(m.role,))
         empty.set("" if matches else L("Матчи не найдены."))
     page.refresh_overview=refresh;refresh();return page

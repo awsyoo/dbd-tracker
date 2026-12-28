@@ -29,7 +29,7 @@ from dbd_tracker.capture_rates import normalize_rates, interval as capture_inter
 from dbd_tracker.map_stats import canonical_map_id,map_label,map_choices
 from scripts.update_app import latest_release, validate_checkout
 
-VERSION = "0.9.41"
+VERSION = "0.10.0"
 FROZEN = bool(getattr(sys, "frozen", False))
 # Bundled assets are in PyInstaller's _internal directory, not beside the exe.
 ROOT = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parents[1]
@@ -51,7 +51,7 @@ APP_HOME = choose_home()
 DATA = APP_HOME / "data"
 CONFIG = APP_HOME / "config.json"
 DEFAULT_CONFIG = {"my_nickname": "", "spreadsheet_id": "", "service_account_file": "",
-                  "auto_review_min_confidence": 0.80, "language": "en", "auto_check_updates": True, "auto_check_catalog": True, "auto_sync_google": False, "timeline_enabled": False, "map_tracking_enabled": True, "capture_fps": normalize_rates()}
+                  "auto_review_min_confidence": 0.80, "language": "en", "auto_check_updates": True, "auto_check_catalog": True, "ui_animations": True, "auto_sync_google": False, "timeline_enabled": False, "map_tracking_enabled": True, "capture_fps": normalize_rates()}
 
 # Perk names are identifiers only; source: DBD Toolbox, patch 10.3.2b (2026-12-19).
 # No game images, descriptions, or match data are bundled.
@@ -508,6 +508,7 @@ def config(path=None, require_nick=True):
     cfg["language"]=language_of(cfg)
     cfg["auto_check_updates"]=cfg.get("auto_check_updates") is not False
     cfg["auto_check_catalog"]=cfg.get("auto_check_catalog") is not False
+    cfg["ui_animations"]=cfg.get("ui_animations") is not False
     cfg["auto_sync_google"]=cfg.get("auto_sync_google") is True
     cfg["timeline_enabled"]=cfg.get("timeline_enabled") is True
     cfg["map_tracking_enabled"]=cfg.get("map_tracking_enabled") is not False
@@ -528,6 +529,7 @@ def validate_settings(cfg, home=None):
     out["language"]=language_of(out)
     out["auto_check_updates"]=out.get("auto_check_updates") is not False
     out["auto_check_catalog"]=out.get("auto_check_catalog") is not False
+    out["ui_animations"]=out.get("ui_animations") is not False
     out["auto_sync_google"]=out.get("auto_sync_google") is True
     out["timeline_enabled"]=out.get("timeline_enabled") is True
     out["map_tracking_enabled"]=out.get("map_tracking_enabled") is not False
@@ -596,6 +598,8 @@ def settings_dialog(parent,cfg,transfer=None,catalog_check=None,catalog_status=N
     ttk.Checkbutton(frame,text="Записывать хронологию (нагружает процессор)" if language_of(cfg)=="ru" else "Record timeline (CPU intensive)",variable=timeline_enabled).grid(row=13,column=0,columnspan=2,sticky="w",pady=3)
     map_tracking=tk.BooleanVar(master=win,value=cfg.get("map_tracking_enabled",True))
     ttk.Checkbutton(frame,text="Распознавать карты для статистики" if language_of(cfg)=="ru" else "Detect maps for statistics",variable=map_tracking).grid(row=14,column=0,columnspan=2,sticky="w",pady=3)
+    animations=tk.BooleanVar(master=win,value=cfg.get("ui_animations",True))
+    ttk.Checkbutton(frame,text="Анимации интерфейса" if language_of(cfg)=="ru" else "Interface animations",variable=animations).grid(row=15,column=0,columnspan=2,sticky="w",pady=3)
     auto_catalog=tk.BooleanVar(master=win,value=cfg.get("auto_check_catalog",True))
     ru=language_of(cfg)=="ru"
     catalog_page=ttk.Frame(notebook,padding=18)
@@ -621,7 +625,7 @@ def settings_dialog(parent,cfg,transfer=None,catalog_check=None,catalog_status=N
         ttk.Button(data_page,text="Экспорт и импорт…" if ru else "Export and import…",command=transfer_data,style="Accent.TButton").pack(anchor="w")
     def commit(event=None):
         try:
-            result=validate_settings({**cfg,"my_nickname":nickname.get(),"spreadsheet_id":sheet.get(),"service_account_file":key.get(),"language":"ru" if lang.get()=="Русский" else "en","auto_check_updates":auto_update.get(),"auto_check_catalog":auto_catalog.get(),"auto_sync_google":auto_sync.get(),"timeline_enabled":timeline_enabled.get(),"map_tracking_enabled":map_tracking.get(),"capture_fps":rates.values()})
+            result=validate_settings({**cfg,"my_nickname":nickname.get(),"spreadsheet_id":sheet.get(),"service_account_file":key.get(),"language":"ru" if lang.get()=="Русский" else "en","auto_check_updates":auto_update.get(),"auto_check_catalog":auto_catalog.get(),"auto_sync_google":auto_sync.get(),"timeline_enabled":timeline_enabled.get(),"map_tracking_enabled":map_tracking.get(),"ui_animations":animations.get(),"capture_fps":rates.values()})
             save_config(result)
         except (ValueError,OSError) as exc:
             messagebox.showerror("DBD Tracker",translate("ru" if lang.get()=="Русский" else "en",str(exc)),parent=win)
@@ -3116,10 +3120,13 @@ def run_gui(cfg, store, *, preview_driver=None):
     ref_status=tk.StringVar(master=root,value=ref_text())
     from dbd_tracker.desktop_shell import Workspace,open_overview
     root._nav_logo=ImageTk.PhotoImage(Image.open(ROOT/"assets"/"logo.png").resize((32,32),Image.Resampling.LANCZOS),master=root)
-    workspace=Workspace(root,L,root._nav_logo,VERSION,status,ref_status,lambda:not busy.is_set() and root.grab_current() is None)
+    workspace=Workspace(root,L,root._nav_logo,VERSION,status,ref_status,lambda:not busy.is_set() and root.grab_current() is None,animations=lambda:cfg.get("ui_animations",True) and not busy.is_set())
     root._workspace=workspace
     from dbd_tracker.perk_icons import PerkArtwork
     artwork=PerkArtwork(DATA/"perk-icons",canonical_perk,perk_icon_name)
+    from dbd_tracker.character_artwork import CharacterArtwork
+    from dbd_tracker.portrait_view import PortraitRows,PortraitLabel
+    portraits=CharacterArtwork(DATA/"character-portraits",CHARACTERS,canonical_character)
     from dbd_tracker.notifications import Notifications
     notices=Notifications(None if preview_driver is not None else DATA/"notifications.json")
     notification_page=None
@@ -3241,7 +3248,7 @@ def run_gui(cfg, store, *, preview_driver=None):
         nonlocal overview_window
         if overview_window is None or not overview_window.winfo_exists():
             lang=language_of(cfg)
-            overview_window=open_overview(workspace.content,store.list_matches,lang,lambda v:character_display_name(v,lang),local_datetime,history_outcome,open_history,edit_player_match)
+            overview_window=open_overview(workspace.content,store.list_matches,lang,lambda v:character_display_name(v,lang),local_datetime,history_outcome,open_history,edit_player_match,portraits=portraits)
         else:overview_window.refresh_overview()
         workspace.show("overview",overview_window)
     def refresh_overview():
@@ -3343,23 +3350,24 @@ def run_gui(cfg, store, *, preview_driver=None):
         if busy.is_set():return
         lang=language_of(cfg)
         T=lambda ru,en:ru if lang=="ru" else en
-        answer=messagebox.askyesnocancel(T("Иконки перков","Perk icons"),
+        answer=messagebox.askyesnocancel(T("Изображения перков и персонажей","Perk and character artwork"),
             T("Выбери локальный набор, который разрешено использовать.\nДа: ZIP-архив; Нет: папка с PNG.\nИконки останутся на этом компьютере.",
               "Choose a local pack you are permitted to use.\nYes: ZIP archive; No: PNG folder.\nIcons stay on this computer."),parent=root)
         if answer is None:return
         location=filedialog.askopenfilename(parent=root,filetypes=[("ZIP","*.zip")]) if answer else filedialog.askdirectory(parent=root)
         if not location:return
         busy.set()
-        status.set(T("Импорт иконок перков...","Importing perk icons..."))
+        status.set(T("Импорт изображений...","Importing artwork..."))
         root.update_idletasks()
         try:
             added,skipped=artwork.import_pack(location)
-            status.set(T("Иконок импортировано: ","Icons imported: ")+str(added)+T("; пропущено: ","; skipped: ")+str(skipped))
+            pc,ps=portraits.import_pack(location)
+            status.set(T(f"Импортировано: перки {added}, портреты {pc}.",f"Imported: {added} perks, {pc} portraits."))
         except (OSError,ValueError,RuntimeError) as exc:
             status.set(T("Не удалось импортировать иконки.","Could not import icons."))
         finally:
             busy.clear()
-            refresh_perk_analysis();refresh_characters();refresh_players()
+            refresh_perk_analysis();refresh_characters();refresh_players();refresh_overview();refresh_history();refresh_personal_stats()
 
     def beep(success):
         try:
@@ -3386,7 +3394,7 @@ def run_gui(cfg, store, *, preview_driver=None):
         lang=language_of(cfg)
         if sessions_window is None or not sessions_window.winfo_exists():
             from dbd_tracker.match_analytics_view import open_sessions
-            sessions_window=open_sessions(workspace.content,store.list_matches,lang,lambda c:character_display_name(c,lang),edit_player_match,open_personal_stats)
+            sessions_window=open_sessions(workspace.content,store.list_matches,lang,lambda c:character_display_name(c,lang),edit_player_match,open_personal_stats,portraits=portraits)
         else:sessions_window.refresh_analytics()
         workspace.show("sessions",sessions_window)
     def open_matchups_window():
@@ -3394,7 +3402,7 @@ def run_gui(cfg, store, *, preview_driver=None):
         lang=language_of(cfg)
         if matchups_window is None or not matchups_window.winfo_exists():
             from dbd_tracker.match_analytics_view import open_matchups
-            matchups_window=open_matchups(workspace.content,store.matchup_history,lang,lambda c:character_display_name(c,lang),edit_player_match,open_personal_stats)
+            matchups_window=open_matchups(workspace.content,store.matchup_history,lang,lambda c:character_display_name(c,lang),edit_player_match,open_personal_stats,portraits=portraits)
         else:matchups_window.refresh_analytics()
         workspace.show("matchups",matchups_window)
     def open_map_stats():
@@ -3426,7 +3434,7 @@ def run_gui(cfg, store, *, preview_driver=None):
             refresh_personal_stats();workspace.show("statistics",stats_window);return
         from dbd_tracker.statistics_view import open_dashboard
         try:
-            stats_window=open_dashboard(workspace.content,store.list_matches,language_of(cfg),embedded=True,open_heatmap=open_heatmap_window,open_maps=open_map_stats,open_sessions=open_sessions_window,open_matchups=open_matchups_window)
+            stats_window=open_dashboard(workspace.content,store.list_matches,language_of(cfg),embedded=True,open_heatmap=open_heatmap_window,open_maps=open_map_stats,open_sessions=open_sessions_window,open_matchups=open_matchups_window,portraits=portraits,display_character=lambda n:character_display_name(n,language_of(cfg)))
             workspace.show("statistics",stats_window)
         except (sqlite3.Error,tk.TclError) as exc:
             messagebox.showerror("DBD Tracker",L("Не удалось открыть статистику: ")+str(exc),parent=root)
@@ -3471,7 +3479,7 @@ def run_gui(cfg, store, *, preview_driver=None):
             players_window=open_players(workspace.content,store.player_history,lang,lambda v:character_display_name(v,lang),local_datetime,player_perks,edit_player_match,embedded=True,
                 decode=decode_perks,perk_name=lambda n:perk_display_name(n,lang),
                 twitch=store.player_twitch,set_identity=assign_player_identity,open_graph=open_graph_window,
-                open_history=lambda mid:open_history(mid),open_timeline=lambda mid:show_history_timeline(mid,True),artwork=artwork)
+                open_history=lambda mid:open_history(mid),open_timeline=lambda mid:show_history_timeline(mid,True),artwork=artwork,portraits=portraits)
             workspace.show("players",players_window)
         except (sqlite3.Error,tk.TclError) as exc:
             messagebox.showerror("DBD Tracker",L("Не удалось открыть игроков: ")+str(exc),parent=root)
@@ -3523,7 +3531,7 @@ def run_gui(cfg, store, *, preview_driver=None):
             return bool(q and name and any(q in char_key(term) for term in history_search_terms(name)))
         try:
             characters_window=open_characters(workspace.content,store.perk_observations,CHARACTERS,lang,
-                  lambda n:character_display_name(n,lang),search_character,lambda n:perk_display_name(n,lang),local_datetime,edit_player_match,embedded=True,artwork=artwork)
+                  lambda n:character_display_name(n,lang),search_character,lambda n:perk_display_name(n,lang),local_datetime,edit_player_match,embedded=True,artwork=artwork,portraits=portraits,import_artwork=import_perk_icons)
             workspace.show("characters",characters_window)
         except (sqlite3.Error,tk.TclError) as exc:
             messagebox.showerror("DBD Tracker",L("Не удалось открыть персонажей: ")+str(exc),parent=root)
@@ -3742,14 +3750,18 @@ def run_gui(cfg, store, *, preview_driver=None):
                 tk.Frame(grid,height=2 if r.role=="killer" else 1,bg=theme.KILLER if r.role=="killer" else theme.LINE).grid(row=3*i,column=0,columnspan=7,sticky="ew",pady=(5,5))
             if text_only:
                 # Stored history has no original screenshot; display role instead.
-                fragment=tk.Frame(grid,width=130 if compact else 145,height=32,bg=theme.SURFACE)
+                fragment=tk.Frame(grid,width=155 if compact else 172,height=44,bg=theme.SURFACE)
                 fragment.grid(row=3*i+1,column=0,pady=(5,2),padx=4)
                 fragment.pack_propagate(False)
-                tk.Label(fragment,text=(L(ROLES.get(r.role,"Не определена"))+((" · "+L("Я")) if r.status=="self" else "")),bg=theme.SURFACE,fg=theme.KILLER if r.role=="killer" else theme.SURVIVOR,font=("Segoe UI",9,"bold"),anchor="w",padx=8).pack(fill="both",expand=True)
+                portrait=PortraitLabel(fragment,portraits)
+                portrait.show(r.role,r.character);portrait.pack(side="left",padx=(3,0))
+                tk.Label(fragment,text=(L(ROLES.get(r.role,"Не определена"))+((" · "+L("Я")) if r.status=="self" else "")),bg=theme.SURFACE,fg=theme.KILLER if r.role=="killer" else theme.SURVIVOR,font=("Segoe UI",9,"bold"),anchor="w",padx=4).pack(side="left",fill="both",expand=True)
             else:
                 p=ImageTk.PhotoImage(im.crop((215,y-19,700,y+19)).resize((225 if compact else 280,32)),master=win)
                 photos.append(p);ttk.Label(grid,image=p).grid(row=3*i+1,column=0,pady=(5,2),padx=4)
             c=tk.StringVar(master=win,value=character_display_name(r.character,language_of(cfg)));n=tk.StringVar(master=win,value=r.nickname);s=tk.StringVar(master=win,value="" if optional_score(r.score)<0 else str(r.score));st=tk.StringVar(master=win,value=ui_status[r.status])
+            if text_only:
+                c.trace_add("write",lambda *_,c=c,portrait=portrait,role=r.role:portrait.show(role,c.get()))
             outcome=tk.StringVar(master=win,value=ui_outcomes.get(r.outcome,ui_outcomes["unknown"]) if r.role=="survivor" else "")
             vals.append((c,n,s,st,outcome,r))
             fields={}
@@ -3953,6 +3965,7 @@ def run_gui(cfg, store, *, preview_driver=None):
         table=ttk.Frame(layout);table.pack(fill="both",expand=True)
         columns=("id","date","role","character","map","score","result","outcomes")
         tree=ttk.Treeview(table,columns=columns,show="headings",selectmode="browse")
+        pictures=PortraitRows(tree,portraits)
         labels=(("№",50,"center"),("Дата",145,"w"),("Моя роль",115,"w"),("Мой персонаж",165,"w"),("Карта" if language_of(cfg)=="ru" else "Map",145,"w"),("Очки",85,"e"),("Мой итог",120,"w"),("Исходы",78,"center"))
         for key,(label,width,anchor) in zip(columns,labels):
             tree.heading(key,text=L(label),anchor=anchor)
@@ -3978,9 +3991,9 @@ def run_gui(cfg, store, *, preview_driver=None):
             pages=max(1,(total+page_size-1)//page_size)
             state["page"]=min(max(0,state["page"]),pages-1)
             start=state["page"]*page_size
-            tree.delete(*tree.get_children())
+            tree.delete(*tree.get_children());pictures.clear()
             for i,m in enumerate(state["matches"][start:start+page_size]):
-                tree.insert("","end",iid=str(m.id),values=(m.id,local_datetime(m.date),L(ROLES.get(m.role,"Не определена")),character_display_name(m.character,language_of(cfg)),map_label(m.map_id,language_of(cfg)),f"{m.score:,}".replace(","," ") if m.score>=0 else "",L(history_outcome(m)),f"{m.known}/4" if m.known else ""),tags=("odd" if i%2 else "even",))
+                tree.insert("","end",iid=str(m.id),image=pictures.image(m.role,m.character),values=(m.id,local_datetime(m.date),L(ROLES.get(m.role,"Не определена")),character_display_name(m.character,language_of(cfg)),map_label(m.map_id,language_of(cfg)),f"{m.score:,}".replace(","," ") if m.score>=0 else "",L(history_outcome(m)),f"{m.known}/4" if m.known else ""),tags=("odd" if i%2 else "even",))
             if previous is not None and tree.exists(str(previous)):
                 tree.selection_set(str(previous));tree.see(str(previous));tree.focus(str(previous))
             count.set(L("Матчей: {count}").format(count=total))
@@ -4101,7 +4114,7 @@ def run_gui(cfg, store, *, preview_driver=None):
     workspace.add_tool("settings","Настройки",edit_settings,("settings","preferences"))
     workspace.add_tool("csv","Открыть CSV",lambda:os.startfile(str(DATA)),("export","csv"),visible=False)
     workspace.add_tool("references","Эталоны перков",reference_import,("references","import"),visible=False)
-    workspace.add_tool("perk_icons","Импорт иконок перков",import_perk_icons,("perk icons","import artwork","иконки"),visible=False)
+    workspace.add_tool("perk_icons","Импорт изображений",import_perk_icons,("perk icons","import artwork","иконки"),visible=False)
     workspace.add_tool("google","Google Sheets",manual_sync,("sync","синхронизация"),visible=False)
     workspace.add_tool("setup","Первичная настройка",lambda:edit_settings(True),("setup","wizard","onboarding","первый запуск"),visible=False)
     workspace.add_tool("updates","Обновления",lambda:check_updates(True),("update","version"),visible=False)

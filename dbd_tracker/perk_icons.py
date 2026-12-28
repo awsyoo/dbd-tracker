@@ -33,6 +33,7 @@ def perk_initials(name):
 
 
 class PerkArtwork:
+    accepts_path = staticmethod(accepts_path)
     def __init__(self, folder, canonical, resolve_filename):
         self.folder = Path(folder)
         self.canonical = canonical
@@ -56,7 +57,7 @@ class PerkArtwork:
 
         def ingest(filename, size, read):
             nonlocal imported, skipped, total, examined
-            if not accepts_path(filename):
+            if not self.accepts_path(filename):
                 return
             examined += 1
             if examined > MAX_FILES or total + size > MAX_TOTAL:
@@ -106,7 +107,7 @@ class PerkArtwork:
         try:
             if location.is_dir():
                 for p in sorted(location.rglob("*")):
-                    if p.is_file() and not p.is_symlink() and accepts_path(str(p.relative_to(location))):
+                    if p.is_file() and not p.is_symlink() and self.accepts_path(str(p.relative_to(location))):
                         ingest(str(p.relative_to(location)), p.stat().st_size, p.read_bytes)
             elif zipfile.is_zipfile(location):
                 with zipfile.ZipFile(location) as archive:

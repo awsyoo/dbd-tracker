@@ -32,6 +32,8 @@ The official website is hosted by GitHub Pages and contains a fictional interact
 
 If you choose to share a diagnostic report, screenshot or issue, you control what you send. Diagnostic text may contain recognized HUD text and nicknames. Public GitHub issues and discussions are visible to others. Redact names, keys, tokens, personal paths and history before posting. Do not publish another player's private information.
 
+Imported perk and character artwork is processed and stored in local thumbnail folders only. It is not transmitted, bundled in the installer, or included in data exports.
+
 ## Retention, correction and deletion
 
 Local history is retained until you edit or delete it. Use Match history to correct or delete individual matches. Minimal deleted-match IDs and timestamps may remain to keep synchronization consistent; player identity labels and Twitch candidates are pruned when there are no corresponding saved encounters. CSV copies, backups and spreadsheets may retain earlier data separately.

@@ -5,6 +5,7 @@ from tkinter import ttk
 from dbd_tracker import desktop_theme as theme
 from dbd_tracker.player_directory import profile_stats,co_players
 from dbd_tracker.perk_icon_view import PerkRows
+from dbd_tracker.portrait_view import PortraitRows
 
 def _label(language,ru,en):return ru if language=="ru" else en
 
@@ -26,7 +27,7 @@ def _clear(frame):
 def _roles(language,role):
     return _label(language,"Выживший","Survivor") if role=="survivor" else _label(language,"Убийца","Killer") if role=="killer" else _label(language,"Неизвестно","Unknown")
 
-def loadouts_tab(frame, player, matches, decode, character, perk_name, language, *, artwork=None):
+def loadouts_tab(frame, player, matches, decode, character, perk_name, language, *, artwork=None, portraits=None):
     _clear(frame)
     L=lambda a,b:_label(language,a,b)
     data=profile_stats(player,matches,decode)
@@ -54,6 +55,7 @@ def loadouts_tab(frame, player, matches, decode, character, perk_name, language,
     prev_button=ttk.Button(pageline,text=L("‹ Назад","‹ Back"),style="Toolbar.TButton",command=lambda:turn(-1));prev_button.pack(side="right",padx=6)
     tree=_table(frame,("name","role","count","share"),(L("Название","Name"),L("Роль","Role"),L("Встречи","Matches"),L("Доля","Share")),(470,105,90,88))
     pictures=PerkRows(tree,artwork,"",4)
+    character_pictures=PortraitRows(tree,portraits,enable=False)
     def show_detail(_=None):
         selected=tree.selection()
         detail.set(tree.item(selected[0],"values")[0] if selected else L("Выбери строку для подробностей","Select a row for details"))
@@ -63,8 +65,9 @@ def loadouts_tab(frame, player, matches, decode, character, perk_name, language,
         if reset:page=0
         kind=category.get();role=next(k for k,v in modes.items() if v==view.get())
         for k,button in buttons.items():button.configure(style="TabActive.TButton" if k==kind else "Tab.TButton")
-        tree.delete(*tree.get_children());pictures.clear()
+        tree.delete(*tree.get_children());pictures.clear();character_pictures.clear()
         if kind in ("builds","perks"):pictures.enable(4 if kind=="builds" else 1)
+        elif kind=="characters":character_pictures.enable()
         else:pictures.disable()
         totals=data["complete_builds"] if kind=="builds" else data["known_perks"] if kind=="perks" else data["role_counts"]
         summary.set(L("Матчей с полным билдом: ","Complete builds: ")+str(sum(n for r,n in data["complete_builds"].items() if role=="all" or r==role))+
@@ -81,7 +84,7 @@ def loadouts_tab(frame, player, matches, decode, character, perk_name, language,
             elif kind=="characters":label=character(name)
             else:label=outcomes.get(name,name)
             denominator=totals[r]
-            icon=pictures.image(r,name if kind=="builds" else (name,)) if kind in ("builds","perks") else ""
+            icon=pictures.image(r,name if kind=="builds" else (name,)) if kind in ("builds","perks") else character_pictures.image(r,name) if kind=="characters" else ""
             tree.insert("","end",image=icon,values=(label,_roles(language,r),count,f"{count/denominator:.0%}" if denominator else "—"))
         if not tree.get_children():tree.insert("","end",values=(L("Нет записанных данных","No recorded data"),"","",""))
         tree.selection_set(tree.get_children()[0]);show_detail()

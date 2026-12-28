@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 EN = {
+    "Импорт изображений": "Import artwork",
     "Импорт иконок перков": "Import perk icons",
     "Уведомления": "Notifications",
     "Что нового": "What's new",

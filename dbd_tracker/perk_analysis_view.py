@@ -32,7 +32,7 @@ def open_perk_analysis(parent, fetch, language, display_perk, search_perks, *, e
     ttk.Label(title,text=L("Перки и билды"),style="Heading.TLabel").pack(side="left")
     if import_icons is not None:
         from dbd_tracker.journal_view import HoverTip
-        import_button=ttk.Button(title,text="Импорт иконок" if language=="ru" else "Import icons",style="Toolbar.TButton",command=import_icons)
+        import_button=ttk.Button(title,text="Импорт изображений" if language=="ru" else "Import artwork",style="Toolbar.TButton",command=import_icons)
         import_button.pack(side="right")
         tip=HoverTip(import_button)
         tip.text=("Локальный ZIP или папка PNG. Без набора показаны сокращения названий."

@@ -11,6 +11,7 @@ from dbd_tracker.player_directory import build_players, filter_players, encounte
 from dbd_tracker.player_profile_view import loadouts_tab,graph_tab
 from dbd_tracker.perk_icon_view import PerkSlot
 from dbd_tracker.perk_icons import NOT_RECORDED
+from dbd_tracker.portrait_view import PortraitRows
 
 RELATIONS = {"ally": "Друг", "opponent": "Враг", "both": "Друг / враг", "unknown": "Не определено"}
 ROLES = {"survivor": "Выживший", "killer": "Убийца"}
@@ -21,7 +22,7 @@ PAGE = 100
 
 def open_players(parent, fetch, language, character, date, perks, open_match, *, embedded=False,
                  decode=None, perk_name=None, twitch=lambda _:[],
-                 set_identity=None, open_history=None, open_timeline=None, open_graph=None, artwork=None):
+                 set_identity=None, open_history=None, open_timeline=None, open_graph=None, artwork=None, portraits=None):
     L = lambda s: translate(language, s)
     T = lambda ru,en: ru if language=="ru" else en
     open_history=open_history or (lambda mid:open_match(mid,win))
@@ -185,6 +186,7 @@ def open_players(parent, fetch, language, character, date, perks, open_match, *,
     history_panel.pack(fill="both",expand=True)
     hist = table(history_panel,("date","id","character","role","relation","score","outcome"),("Дата","Матч","Персонаж","Роль игрока","Отношение","Очки","Исход"),(145,65,190,100,115,85,130))
     hist.configure(height=5)
+    history_portraits=PortraitRows(hist,portraits)
     profile_nav = ttk.Frame(history_panel); profile_nav.pack(fill="x",pady=(6,0))
     profile_page = tk.StringVar(master=win)
     ttk.Label(profile_nav,textvariable=profile_page,style="Muted.TLabel").pack(side="left")
@@ -292,12 +294,12 @@ def open_players(parent, fetch, language, character, date, perks, open_match, *,
         pages=max(1,(len(p.encounters)+PAGE-1)//PAGE)
         state["profile_page"]=min(max(state["profile_page"],0),pages-1)
         start=state["profile_page"]*PAGE
-        hist.delete(*hist.get_children())
+        hist.delete(*hist.get_children());history_portraits.clear()
         state["profile_visible"]=p.encounters[start:start+PAGE]
         chosen=None
         for i,e in enumerate(state["profile_visible"]):
             outcome=encounter_outcome(e,state["matches"].get(e.match_id))
-            hist.insert("","end",iid=str(i),values=(date(e.date),e.match_id,character(e.character),L(ROLES.get(e.role,"Не определена")),L(RELATIONS.get(e.relation,"Не определено")),f"{e.score:,}".replace(","," ") if e.score>=0 else "—",L(OUTCOMES.get(outcome,outcome))),tags=(f"{e.relation if e.relation in COLORS else 'unknown'}{i%2}",))
+            hist.insert("","end",iid=str(i),image=history_portraits.image(e.role,e.character),values=(date(e.date),e.match_id,character(e.character),L(ROLES.get(e.role,"Не определена")),L(RELATIONS.get(e.relation,"Не определено")),f"{e.score:,}".replace(","," ") if e.score>=0 else "—",L(OUTCOMES.get(outcome,outcome))),tags=(f"{e.relation if e.relation in COLORS else 'unknown'}{i%2}",))
             if old and (old.match_id,old.slot)==(e.match_id,e.slot): chosen=str(i)
         if state["profile_visible"]: hist.selection_set(chosen or "0");hist.see(chosen or "0")
         profile_page.set(L("Страница {page} из {pages}").format(page=state["profile_page"]+1,pages=pages))
@@ -314,7 +316,7 @@ def open_players(parent, fetch, language, character, date, perks, open_match, *,
         panels[key].pack(fill="both",expand=True)
         p=next((p for p in state["players"] if p.key==state["key"]),None)
         if not p:return
-        if key=="loadouts":loadouts_tab(panels[key],p,state["matches"],decode,character,perk_name,language,artwork=artwork)
+        if key=="loadouts":loadouts_tab(panels[key],p,state["matches"],decode,character,perk_name,language,artwork=artwork,portraits=portraits)
         elif key=="graph":graph_tab(panels[key],p,state["players"],language,show_key,open_history,open_graph)
 
     def show_key(key,tab="matches"):
