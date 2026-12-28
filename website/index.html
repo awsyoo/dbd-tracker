@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="{{lang}}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#121313">
+  <meta name="description" content="{{description}}">
+  <meta property="og:title" content="DBD Tracker — {{title}}">
+  <meta property="og:description" content="{{description}}">
+  <meta property="og:image" content="https://awsyoo.github.io/dbd-tracker/assets/brand-banner.webp">
+  <meta property="og:type" content="website">
+  <link rel="canonical" href="https://awsyoo.github.io/dbd-tracker/{{path}}">
+  <link rel="alternate" hreflang="en" href="https://awsyoo.github.io/dbd-tracker/">
+  <link rel="alternate" hreflang="ru" href="https://awsyoo.github.io/dbd-tracker/ru/">
+  <link rel="alternate" hreflang="x-default" href="https://awsyoo.github.io/dbd-tracker/">
+  <link rel="icon" href="{{base}}assets/logo.png" type="image/png">
+  <link rel="stylesheet" href="{{base}}style.css">
+  <script src="{{base}}app.js" defer></script>
+  <title>DBD Tracker — {{title}}</title>
+</head>
+<body>
+<a class="skip" href="#main">{{skip}}</a>
+<header class="header wrap">
+  <a class="brand" href="{{base}}{{path}}" aria-label="DBD Tracker"><img src="{{base}}assets/logo.png" width="42" height="42" alt=""><span>DBD<span class="brand-red"> TRACKER</span></span></a>
+  <nav aria-label="{{nav}}">
+    <a href="#features">{{features}}</a><a href="#start">{{start}}</a><a href="#faq">FAQ</a>
+  </nav>
+  <div class="header-actions"><a class="language" href="{{other}}" hreflang="{{otherlang}}" lang="{{otherlang}}">{{otherlabel}}</a><a class="github" href="https://github.com/awsyoo/dbd-tracker">GitHub <span aria-hidden="true">↗</span></a></div>
+</header>
+<main id="main">
+<section class="hero wrap" aria-labelledby="hero-title">
+  <div class="hero-copy">
+    <p class="eyebrow"><span class="red-line"></span> DEAD BY DAYLIGHT / WINDOWS</p>
+    <h1 id="hero-title">{{headline}} <span>{{headline2}}</span></h1>
+    <p class="intro">{{intro}}</p>
+    <div class="hero-actions"><a class="button primary" href="{{download}}"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3v13m-5-5 5 5 5-5M4 17v4h16v-4"/></svg>{{downloadlabel}}</a><a class="button secondary" href="#preview">{{explore}} <span aria-hidden="true">↓</span></a></div>
+    <p class="release">{{release}} <span class="dot"></span> Windows 10/11 · x64</p>
+    <p class="micro">{{trust}}</p>
+  </div>
+  <div id="preview" class="preview">
+    <div class="preview-caption"><span>{{previewlabel}}</span><span>{{sample}}</span></div>
+    <div class="app-window">
+      <div class="app-top"><span><img src="{{base}}assets/logo.png" alt="" width="20" height="20"> DBD Tracker</span><span class="window-controls" aria-hidden="true">— □ ×</span></div>
+      <div class="app-body">
+        <div class="app-nav" role="tablist" aria-label="{{previewlabel}}">
+          <button type="button" id="tab-stats" role="tab" aria-controls="panel-stats" aria-selected="true" class="selected" data-tab="stats"><span aria-hidden="true">▥</span>{{stats}}</button>
+          <button type="button" id="tab-history" role="tab" aria-controls="panel-history" aria-selected="false" tabindex="-1" data-tab="history"><span aria-hidden="true">≡</span>{{history}}</button>
+          <button type="button" id="tab-players" role="tab" aria-controls="panel-players" aria-selected="false" tabindex="-1" data-tab="players"><span aria-hidden="true">◎</span>{{players}}</button>
+          <button type="button" id="tab-perks" role="tab" aria-controls="panel-perks" aria-selected="false" tabindex="-1" data-tab="perks"><span aria-hidden="true">◇</span>{{perks}}</button>
+          <div class="app-bottom"><kbd>F9</kbd> {{record}}</div>
+        </div>
+        <div class="app-content">
+          <section id="panel-stats" role="tabpanel" aria-labelledby="tab-stats" tabindex="0">
+            <div class="app-heading"><h2>{{stats}}</h2><span>{{alltime}}</span></div>
+            <div class="match-count"><span>{{total}}</span><strong>148</strong><span>84 {{survivor}} / 64 {{killer}}</span></div>
+            <div class="metric-grid"><div class="metric survivor"><span>{{survivor}}</span><strong>46.4<span>%</span></strong><small>{{escape}}</small><div class="progress"><i style="width:46.4%"></i></div></div><div class="metric killer"><span>{{killer}}</span><strong>2.83</strong><small>{{kills}}</small><div class="progress"><i style="width:70.75%"></i></div></div></div>
+            <div class="mini-chart"><div><b>{{activity}}</b><span>{{week}}</span></div><div class="chart-bars" aria-label="{{chartlabel}}" role="img"><i style="--s:34%;--k:21%"></i><i style="--s:42%;--k:30%"></i><i style="--s:20%;--k:12%"></i><i style="--s:49%;--k:31%"></i><i style="--s:31%;--k:19%"></i><i style="--s:60%;--k:34%"></i><i style="--s:35%;--k:29%"></i></div><div class="chart-days"><span>{{mon}}</span><span>{{tue}}</span><span>{{wed}}</span><span>{{thu}}</span><span>{{fri}}</span><span>{{sat}}</span><span>{{sun}}</span></div></div>
+          </section>
+          <section id="panel-history" role="tabpanel" aria-labelledby="tab-history" tabindex="0" hidden>
+            <div class="app-heading"><h2>{{history}}</h2><span>148 {{matches}}</span></div>
+            <p class="panel-note">{{historynote}}</p>
+            <table class="demo-table"><thead><tr><th scope="col">{{character}}</th><th scope="col">{{result}}</th><th scope="col">{{score}}</th></tr></thead><tbody>
+            <tr><td><span class="role-mark k"></span>{{spirit}}</td><td class="green">4K</td><td>38 500</td></tr>
+            <tr><td><span class="role-mark s"></span>{{sable}}</td><td class="green">{{escaped}}</td><td>28 410</td></tr>
+            <tr><td><span class="role-mark k"></span>{{huntress}}</td><td>3K</td><td>31 820</td></tr>
+            <tr><td><span class="role-mark s"></span>{{steve}}</td><td class="red">{{died}}</td><td>19 760</td></tr>
+            <tr><td><span class="role-mark s"></span>{{sable}}</td><td class="green">{{escaped}}</td><td>25 200</td></tr>
+            </tbody></table>
+          </section>
+          <section id="panel-players" role="tabpanel" aria-labelledby="tab-players" tabindex="0" hidden>
+            <div class="app-heading"><h2>{{players}}</h2><span>{{repeat}}</span></div>
+            <p class="panel-note">{{playersnote}}</p>
+            <table class="demo-table"><thead><tr><th scope="col">{{nickname}}</th><th scope="col">{{matches}}</th><th scope="col">{{relation}}</th></tr></thead><tbody>
+            <tr><td>FogExample</td><td>5</td><td>{{ally}}</td></tr><tr><td>ExampleKiller</td><td>3</td><td>{{opponent}}</td></tr><tr><td>LoopExample</td><td>2</td><td>{{both}}</td></tr><tr><td>ExampleSurvivor</td><td>2</td><td>{{ally}}</td></tr></tbody></table>
+            <div class="panel-footer">{{anonymnote}}</div>
+          </section>
+          <section id="panel-perks" role="tabpanel" aria-labelledby="tab-perks" tabindex="0" hidden>
+            <div class="app-heading"><h2>{{perks}}</h2><span>{{survivor}}</span></div>
+            <p class="panel-note">{{perksnote}}</p>
+            <div class="perk-list">
+              <div><span>{{resilience}}</span><b>32%</b><i style="--value:32%"></i></div>
+              <div><span>{{sprint}}</span><b>27%</b><i style="--value:27%"></i></div>
+              <div><span>{{will}}</span><b>24%</b><i style="--value:24%"></i></div>
+              <div><span>{{iron}}</span><b>18%</b><i style="--value:18%"></i></div>
+            </div><div class="panel-footer">{{perksfoot}}</div>
+          </section>
+        </div>
+      </div>
+    </div>
+    <p class="preview-foot">{{demodisclaimer}}</p>
+  </div>
+</section>
+<div class="strip"><div class="wrap strip-inner"><span><b>F9</b> {{strip1}}</span><span>{{strip2}}</span><span>{{strip3}}</span></div></div>
+<section id="features" class="section wrap">
+  <div class="section-intro"><p class="eyebrow"><span class="red-line"></span>{{features}}</p><h2>{{featureheading}}</h2><p>{{featurelead}}</p></div>
+  <div class="feature-list">
+    <article><div><h3>{{f1}}</h3><p>{{f1d}}</p></div><a href="{{base}}{{path}}#preview" data-open-tab="history">{{viewdemo}} <span aria-hidden="true">↗</span></a></article>
+    <article><div><h3>{{f2}}</h3><p>{{f2d}}</p></div><a href="{{base}}{{path}}#preview" data-open-tab="players">{{viewdemo}} <span aria-hidden="true">↗</span></a></article>
+    <article><div><h3>{{f3}}</h3><p>{{f3d}}</p></div><a href="{{base}}{{path}}#preview" data-open-tab="perks">{{viewdemo}} <span aria-hidden="true">↗</span></a></article>
+    <article><div><h3>{{f4}}</h3><p>{{f4d}}</p></div><a href="{{readme}}#{{statsanchor}}">{{details}} <span aria-hidden="true">↗</span></a></article>
+  </div>
+</section>
+<section class="tools-section"><div class="wrap tools-layout"><div><p class="eyebrow"><span class="red-line"></span>{{optional}}</p><h2>{{toolsheading}}</h2><p>{{toolslead}}</p><a class="text-link" href="{{readme}}">{{docs}} ↗</a></div><div class="tools-list">
+  <article><div><h3>{{timers}}</h3><p>{{timersdesc}}</p></div></article>
+  <article><div><h3>{{maps}}</h3><p>{{mapsdesc}}</p></div></article>
+  <article><div><h3>{{streamers}}</h3><p>{{streamersdesc}}</p></div></article>
+  <article><div><h3>{{timeline}}</h3><p>{{timelinedesc}}</p></div></article>
+</div></div></section>
+<section id="start" class="section wrap">
+  <div class="section-intro"><p class="eyebrow"><span class="red-line"></span>{{start}}</p><h2>{{startheading}}</h2><p>{{startlead}}</p></div>
+  <ol class="steps"><li><span>01</span><h3>{{step1}}</h3><p>{{step1d}}</p></li><li><span>02</span><h3>{{step2}}</h3><p>{{step2d}}</p></li><li><span>03</span><h3>{{step3}}</h3><p>{{step3d}}</p></li></ol>
+  <div class="start-download"><a class="button primary" href="{{download}}">{{downloadlabel}} <span aria-hidden="true">↓</span></a><p>{{unsigned}}</p></div>
+</section>
+<section id="faq" class="section wrap faq-layout"><div><p class="eyebrow"><span class="red-line"></span>FAQ</p><h2>{{faqheading}}</h2><p>{{faqlead}}</p><a class="text-link" href="https://github.com/awsyoo/dbd-tracker/discussions">{{discussions}} ↗</a></div><div class="faqs">
+  <details><summary>{{q1}}</summary><p>{{a1}}</p></details>
+  <details><summary>{{q2}}</summary><p>{{a2}}</p></details>
+  <details><summary>{{q3}}</summary><p>{{a3}}</p></details>
+  <details><summary>{{q4}}</summary><p>{{a4}}</p></details>
+  <details><summary>{{q5}}</summary><p>{{a5}}</p></details>
+  <details><summary>{{q6}}</summary><p>{{a6}}</p></details>
+</div></section>
+</main>
+<footer class="footer"><div class="wrap footer-inner"><div><a class="brand" href="{{base}}{{path}}"><img src="{{base}}assets/logo.png" alt="" width="33" height="33"><span>DBD<span class="brand-red"> TRACKER</span></span></a><p>{{disclaimer}}</p></div><div class="footer-links"><a href="https://github.com/awsyoo/dbd-tracker">GitHub</a><a href="https://github.com/awsyoo/dbd-tracker/releases">{{releases}}</a><a href="https://github.com/awsyoo/dbd-tracker/issues/new/choose">{{feedback}}</a><a href="https://github.com/awsyoo/dbd-tracker/blob/main/LICENSE">MIT</a></div></div></footer>
+</body>
+</html>
