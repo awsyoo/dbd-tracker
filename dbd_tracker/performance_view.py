@@ -19,7 +19,7 @@ def open_performance(parent,monitor,fetch_rates,timeline,language):
     metrics=ttk.Frame(shell);metrics.pack(fill="x",pady=(14,10))
     fields={}
     for i,(key,label) in enumerate((("cpu",L("ЦП приложения","App CPU")),("ram",L("Оперативная память","Working set")),("native",L("Снимков/с (реально)","Native captures/s")))):
-        box=ttk.Frame(metrics,style="Surface.TFrame",padding=12);box.grid(row=0,column=i,sticky="ew",padx=(0,8));metrics.columnconfigure(i,weight=1)
+        box=ttk.Frame(metrics,style="Card.TFrame",padding=14);box.grid(row=0,column=i,sticky="ew",padx=(0,8));metrics.columnconfigure(i,weight=1)
         ttk.Label(box,text=label,style="SurfaceMuted.TLabel").pack(anchor="w")
         fields[key]=tk.StringVar(master=win,value="—")
         ttk.Label(box,textvariable=fields[key],style="Surface.TLabel",font=("Segoe UI",20,"bold")).pack(anchor="w")

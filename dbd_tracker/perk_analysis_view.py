@@ -56,7 +56,7 @@ def open_perk_analysis(parent, fetch, language, display_perk, search_perks, *, e
     metric_labels = {}
     for c,(key,label) in enumerate((("total","Наблюдений"),("complete","Полностью прочитано"),
                                     ("partial","Неполные билды"),("missing","Без записи перков"),("baseline","Общий результат"))):
-        box=ttk.Frame(metrics,style="Surface.TFrame",padding=(10,8))
+        box=ttk.Frame(metrics,style="Card.TFrame",padding=(12,10))
         box.grid(row=0,column=c,sticky="nsew",padx=(0,6 if c<4 else 0))
         metrics.columnconfigure(c,weight=1,uniform="metrics")
         metric_vars[key]=tk.StringVar(master=win,value="—")
@@ -99,7 +99,7 @@ def open_perk_analysis(parent, fetch, language, display_perk, search_perks, *, e
         state["page"]+=delta;render()
     nxt=ttk.Button(nav,text=L("Далее ›"),style="Toolbar.TButton",command=lambda:turn(1));nxt.pack(side="right")
     prev=ttk.Button(nav,text=L("‹ Назад"),style="Toolbar.TButton",command=lambda:turn(-1));prev.pack(side="right",padx=8)
-    detail=ttk.Frame(shell,style="Surface.TFrame",padding=(12,10));detail.pack(fill="x",pady=(8,8))
+    detail=ttk.Frame(shell,style="Card.TFrame",padding=(14,12));detail.pack(fill="x",pady=(8,8))
     detail_name=tk.StringVar(master=win)
     detail_name_label=ttk.Label(detail,textvariable=detail_name,style="Surface.TLabel",font=("Segoe UI",11,"bold"),wraplength=1050,justify="left")
     detail_name_label.pack(anchor="w")

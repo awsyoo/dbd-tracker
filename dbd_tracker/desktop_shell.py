@@ -229,7 +229,7 @@ def open_overview(parent,fetch_matches,language,display_character,format_date,ou
     L=lambda s:translate(language,s)
     page=ttk.Frame(parent,padding=(20,20))
     ttk.Label(page,text=L("Обзор"),style="Heading.TLabel").pack(anchor="w")
-    capture=ttk.Frame(page,style="Surface.TFrame",padding=(16,14));capture.pack(fill="x",pady=(14,16))
+    capture=ttk.Frame(page,style="Card.TFrame",padding=(16,14));capture.pack(fill="x",pady=(14,16))
     ttk.Label(capture,text="F9",style="Shortcut.TLabel").pack(side="left",padx=(0,14))
     instructions=ttk.Frame(capture,style="Surface.TFrame");instructions.pack(side="left",fill="x",expand=True)
     ttk.Label(instructions,text=L("Запись матча"),style="SurfaceHeading.TLabel").pack(anchor="w")

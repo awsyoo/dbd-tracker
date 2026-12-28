@@ -1,12 +1,6 @@
 name: Website
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'website/**'
-      - 'assets/logo.png'
-      - 'assets/brand-banner.webp'
-      - '.github/workflows/pages.yml'
+  # Build once after the Windows tests/release, including changes to the website.
   workflow_run:
     workflows: [Tests]
     types: [completed]

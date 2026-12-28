@@ -12,7 +12,10 @@
   --green:#a1cfad;
   --max:1200px;
   --gutter:clamp(20px,4vw,64px);
-  --radius:5px;
+  --radius:10px;
+  --radius-panel:16px;
+  --radius-window:20px;
+  --radius-small:7px;
   font-family:system-ui,-apple-system,"Segoe UI",sans-serif;
   font-size:16px;
   line-height:1.55
@@ -237,7 +240,7 @@ h1 span {
 .app-window {
   min-width:0;
   border:1px solid #424747;
-  border-radius:8px;
+  border-radius:var(--radius-window);
   overflow:hidden;
   background:#181a1a;
   box-shadow:0 15px 34px #0004
@@ -284,7 +287,7 @@ h1 span {
   align-items:center;
   gap:8px;
   padding:10px 7px;
-  border-radius:3px;
+  border-radius:var(--radius-small);
   text-align:left;
   min-height:45px;
   font-size:11px;
@@ -299,7 +302,7 @@ h1 span {
   color:#bbc4c2
 }
 .app-nav button.selected {
-  border-left:2px solid var(--red);
+  border-color:#54363a;
   background:#353030;
   color:#fff;
   font-weight:650
@@ -319,7 +322,7 @@ h1 span {
 kbd {
   font-family:inherit;
   border:1px solid #565b5a;
-  border-radius:3px;
+  border-radius:var(--radius-small);
   padding:3px 5px;
   color:var(--ink);
   font-weight:700
@@ -375,6 +378,7 @@ kbd {
   padding:12px;
   background:#222525;
   border:1px solid #373b3b;
+  border-radius:var(--radius-panel);
   min-width:0
 }
 .metric>span,.metric small {
@@ -940,7 +944,7 @@ details p {
   }
   .app-nav button.selected {
     border-left:1px solid transparent;
-    border-bottom:2px solid var(--red)
+    border-color:#54363a
   }
   .app-bottom {
     display:none
@@ -1109,7 +1113,7 @@ details p {
 }
 .actual-product-heading h2 {font-size: clamp(25px,3vw,38px)}
 .actual-product-heading p {color: var(--muted); margin: 0}
-.actual-product img {display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: var(--radius)}
+.actual-product img {display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: var(--radius-panel)}
 @media(max-width: 825px) {
   .actual-product {grid-template-columns: 1fr; gap: 18px; padding-block: 0 48px}
 }

@@ -164,7 +164,7 @@ def open_dashboard(parent,fetch_matches,language,*,embedded=False,open_heatmap=N
     if not embedded:win.bind("<Escape>",lambda _:win.destroy())
 
     # Compact period counts, always visible independently of the chosen filter.
-    activity=ttk.Frame(content,style="Surface.TFrame",padding=(12,8));activity.pack(fill="x",pady=(0,12))
+    activity=ttk.Frame(content,style="Card.TFrame",padding=(15,11));activity.pack(fill="x",pady=(0,12))
     values={};unknown_widgets=[]
     for column,title in enumerate(("", "За всё время","За 7 дней","За 30 дней")):
         activity.columnconfigure(column,weight=1,uniform="activity" if column else "")
@@ -186,7 +186,7 @@ def open_dashboard(parent,fetch_matches,language,*,embedded=False,open_heatmap=N
     metrics={}
     distribution=[]
     def role_panel(role,column,accent):
-        panel=ttk.Frame(roles,style="Surface.TFrame",padding=(13,10))
+        panel=ttk.Frame(roles,style="Card.TFrame",padding=(15,12))
         panel.grid(row=0,column=column,sticky="nsew",padx=(0,6) if column==0 else (6,0))
         panel.columnconfigure(0,weight=1);panel.columnconfigure(1,weight=0)
         tk.Label(panel,text=L("Выживший" if role=="survivor" else "Убийца"),bg=theme.SURFACE,fg=accent,font=("Segoe UI",13,"bold")).grid(row=0,column=0,sticky="w",columnspan=2)

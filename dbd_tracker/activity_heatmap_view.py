@@ -80,7 +80,7 @@ def open_heatmap(parent, fetch, language, canonical, display, back):
     ttk.Label(metric_row,textvariable=notice,style="Muted.TLabel",wraplength=375).pack(side="left",fill="x",expand=True)
 
     # Fixed in-window detail, not a popup that could land on a second monitor.
-    detail=ttk.Frame(win,style="Surface.TFrame",padding=(10,7));detail.pack(side="bottom",fill="x",pady=(6,0))
+    detail=ttk.Frame(win,style="Card.TFrame",padding=(12,9));detail.pack(side="bottom",fill="x",pady=(6,0))
     detail_title=tk.StringVar(master=win);detail_text=tk.StringVar(master=win);warning=tk.StringVar(master=win)
     ttk.Label(detail,textvariable=detail_title,style="Surface.TLabel",font=("Segoe UI",11,"bold")).pack(anchor="w")
     detail_label=ttk.Label(detail,textvariable=detail_text,style="SurfaceMuted.TLabel",justify="left",wraplength=720)

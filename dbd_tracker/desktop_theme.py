@@ -107,6 +107,84 @@ def dark_titlebar(window, *, hide_caption=False):
     except (AttributeError, OSError):
         pass
 
+# Radius values in logical pixels at 96 DPI; scale with Tk's font metrics.
+CONTROL_RADIUS = 8
+CARD_RADIUS = 13
+
+def rounded_surface(radius, fill, outline=None, outline_width=1):
+    """A tiny antialiased RGBA nine-slice with transparent outer corners."""
+    from PIL import Image, ImageDraw
+    size = radius * 2 + 5
+    scale = 4
+    image = Image.new("RGBA", (size * scale, size * scale))
+    draw = ImageDraw.Draw(image)
+    edge = size * scale - 1
+    draw.rounded_rectangle((0, 0, edge, edge), radius=radius * scale,
+                           fill=fill, outline=outline,
+                           width=outline_width * scale)
+    return image.resize((size, size), Image.Resampling.LANCZOS)
+
+def _install_rounded_elements(root, style):
+    """Keep native ttk controls; replace only their background drawing.
+
+    Tk retains mouse/keyboard interaction and accessibility semantics. A fixed
+    set of images is reused for every widget; no per-widget redraw or timer.
+    """
+    from PIL import ImageTk
+    if getattr(root, "_dbd_rounded_images", None) is not None:
+        return
+    ratio = max(0.85, min(2.5, float(root.tk.call("tk", "scaling")) / (96 / 72)))
+    radius = max(5, round(CONTROL_RADIUS * ratio))
+    card_radius = max(8, round(CARD_RADIUS * ratio))
+    images = {}
+
+    def photo(r, fill, outline=None, width=1):
+        key = (r, fill, outline, width)
+        if key not in images:
+            images[key] = ImageTk.PhotoImage(rounded_surface(r, fill, outline, width), master=root)
+        return images[key]
+
+    def element(name, normal, variants, r=radius):
+        default = photo(r, *normal)
+        states = [(*spec.split(), photo(r, *colors)) for spec, colors in variants]
+        style.element_create(name, "image", default, *states,
+                             border=r+2, sticky="nsew", padding=0)
+
+    def button(name, normal, hover, pressed, disabled=SURFACE):
+        key = "DBD." + name + ".border"
+        element(key, (normal,), [
+            ("disabled", (disabled,)),
+            ("pressed focus", (pressed, FOCUS, 2)),
+            ("active focus", (hover, FOCUS, 2)),
+            ("focus", (normal, FOCUS, 2)),
+            ("pressed", (pressed,)),
+            ("active", (hover,)),
+        ])
+        style.layout(name, [(key, {"sticky": "nswe", "children": [
+            ("Button.padding", {"sticky": "nswe", "children": [
+                ("Button.label", {"sticky": "nswe"})]})]})])
+
+    button("TButton", FIELD, "#373A40", "#242428")
+    button("Accent.TButton", ACCENT, ACCENT_HOVER, ACCENT_DOWN)
+    button("Nav.TButton", SIDEBAR, FIELD, SURFACE, SIDEBAR)
+    button("NavActive.TButton", "#36252B", "#432B32", "#523138", SIDEBAR)
+    button("Tab.TButton", BG, FIELD, SURFACE, BG)
+    button("TabActive.TButton", FIELD, "#373A40", "#242428")
+    # Toolbar and Picker intentionally inherit TButton (same element states).
+    key = "DBD.Entry.field"
+    element(key, (FIELD, BORDER), [
+        ("disabled", (SURFACE, BORDER)),
+        ("focus", (FIELD, FOCUS, 2)),
+    ])
+    style.layout("TEntry", [(key, {"sticky": "nswe", "children": [
+        ("Entry.padding", {"sticky": "nswe", "children": [
+            ("Entry.textarea", {"sticky": "nswe"})]})]})])
+    key = "DBD.Card.border"
+    element(key, (SURFACE,), [], r=card_radius)
+    style.layout("Card.TFrame", [(key, {"sticky": "nswe"})])
+    # Keep references live for this interpreter, including future dialogs.
+    root._dbd_rounded_images = images
+
 def apply_theme(root):
     import tkinter as tk
     from tkinter import ttk, font
@@ -132,6 +210,7 @@ def apply_theme(root):
                     focuscolor=FOCUS,selectbackground=SELECTION,selectforeground=TEXT)
     style.configure("TFrame",background=BG)
     style.configure("Surface.TFrame",background=SURFACE)
+    style.configure("Card.TFrame",background=SURFACE)
     style.configure("Sidebar.TFrame",background=SIDEBAR)
     style.configure("Sidebar.TLabel",background=SIDEBAR,foreground=TEXT)
     style.configure("SidebarMuted.TLabel",background=SIDEBAR,foreground=MUTED)
@@ -206,6 +285,7 @@ def apply_theme(root):
                     lightcolor=SURFACE,darkcolor=SURFACE)
     style.map("Treeview",background=[("selected",SELECTION)],foreground=[("selected",TEXT)])
     style.map("Treeview.Heading",background=[("active",FIELD)])
+    _install_rounded_elements(root, style)
     dark_titlebar(root)
     return style
 

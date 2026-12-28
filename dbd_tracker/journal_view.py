@@ -112,7 +112,7 @@ def moment(value):
 
 class JournalPanel(ttk.Frame):
     def __init__(self,parent,language):
-        super().__init__(parent,style="Surface.TFrame",padding=(14,12))
+        super().__init__(parent,style="Card.TFrame",padding=(14,12))
         self.tr=lambda ru,en:ru if language=="ru" else en
         tr=self.tr
         header=ttk.Frame(self,style="Surface.TFrame");header.pack(fill="x")

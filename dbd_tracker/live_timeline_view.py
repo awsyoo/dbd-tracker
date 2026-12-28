@@ -23,7 +23,7 @@ def open_live_timeline(parent,controller,language,embedded=False,set_enabled=Non
     elapsed=tk.StringVar(master=win,value="00:00")
     ttk.Label(header,textvariable=elapsed,style="Heading.TLabel").pack(side="left",padx=15)
     status=tk.StringVar(master=win);ttk.Label(body,textvariable=status,style="Muted.TLabel",wraplength=820).pack(anchor="w",pady=(6,8))
-    slots=ttk.Frame(body,style="Surface.TFrame",padding=8);slots.pack(fill="x")
+    slots=ttk.Frame(body,style="Card.TFrame",padding=12);slots.pack(fill="x")
     portrait=[]
     for i in range(4):
         slots.columnconfigure(i,weight=1)
