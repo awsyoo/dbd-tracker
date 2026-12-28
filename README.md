@@ -28,6 +28,8 @@ Windows 10/11 (64-bit). No Python, Git or Google Sheets setup required.
 2. Open DBD Tracker, choose your language and enter your in-game nickname.
 3. After a match, open **MATCH SCOREBOARD → F9 → review → save**.
 
+Character and perk names, translations and aliases update independently of application releases ([catalog updates](docs/user-guide.md#catalog-updates)).
+
 Try **Test match** without opening the game. It uses example data and never writes to your history.
 
 **Public beta:** recognition is best-effort and may require correction. The installer is unsigned; download only from official Releases. [Installation, upgrades and migration](docs/windows-installer.md).

@@ -13,7 +13,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 # Explicit allowlist prevents bundling local downloads or private screenshots.
-ASSETS = ("characters.json", "counter-digit-templates.json", "hud-state-signatures.json",
+ASSETS = ("catalog.json", "characters.json", "counter-digit-templates.json", "hud-state-signatures.json",
           "logo.ico", "logo.png", "perk-models-killer.tsv.gz", "perk-models-survivor.tsv.gz",
           "perk-names.ru.json", "perk-signatures.tsv", "timeline-hud-features.json")
 

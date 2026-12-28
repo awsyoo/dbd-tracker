@@ -5,6 +5,7 @@
   "auto_review_min_confidence": 0.8,
   "language": "en",
   "auto_check_updates": true,
+  "auto_check_catalog": true,
   "auto_sync_google": false,
   "timeline_enabled": false,
   "map_tracking_enabled": true,

@@ -41,3 +41,7 @@ See [character identity catalog and sources](../docs/character-names.md) for the
 ## Rights review
 
 See [game rules and material inventory](../docs/release-readiness.md) for unresolved permissions. The MIT license is for original project code; it does not grant rights to third-party artwork, marks or source datasets.
+
+### Independent catalog
+
+`catalog.json` is the full versioned public metadata snapshot (schema 1). See [developer instructions](../docs/development.md#publish-catalog-metadata-independently). Legacy character and translation files and built-in signature labels are retained as the compatibility floor. The catalog contains names only and does not distribute artwork or new recognition models.

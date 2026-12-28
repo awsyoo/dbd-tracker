@@ -2,6 +2,10 @@
 
 Recent releases and future changes. The complete historical record is available in the [Russian changelog](CHANGELOG.md). New releases require matching version sections in both files.
 
+## 0.9.39
+
+- Independent character and perk catalog updates: startup and six-hour checks, manual check in Settings, local fallback and notifications. New names take effect on the next launch without reinstalling. New visual perk references are not downloaded.
+
 ## 0.9.38
 
 - Added a notification center in the top bar with unread count, filters and clear/read controls for match saves, transfer, synchronization, settings and updates. Automatic update checks notify without a popup; installation is initiated on request. Local history coalesces repeated errors.

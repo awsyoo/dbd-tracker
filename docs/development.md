@@ -39,3 +39,7 @@ Never reuse a released version for modified installer binaries. Existing release
 - `website/`: bilingual GitHub Pages site.
 
 The root `tracker.py` and BAT files remain supported compatibility entry points. See [quality validation](quality-validation.md) for native and real-game tests and [material rights review](release-readiness.md) for licensing and game-policy constraints.
+
+## Publish catalog metadata independently
+
+Edit `assets/catalog.json` on top of the latest published revision. Verify official English and Russian titles against current game metadata, update `game_patch`, then increment the integer `revision`. Add names to the corresponding role, Russian names to `perk_ru`, canonical characters and costume aliases to `characters`, and verified historical title pairs to `renames`. Keep existing titles, aliases and rename pairs; do not change existing identities or reuse a revision. Schema 1 is additive; incompatible corrections require a new supported schema/application release. Run `python -m unittest discover -s tests -p test_catalog_updates.py -v` and the full test suite before merging. Once merged into main, existing clients can download the JSON directly without a new application release; do not bump the app version for metadata-only changes. The bundled legacy names and signatures are the compatibility floor, not a source of new icon recognition models. Do not include game artwork, private data or executable code.

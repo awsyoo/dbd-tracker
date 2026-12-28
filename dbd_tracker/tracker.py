@@ -29,7 +29,7 @@ from dbd_tracker.capture_rates import normalize_rates, interval as capture_inter
 from dbd_tracker.map_stats import canonical_map_id,map_label,map_choices
 from scripts.update_app import latest_release, validate_checkout
 
-VERSION = "0.9.38"
+VERSION = "0.9.39"
 FROZEN = bool(getattr(sys, "frozen", False))
 # Bundled assets are in PyInstaller's _internal directory, not beside the exe.
 ROOT = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parents[1]
@@ -51,11 +51,11 @@ APP_HOME = choose_home()
 DATA = APP_HOME / "data"
 CONFIG = APP_HOME / "config.json"
 DEFAULT_CONFIG = {"my_nickname": "", "spreadsheet_id": "", "service_account_file": "",
-                  "auto_review_min_confidence": 0.80, "language": "en", "auto_check_updates": True, "auto_sync_google": False, "timeline_enabled": False, "map_tracking_enabled": True, "capture_fps": normalize_rates()}
+                  "auto_review_min_confidence": 0.80, "language": "en", "auto_check_updates": True, "auto_check_catalog": True, "auto_sync_google": False, "timeline_enabled": False, "map_tracking_enabled": True, "capture_fps": normalize_rates()}
 
 # Perk names are identifiers only; source: DBD Toolbox, patch 10.3.2b (2026-12-19).
 # No game images, descriptions, or match data are bundled.
-PERK_NAMES = {
+MODEL_PERK_NAMES = {
     'survivor': """A Place For Us
 Ace in the Hole
 Adrenaline
@@ -405,7 +405,47 @@ OUTCOMES = {"unknown": "Не определён", "escaped": "Побег", "dead
 STATUS = {"player": "Игрок", "self": "Я", "anonymous": "Аноним", "bot": "Бот", "skip": "Пропустить"}
 # Canonical character identities, localized display names and known alternate
 # outfits are independent of the current interface language.
-CHARACTERS = json.loads((ROOT / "assets" / "characters.json").read_text(encoding="utf-8"))
+BASE_PERK_RENAMES = (
+    # Halloween: The Shape and Laurie Strode
+    ("survivor", "Will to Live", "Decisive Strike"),
+    ("survivor", "Bound by Obsession", "Object of Obsession"),
+    ("survivor", "Down to the Last", "Sole Survivor"),
+    ("killer", "Keep Them Waiting", "Save the Best for Last"),
+    ("killer", "See How They Run", "Play with Your Food"),
+    ("killer", "Cull the Weak", "Dying Light"),
+    # Hellraiser: The Cenobite
+    ("killer", "No Holds Barred", "Deadlock"),
+    ("killer", "Hex: Fortune's Fool", "Hex: Plaything"),
+    ("killer", "Scourge Hook: Weeping Wounds", "Scourge Hook: Gift of Pain"),
+    # Chucky: The Good Guy
+    ("killer", "Hex: Eye for an Eye", "Hex: Two Can Play"),
+    ("killer", "One-Track Mind", "Friends 'til the End"),
+    ("killer", "Gaining Steam", "Batteries Included"),
+    # Stranger Things: restored licensed names, with past general names
+    ("survivor", "Babysitter", "Guardian"),
+    ("survivor", "Camaraderie", "Kinship"),
+    ("survivor", "Second Wind", "Renewal"),
+    ("survivor", "Better Together", "Situational Awareness"),
+    ("survivor", "Fixated", "Self-Aware"),
+    ("survivor", "Inner Strength", "Inner Healing"),
+    ("killer", "Surge", "Jolt"),
+    ("killer", "Cruel Limits", "Claustrophobia"),
+    ("killer", "Mindbreaker", "Fearmonger"),
+)
+from dbd_tracker import catalog_updates
+CATALOG_PATH = ROOT / "assets" / "catalog.json"
+CATALOG_CACHE = DATA / "catalog.json"
+BASE_CATALOG = {
+    "schema": 1, "revision": 1, "game_patch": "10.3.2b",
+    "perks": MODEL_PERK_NAMES,
+    "characters": json.loads((ROOT / "assets" / "characters.json").read_text(encoding="utf-8")),
+    "perk_ru": json.loads((ROOT / "assets" / "perk-names.ru.json").read_text(encoding="utf-8")),
+    "renames": [list(row) for row in BASE_PERK_RENAMES],
+}
+CATALOG = catalog_updates.load(CATALOG_PATH, CATALOG_CACHE, BASE_CATALOG)
+PERK_NAMES = CATALOG["perks"]
+CHARACTERS = CATALOG["characters"]
+
 
 def text_key(s: str) -> str:
     return unicodedata.normalize("NFC", s.strip()).casefold()
@@ -467,6 +507,7 @@ def config(path=None, require_nick=True):
         cfg[key] = cfg[key].strip()
     cfg["language"]=language_of(cfg)
     cfg["auto_check_updates"]=cfg.get("auto_check_updates") is not False
+    cfg["auto_check_catalog"]=cfg.get("auto_check_catalog") is not False
     cfg["auto_sync_google"]=cfg.get("auto_sync_google") is True
     cfg["timeline_enabled"]=cfg.get("timeline_enabled") is True
     cfg["map_tracking_enabled"]=cfg.get("map_tracking_enabled") is not False
@@ -486,6 +527,7 @@ def validate_settings(cfg, home=None):
     out = dict(cfg)
     out["language"]=language_of(out)
     out["auto_check_updates"]=out.get("auto_check_updates") is not False
+    out["auto_check_catalog"]=out.get("auto_check_catalog") is not False
     out["auto_sync_google"]=out.get("auto_sync_google") is True
     out["timeline_enabled"]=out.get("timeline_enabled") is True
     out["map_tracking_enabled"]=out.get("map_tracking_enabled") is not False
@@ -511,7 +553,7 @@ def validate_settings(cfg, home=None):
     out["service_account_file"] = key
     return out
 
-def settings_dialog(parent,cfg,transfer=None):
+def settings_dialog(parent,cfg,transfer=None,catalog_check=None,catalog_status=None):
     import tkinter as tk
     from tkinter import ttk,filedialog,messagebox
     L=lambda text:translate(language_of(cfg),text)
@@ -554,6 +596,17 @@ def settings_dialog(parent,cfg,transfer=None):
     ttk.Checkbutton(frame,text="Записывать хронологию (нагружает процессор)" if language_of(cfg)=="ru" else "Record timeline (CPU intensive)",variable=timeline_enabled).grid(row=13,column=0,columnspan=2,sticky="w",pady=3)
     map_tracking=tk.BooleanVar(master=win,value=cfg.get("map_tracking_enabled",True))
     ttk.Checkbutton(frame,text="Распознавать карты для статистики" if language_of(cfg)=="ru" else "Detect maps for statistics",variable=map_tracking).grid(row=14,column=0,columnspan=2,sticky="w",pady=3)
+    auto_catalog=tk.BooleanVar(master=win,value=cfg.get("auto_check_catalog",True))
+    ru=language_of(cfg)=="ru"
+    catalog_page=ttk.Frame(notebook,padding=18)
+    notebook.add(catalog_page,text="Каталоги" if ru else "Catalogs")
+    ttk.Label(catalog_page,text="Перки и персонажи" if ru else "Perks and characters",style="Heading.TLabel").pack(anchor="w",pady=(0,8))
+    ttk.Label(catalog_page,text=f"{'Версия игры' if ru else 'Game patch'}: {CATALOG['game_patch']} · {'Редакция' if ru else 'Revision'}: {CATALOG['revision']}").pack(anchor="w",pady=(0,8))
+    ttk.Label(catalog_page,text="Автоматически загружаются названия, переводы и псевдонимы. Новая редакция применяется при следующем запуске. История матчей не изменяется." if ru else "Names, translations and aliases update automatically. A new revision is applied the next time you launch the app. Match history is unchanged.",wraplength=420,style="Muted.TLabel").pack(anchor="w",pady=(0,16))
+    ttk.Checkbutton(catalog_page,text="Автоматически проверять каталоги" if ru else "Automatically check catalogs",variable=auto_catalog).pack(anchor="w",pady=(0,12))
+    if catalog_check is not None:
+        ttk.Button(catalog_page,text="Проверить сейчас" if ru else "Check now",command=lambda:catalog_check(True),style="Accent.TButton").pack(anchor="w")
+        ttk.Label(catalog_page,textvariable=catalog_status,wraplength=420,style="Muted.TLabel").pack(anchor="w",pady=(10,0))
     answer=[]
     if transfer is not None:
         data_page=ttk.Frame(notebook,padding=18)
@@ -568,7 +621,7 @@ def settings_dialog(parent,cfg,transfer=None):
         ttk.Button(data_page,text="Экспорт и импорт…" if ru else "Export and import…",command=transfer_data,style="Accent.TButton").pack(anchor="w")
     def commit(event=None):
         try:
-            result=validate_settings({**cfg,"my_nickname":nickname.get(),"spreadsheet_id":sheet.get(),"service_account_file":key.get(),"language":"ru" if lang.get()=="Русский" else "en","auto_check_updates":auto_update.get(),"auto_sync_google":auto_sync.get(),"timeline_enabled":timeline_enabled.get(),"map_tracking_enabled":map_tracking.get(),"capture_fps":rates.values()})
+            result=validate_settings({**cfg,"my_nickname":nickname.get(),"spreadsheet_id":sheet.get(),"service_account_file":key.get(),"language":"ru" if lang.get()=="Русский" else "en","auto_check_updates":auto_update.get(),"auto_check_catalog":auto_catalog.get(),"auto_sync_google":auto_sync.get(),"timeline_enabled":timeline_enabled.get(),"map_tracking_enabled":map_tracking.get(),"capture_fps":rates.values()})
             save_config(result)
         except (ValueError,OSError) as exc:
             messagebox.showerror("DBD Tracker",translate("ru" if lang.get()=="Русский" else "en",str(exc)),parent=win)
@@ -634,33 +687,7 @@ PERK_SHARED_NAMES = {
 # Verified DLC renames: (role, current public name, former name).
 # Stranger Things returned in 2023; its original titles are current again.
 # Keep raw catalog labels and models unchanged, but use one history identity.
-PERK_RENAMES = (
-    # Halloween: The Shape and Laurie Strode
-    ("survivor", "Will to Live", "Decisive Strike"),
-    ("survivor", "Bound by Obsession", "Object of Obsession"),
-    ("survivor", "Down to the Last", "Sole Survivor"),
-    ("killer", "Keep Them Waiting", "Save the Best for Last"),
-    ("killer", "See How They Run", "Play with Your Food"),
-    ("killer", "Cull the Weak", "Dying Light"),
-    # Hellraiser: The Cenobite
-    ("killer", "No Holds Barred", "Deadlock"),
-    ("killer", "Hex: Fortune's Fool", "Hex: Plaything"),
-    ("killer", "Scourge Hook: Weeping Wounds", "Scourge Hook: Gift of Pain"),
-    # Chucky: The Good Guy
-    ("killer", "Hex: Eye for an Eye", "Hex: Two Can Play"),
-    ("killer", "One-Track Mind", "Friends 'til the End"),
-    ("killer", "Gaining Steam", "Batteries Included"),
-    # Stranger Things: restored licensed names, with past general names
-    ("survivor", "Babysitter", "Guardian"),
-    ("survivor", "Camaraderie", "Kinship"),
-    ("survivor", "Second Wind", "Renewal"),
-    ("survivor", "Better Together", "Situational Awareness"),
-    ("survivor", "Fixated", "Self-Aware"),
-    ("survivor", "Inner Strength", "Inner Healing"),
-    ("killer", "Surge", "Jolt"),
-    ("killer", "Cruel Limits", "Claustrophobia"),
-    ("killer", "Mindbreaker", "Fearmonger"),
-)
+PERK_RENAMES = tuple(map(tuple, CATALOG["renames"]))
 WILL_TO_LIVE = "Will to Live (Decisive Strike)"
 PERK_EQUIVALENT_NAMES = {
     name: f"{current} ({former})"
@@ -699,7 +726,7 @@ PERK_CANONICAL_BY_ROLE = {
 
 # All current titles are sourced from Russian game-name catalogues.
 # Historic names come from archived localized notes and catalogues.
-PERK_RUSSIAN = json.loads((ROOT / "assets" / "perk-names.ru.json").read_text(encoding="utf-8"))
+PERK_RUSSIAN = CATALOG["perk_ru"]
 PERK_RU_DISPLAY = {
     unified_perk_name(name): PERK_RUSSIAN[name]
     for names in PERK_NAMES.values() for name in names
@@ -3081,6 +3108,8 @@ def run_gui(cfg, store, *, preview_driver=None):
     status=tk.StringVar(master=root,value=L("Готов к записи. Распознавание выполняется локально."))
     update_tag=None
     update_checking=False
+    catalog_checking=False
+    catalog_status=tk.StringVar(master=root,value="")
     pending_update=None
     def ref_text():
         return L("Эталонов перков: {count}").format(count=PerkReferences().count())
@@ -3231,7 +3260,7 @@ def run_gui(cfg, store, *, preview_driver=None):
             if wizard:
                 from dbd_tracker.setup_wizard import open_setup
                 changed,try_demo=open_setup(root,cfg,validate_settings,save_config)
-            else:changed=settings_dialog(root,cfg,transfer)
+            else:changed=settings_dialog(root,cfg,transfer,check_catalog,catalog_status)
             if changed:
                 cfg.clear();cfg.update(changed)
                 if not cfg.get("map_tracking_enabled",True):phases.map_visit.reset()
@@ -3475,6 +3504,25 @@ def run_gui(cfg, store, *, preview_driver=None):
         if not busy.is_set():
             busy.set();status.set(L("Синхронизация..."))
             threading.Thread(target=sync_worker,daemon=True).start()
+    def check_catalog(manual=False):
+        nonlocal catalog_checking
+        if catalog_checking:return
+        catalog_checking=True
+        ru=language_of(cfg)=="ru"
+        catalog_status.set("Проверка…" if ru else "Checking…")
+        def worker():
+            try:
+                doc,changed=catalog_updates.check(CATALOG_PATH,CATALOG_CACHE,CATALOG)
+                events.put(("catalog",doc["revision"],changed,manual))
+            except Exception:
+                events.put(("catalog",None,False,manual))
+        threading.Thread(target=worker,daemon=True,name="dbd-catalog").start()
+
+    def periodic_catalog():
+        if stop.is_set():return
+        if cfg.get("auto_check_catalog",True):check_catalog()
+        root.after(6*60*60*1000,periodic_catalog)
+
     def check_updates(manual=False):
         nonlocal update_checking
         if update_checking or (manual and busy.is_set()):
@@ -4057,7 +4105,7 @@ def run_gui(cfg, store, *, preview_driver=None):
     capture_map=""
     capture_at=None
     def pump():
-        nonlocal update_checking,pending_update,capture_map,capture_at,update_tag
+        nonlocal update_checking,catalog_checking,pending_update,capture_map,capture_at,update_tag
         if stop.is_set():captures.close();return
         captures.prune(busy.is_set())
         try:
@@ -4087,6 +4135,19 @@ def run_gui(cfg, store, *, preview_driver=None):
                     review(e[1],rows,timeline_id=timeline_id,map_id=capture_map)
                 elif e[0]=="notice":
                     notify(e[1])
+                elif e[0]=="catalog":
+                    catalog_checking=False
+                    _,revision,changed,manual=e
+                    ru=language_of(cfg)=="ru"
+                    if revision is None:
+                        catalog_status.set("Проверка не удалась. Сохранён текущий каталог." if ru else "Check failed. Current catalog retained.")
+                        if manual:notify("catalog_error")
+                    elif revision>CATALOG["revision"]:
+                        catalog_status.set(f"Редакция {revision} готова. Применится при следующем запуске." if ru else f"Revision {revision} ready. Applied next launch.")
+                        if changed or manual:notify("catalog_updated")
+                    else:
+                        catalog_status.set("Каталог актуален." if ru else "Catalog is up to date.")
+                        if manual:notify("catalog_current")
                 elif e[0]=="update":
                     update_checking=False
                     _,tag,error,manual=e
@@ -4132,6 +4193,7 @@ def run_gui(cfg, store, *, preview_driver=None):
     if cfg.get("spreadsheet_id") and cfg.get("auto_sync_google",False):
         root.after(400,manual_sync)
     if cfg.get("auto_check_updates",True):root.after(1500,check_updates)
+    root.after(2500,periodic_catalog)
     root.protocol("WM_DELETE_WINDOW",root.quit)
     try:
         root.mainloop()
