@@ -52,12 +52,12 @@
         <div class="app-content">
           <section id="panel-stats" role="tabpanel" aria-labelledby="tab-stats" tabindex="0">
             <div class="app-heading"><h2>{{stats}}</h2><span>{{alltime}}</span></div>
-            <div class="match-count"><span>{{total}}</span><strong>148</strong><span>84 {{survivor}} / 64 {{killer}}</span></div>
-            <div class="metric-grid"><div class="metric survivor"><span>{{survivor}}</span><strong>46.4<span>%</span></strong><small>{{escape}}</small><div class="progress"><i style="width:46.4%"></i></div></div><div class="metric killer"><span>{{killer}}</span><strong>2.83</strong><small>{{kills}}</small><div class="progress"><i style="width:70.75%"></i></div></div></div>
+            <div class="match-count"><span>{{total}}</span><strong>148</strong><span>{{rolecount}}</span></div>
+            <div class="metric-grid"><div class="metric survivor"><span>{{survivor}}</span><strong>{{escapenum}}<span>%</span></strong><small>{{escape}}</small><div class="progress"><i style="width:46.4%"></i></div></div><div class="metric killer"><span>{{killer}}</span><strong>{{killnum}}</strong><small>{{kills}}</small><div class="progress"><i style="width:70.75%"></i></div></div></div>
             <div class="mini-chart"><div><b>{{activity}}</b><span>{{week}}</span></div><div class="chart-bars" aria-label="{{chartlabel}}" role="img"><i style="--s:34%;--k:21%"></i><i style="--s:42%;--k:30%"></i><i style="--s:20%;--k:12%"></i><i style="--s:49%;--k:31%"></i><i style="--s:31%;--k:19%"></i><i style="--s:60%;--k:34%"></i><i style="--s:35%;--k:29%"></i></div><div class="chart-days"><span>{{mon}}</span><span>{{tue}}</span><span>{{wed}}</span><span>{{thu}}</span><span>{{fri}}</span><span>{{sat}}</span><span>{{sun}}</span></div></div>
           </section>
           <section id="panel-history" role="tabpanel" aria-labelledby="tab-history" tabindex="0" hidden>
-            <div class="app-heading"><h2>{{history}}</h2><span>148 {{matches}}</span></div>
+            <div class="app-heading"><h2>{{history}}</h2><span>{{matchcount}}</span></div>
             <p class="panel-note">{{historynote}}</p>
             <table class="demo-table"><thead><tr><th scope="col">{{character}}</th><th scope="col">{{result}}</th><th scope="col">{{score}}</th></tr></thead><tbody>
             <tr><td><span class="role-mark k"></span>{{spirit}}</td><td class="green">4K</td><td>38 500</td></tr>
@@ -94,9 +94,9 @@
 <section id="features" class="section wrap">
   <div class="section-intro"><p class="eyebrow"><span class="red-line"></span>{{features}}</p><h2>{{featureheading}}</h2><p>{{featurelead}}</p></div>
   <div class="feature-list">
-    <article><div><h3>{{f1}}</h3><p>{{f1d}}</p></div><a href="{{base}}{{path}}#preview" data-open-tab="history">{{viewdemo}} <span aria-hidden="true">↗</span></a></article>
-    <article><div><h3>{{f2}}</h3><p>{{f2d}}</p></div><a href="{{base}}{{path}}#preview" data-open-tab="players">{{viewdemo}} <span aria-hidden="true">↗</span></a></article>
-    <article><div><h3>{{f3}}</h3><p>{{f3d}}</p></div><a href="{{base}}{{path}}#preview" data-open-tab="perks">{{viewdemo}} <span aria-hidden="true">↗</span></a></article>
+    <article><div><h3>{{f1}}</h3><p>{{f1d}}</p></div><a href="{{base}}{{path}}#preview" data-open-tab="history" aria-label="{{viewdemo}}: {{f1}}">{{viewdemo}} <span aria-hidden="true">↗</span></a></article>
+    <article><div><h3>{{f2}}</h3><p>{{f2d}}</p></div><a href="{{base}}{{path}}#preview" data-open-tab="players" aria-label="{{viewdemo}}: {{f2}}">{{viewdemo}} <span aria-hidden="true">↗</span></a></article>
+    <article><div><h3>{{f3}}</h3><p>{{f3d}}</p></div><a href="{{base}}{{path}}#preview" data-open-tab="perks" aria-label="{{viewdemo}}: {{f3}}">{{viewdemo}} <span aria-hidden="true">↗</span></a></article>
     <article><div><h3>{{f4}}</h3><p>{{f4d}}</p></div><a href="{{readme}}#{{statsanchor}}">{{details}} <span aria-hidden="true">↗</span></a></article>
   </div>
 </section>
