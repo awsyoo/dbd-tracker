@@ -38,6 +38,16 @@ with sync_playwright() as p:
                 page.add_script_tag(path=str(args.axe.resolve()))
                 violations=page.evaluate("async () => (await axe.run(document, {runOnly: {type: 'tag', values: ['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa']}})).violations.map(v=>({id:v.id, targets:v.nodes.map(n=>n.target)}))")
                 assert not violations, (lang,width,violations)
+            page.locator('footer a[href="./privacy.html"]').click()
+            assert page.locator('html').get_attribute('lang') == lang
+            assert page.locator('main h1').count() == 1
+            assert page.locator('main h2').count() >= 4
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), f'privacy overflow {lang} {width}'
+            page.screenshot(path=str(args.screenshots / f'privacy-{lang}-{width}.png'),full_page=True)
+            if args.axe:
+                page.add_script_tag(path=str(args.axe.resolve()))
+                violations=page.evaluate("async () => (await axe.run(document, {runOnly: {type: 'tag', values: ['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa']}})).violations.map(v=>({id:v.id, targets:v.nodes.map(n=>n.target)}))")
+                assert not violations, (lang,width,violations)
             print(lang,width,'PASS')
             page.close()
     browser.close()

@@ -10,7 +10,7 @@
 [![Лицензия MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Последняя версия](https://img.shields.io/github/v/release/awsyoo/dbd-tracker)](https://github.com/awsyoo/dbd-tracker/releases/latest)
 
-**[Скачать для Windows](https://github.com/awsyoo/dbd-tracker/releases/latest)** · **[Сайт проекта](https://awsyoo.github.io/dbd-tracker/ru/)** · [Установка](#первый-запуск) · [Релизы](https://github.com/awsyoo/dbd-tracker/releases) · [Сообщество](https://github.com/awsyoo/dbd-tracker/discussions) · [English](README.md)
+**[Скачать для Windows](https://github.com/awsyoo/dbd-tracker/releases/latest)** · **[Сайт проекта](https://awsyoo.github.io/dbd-tracker/ru/)** · [Установка](#первый-запуск) · [Релизы](https://github.com/awsyoo/dbd-tracker/releases) · [Сообщество](https://github.com/awsyoo/dbd-tracker/discussions) · [English](README.md) · [Политика конфиденциальности](PRIVACY.ru.md)
 
 **Одна клавиша после матча:** открой MATCH SCOREBOARD → нажми F9 → проверь → сохрани.
 
@@ -38,7 +38,7 @@
 
 > Ранняя бета-версия: распознавание иногда требует ручного исправления. Интерфейс на русском и английском, названия перков и персонажей зависят от выбранного языка. Заголовки Google Sheets остаются русскими. Легендарные облики объединяются под [базовым персонажем](docs/character-names.md).
 
-[История изменений](CHANGELOG.md) · [Планы развития](ROADMAP.md) · [Сообщить об ошибке или предложить идею](https://github.com/awsyoo/dbd-tracker/issues/new/choose)
+[История изменений](CHANGELOG.md) · [Планы развития](ROADMAP.md) · [Сообщить об ошибке или предложить идею](https://github.com/awsyoo/dbd-tracker/issues/new/choose) · [Правила игры и проверка прав](docs/release-readiness.md)
 
 ## Первый запуск
 

@@ -1117,3 +1117,11 @@ details p {
 @media(max-width: 825px) {
   .actual-product {grid-template-columns: 1fr; gap: 18px; padding-block: 0 48px}
 }
+
+/* A readable policy page rather than a second marketing layout. */
+.privacy-document {max-width: 840px; padding-block: clamp(32px,5vw,72px) 72px; overflow-wrap:anywhere}
+.privacy-document h1 {font-size:clamp(32px,5vw,52px); line-height:1.12; margin:0 0 20px}
+.privacy-document h2 {font-size:clamp(21px,3vw,28px); margin:40px 0 12px}
+.privacy-document p,.privacy-document li {line-height:1.75; margin:0 0 14px}
+.privacy-document ul {padding-inline-start:1.3em}
+.privacy-document a {color:var(--ink); text-decoration:underline; text-underline-offset:3px}

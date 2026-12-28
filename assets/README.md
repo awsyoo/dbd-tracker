@@ -37,3 +37,7 @@ The user-supplied banner is stored unchanged in `brand-banner.webp`. The separat
 ## Character names
 
 See [character identity catalog and sources](../docs/character-names.md) for the bilingual `characters.json` mapping.
+
+## Rights review
+
+See [game rules and material inventory](../docs/release-readiness.md) for unresolved permissions. The MIT license is for original project code; it does not grant rights to third-party artwork, marks or source datasets.

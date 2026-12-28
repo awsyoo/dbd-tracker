@@ -24,7 +24,7 @@ bypassed. A conservative shared local budget of 70 DecAPI requests per minute
 reduces load under its published 100/minute/IP limit. External status may be
 unknown: no negative status is inferred from a network failure.
 
-**Privacy:** Only while the module is enabled in an identified killer lobby, the
+**Privacy:** Only while the module is enabled in an identified killer or survivor lobby, the
 selected external provider receives visible, non-anonymous nickname variants.
 The connection test sends only the fixed public test channel. Switching provider
 disables detection until the user enables it again. No account credentials are
@@ -48,8 +48,7 @@ Ready, and requires visible Ready/Back controls. A different HUD scale or game u
 prevent recognition; it intentionally does not guess when these indicators are
 missing. Russian OCR needs the local Cyrillic model already used by the map
 module. Capture is local and only takes place in the foreground game window;
-the lookup sends recognized non-anonymous nickname variants to Twitch. No lobby
-identities or stream metadata are persisted. OAuth credentials are kept in
+the lookup sends recognized non-anonymous nickname variants to Twitch. Positive channel candidates and check timestamps may be retained locally for players already in saved match history; full lobby logs and live-status histories are not persisted. OAuth credentials are kept in
 Windows Credential Manager. Disconnect removes local credentials.
 
 Each name is checked once per continuous lobby visit. New names are checked as soon
@@ -89,7 +88,7 @@ Heatsync доступен экспериментально, с переходо�
 Отметки показывают статус совпадающего публичного канала, а не подтверждённую
 личность игрока. Поиск не проводится по анонимным именам, трансляции не
 открываются. Для проверки отправляются только варианты видимого ника в Twitch.
-Данные лобби не записываются; токены находятся в диспетчере учётных данных
+Найденные варианты каналов и время проверки могут сохраняться локально для игроков из записанной истории матчей; полный журнал лобби не записывается. Токены находятся в диспетчере учётных данных
 Windows. «Отключить» удаляет локальные токены.
 
 Распознавание экспериментальное: возможны пропуски при другом масштабе HUD,
@@ -109,6 +108,7 @@ in memory when switching away from the game; no lobby logs are saved to disk.
 Три пропущенных кадра подтверждают выход игрока; остальные ники повторно не проверяются.
 Число в скобках обозначает количество ранее сохранённых матчей с таким ником, независимо
 от роли. Статус эфира фиксируется на момент проверки, а DecAPI может дополнительно кэшировать его.
+См. [Privacy policy](../PRIVACY.md) / [Политика конфиденциальности](../PRIVACY.ru.md).
 
 В журнале каналы с обнаруженной трансляцией можно открыть в браузере нажатием на ссылку
 @канала, ник или TV. Офлайн и неоднозначные результаты не создают ссылку на эфир.

@@ -1,4 +1,8 @@
 {
+  "privacy": [
+    "Privacy policy",
+    "Политика конфиденциальности"
+  ],
   "description": [
     "A free, open-source Dead by Daylight match tracker for Windows. Record matches locally, explore players, builds and personal statistics.",
     "Бесплатный трекер матчей Dead by Daylight для Windows с открытым кодом. Локальная история, игроки, перки и личная статистика."

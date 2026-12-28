@@ -10,7 +10,7 @@ Free and open source. Build your personal match history, discover recurring oppo
 [![MIT license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Latest release](https://img.shields.io/github/v/release/awsyoo/dbd-tracker)](https://github.com/awsyoo/dbd-tracker/releases/latest)
 
-**[Download for Windows](https://github.com/awsyoo/dbd-tracker/releases/latest)** · **[Website](https://awsyoo.github.io/dbd-tracker/)** · [Installation](#quick-start) · [Releases](https://github.com/awsyoo/dbd-tracker/releases) · [Community](https://github.com/awsyoo/dbd-tracker/discussions) · [Русский](README.ru.md)
+**[Download for Windows](https://github.com/awsyoo/dbd-tracker/releases/latest)** · **[Website](https://awsyoo.github.io/dbd-tracker/)** · [Installation](#quick-start) · [Releases](https://github.com/awsyoo/dbd-tracker/releases) · [Community](https://github.com/awsyoo/dbd-tracker/discussions) · [Русский](README.ru.md) · [Privacy policy](PRIVACY.md)
 
 **One key after each match:** open MATCH SCOREBOARD → press F9 → review → save.
 
@@ -38,7 +38,7 @@ These experimental modules are optional and have independent capture limits. Tim
 
 > Early beta: recognition may require manual correction. English and Russian interfaces are available; perk and character names follow the selected language. Google Sheets headers remain in Russian for compatibility. Legendary outfits are grouped under the [base character](docs/character-names.md).
 
-[Changelog](CHANGELOG.md) · [Roadmap](ROADMAP.md) · [Report a bug or suggest a feature](https://github.com/awsyoo/dbd-tracker/issues/new/choose)
+[Changelog](CHANGELOG.md) · [Roadmap](ROADMAP.md) · [Report a bug or suggest a feature](https://github.com/awsyoo/dbd-tracker/issues/new/choose) · [Game rules & material review](docs/release-readiness.md)
 
 ## Quick start
 

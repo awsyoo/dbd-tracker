@@ -40,6 +40,33 @@ def fetch_release():
         return None
 
 
+def policy_html(markdown):
+    """Render the deliberately small policy Markdown subset, escaping all text."""
+    def inline(value):
+        segments = re.split(r"(\[[^\]\n]+\]\(https://[^)\s]+\))", value)
+        result = []
+        for segment in segments:
+            match = re.fullmatch(r"\[([^\]\n]+)\]\((https://[^)\s]+)\)", segment)
+            if match:
+                label, url = match.groups()
+                result.append(f'<a href="{html.escape(url, quote=True)}">{html.escape(label)}</a>')
+            else:
+                result.append(html.escape(segment))
+        return "".join(result)
+
+    result = []
+    for block in markdown.strip().split("\n\n"):
+        if block.startswith("# "):
+            result.append(f"<h1>{inline(block[2:])}</h1>")
+        elif block.startswith("## "):
+            result.append(f"<h2>{inline(block[3:])}</h2>")
+        elif all(line.startswith("- ") for line in block.splitlines()):
+            result.append("<ul>" + "".join(f"<li>{inline(line[2:])}</li>" for line in block.splitlines()) + "</ul>")
+        else:
+            result.append(f"<p>{inline(block)}</p>")
+    return "\n".join(result)
+
+
 def build(destination, release=None):
     copy = json.loads((SOURCE / "copy.json").read_text(encoding="utf-8"))
     template = (SOURCE / "index.html").read_text(encoding="utf-8")
@@ -47,7 +74,7 @@ def build(destination, release=None):
     for name in ("style.css", "app.js"):
         shutil.copyfile(SOURCE / name, destination / name)
     (destination / "assets").mkdir(exist_ok=True)
-    for name in ("logo.png", "brand-banner.webp"):
+    for name in ("logo.png",):
         shutil.copyfile(ROOT / "assets" / name, destination / "assets" / name)
     screenshot = SOURCE / "desktop-statistics.webp"
     if screenshot.is_file():
@@ -68,6 +95,11 @@ def build(destination, release=None):
         folder = destination / "ru" if ru else destination
         folder.mkdir(exist_ok=True)
         (folder / "index.html").write_text(page, encoding="utf-8")
+        values["privacyother"] = "../privacy.html" if ru else "./ru/privacy.html"
+        policy = policy_html((ROOT / ("PRIVACY.ru.md" if ru else "PRIVACY.md")).read_text(encoding="utf-8"))
+        privacy_template = (SOURCE / "privacy.html").read_text(encoding="utf-8")
+        privacy_page = re.sub(r"\{\{(\w+)\}\}", lambda m: policy if m[1] == "policy" else html.escape(values[m[1]], quote=True), privacy_template)
+        (folder / "privacy.html").write_text(privacy_page, encoding="utf-8")
     (destination / ".nojekyll").touch()
 
 
