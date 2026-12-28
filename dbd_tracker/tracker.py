@@ -29,7 +29,7 @@ from dbd_tracker.capture_rates import normalize_rates, interval as capture_inter
 from dbd_tracker.map_stats import canonical_map_id,map_label,map_choices
 from scripts.update_app import latest_release, validate_checkout
 
-VERSION = "0.9.36"
+VERSION = "0.9.37"
 FROZEN = bool(getattr(sys, "frozen", False))
 # Bundled assets are in PyInstaller's _internal directory, not beside the exe.
 ROOT = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parents[1]
@@ -511,7 +511,7 @@ def validate_settings(cfg, home=None):
     out["service_account_file"] = key
     return out
 
-def settings_dialog(parent,cfg):
+def settings_dialog(parent,cfg,transfer=None):
     import tkinter as tk
     from tkinter import ttk,filedialog,messagebox
     L=lambda text:translate(language_of(cfg),text)
@@ -555,6 +555,17 @@ def settings_dialog(parent,cfg):
     map_tracking=tk.BooleanVar(master=win,value=cfg.get("map_tracking_enabled",True))
     ttk.Checkbutton(frame,text="Распознавать карты для статистики" if language_of(cfg)=="ru" else "Detect maps for statistics",variable=map_tracking).grid(row=14,column=0,columnspan=2,sticky="w",pady=3)
     answer=[]
+    if transfer is not None:
+        data_page=ttk.Frame(notebook,padding=18)
+        ru=language_of(cfg)=="ru"
+        notebook.add(data_page,text="Данные" if ru else "Data")
+        ttk.Label(data_page,text="Перенос данных" if ru else "Data transfer",style="Heading.TLabel").pack(anchor="w",pady=(0,8))
+        ttk.Label(data_page,text="Сохрани историю и выбранные настройки в ZIP или импортируй архив с другого компьютера." if ru else "Export history and selected preferences to a ZIP, or import an archive from another computer.",wraplength=420,style="Muted.TLabel").pack(anchor="w",pady=(0,16))
+        def transfer_data():
+            outcome=transfer(win)
+            if outcome is not None:
+                answer.append(outcome);win.destroy()
+        ttk.Button(data_page,text="Экспорт и импорт…" if ru else "Export and import…",command=transfer_data,style="Accent.TButton").pack(anchor="w")
     def commit(event=None):
         try:
             result=validate_settings({**cfg,"my_nickname":nickname.get(),"spreadsheet_id":sheet.get(),"service_account_file":key.get(),"language":"ru" if lang.get()=="Русский" else "en","auto_check_updates":auto_update.get(),"auto_sync_google":auto_sync.get(),"timeline_enabled":timeline_enabled.get(),"map_tracking_enabled":map_tracking.get(),"capture_fps":rates.values()})
@@ -2266,6 +2277,7 @@ class Store:
         q=text_key(query)
         with closing(sqlite3.connect(self.path)) as db, db:
             matches=[MatchData(*r) for r in db.execute(f"SELECT {MATCH_COLUMNS} FROM matches ORDER BY id DESC")]
+            matches.sort(key=lambda m:(safe_date_order(m.date),m.id),reverse=True)
             if role:matches=[m for m in matches if m.role==role]
             if not q:return matches
             terms=collections.defaultdict(list)
@@ -3182,11 +3194,22 @@ def run_gui(cfg, store, *, preview_driver=None):
             return
         busy.set()
         old_language=language_of(cfg);try_demo=False
+        imported=[]
+        def transfer(parent):
+            from dbd_tracker.data_archive_view import open_transfer
+            result=open_transfer(parent,store,cfg,CONFIG,DATA,language_of(cfg))
+            if result is None:return None
+            updated,groups=result;imported.extend(groups)
+            if "layout" in groups:
+                overlay.settings=type(overlay.settings).load(overlay.path);overlay.finish_match()
+                timers.settings=type(timers.settings).load(timers.path);timers.finish_match()
+                streamers.settings=type(streamers.settings).load(streamers.path);streamers.finish_match()
+            return updated
         try:
             if wizard:
                 from dbd_tracker.setup_wizard import open_setup
                 changed,try_demo=open_setup(root,cfg,validate_settings,save_config)
-            else:changed=settings_dialog(root,cfg)
+            else:changed=settings_dialog(root,cfg,transfer)
             if changed:
                 cfg.clear();cfg.update(changed)
                 if not cfg.get("map_tracking_enabled",True):phases.map_visit.reset()
@@ -3198,7 +3221,7 @@ def run_gui(cfg, store, *, preview_driver=None):
                 status.set(L("Настройки сохранены. Можно продолжать играть."))
         finally:
             busy.clear()
-        if old_language!=language_of(cfg):
+        if old_language!=language_of(cfg) or imported:
             if stats_window is not None and stats_window.winfo_exists():stats_window.destroy()
             if heatmap_window is not None and heatmap_window.winfo_exists():heatmap_window.destroy()
             if map_stats_window is not None and map_stats_window.winfo_exists():map_stats_window.destroy()
@@ -3218,7 +3241,7 @@ def run_gui(cfg, store, *, preview_driver=None):
             players_window=graph_window=perk_window=characters_window=overview_window=history_window=None
             overlay_page=live_timeline_window=timeline_page=None
             open_overview_page()
-            if cfg.get("auto_sync_google",False):manual_sync()
+            if cfg.get("auto_sync_google",False) and not imported:manual_sync()
             else:
                 try:store.export(DATA,language_of(cfg))
                 except (OSError,sqlite3.Error) as exc:status.set(L("CSV не обновлён: ")+str(exc))

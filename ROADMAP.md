@@ -8,7 +8,7 @@ The current focus is a reliable public beta and a well-tested 1.0 release, not a
 
 - [ ] Test clean installation, updates and recovery on different Windows 10/11 PCs, including two-monitor setups.
 - [ ] Validate scoreboard recognition against independently collected, redacted gameplay captures: different resolutions, HUD scales, UI languages, lighting, perks and outcomes.
-- [ ] Add local automatic backups, verification and a guided restore flow without overwriting history inadvertently.
+- [ ] Add scheduled local backups and retention; manual ZIP transfer and pre-import backups are available.
 - [ ] Add a shareable, anonymized diagnostic report and convenient in-app help and feedback links.
 - [ ] Audit Git history for credentials/private data and review resolved dependency licenses and security risks.
 - [ ] Obtain written clarification from Behaviour Interactive on live modules and recognition references; keep live features separate from the post-match tracker.

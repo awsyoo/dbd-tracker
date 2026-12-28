@@ -2,6 +2,10 @@
 
 Recent releases and future changes. The complete historical record is available in the [Russian changelog](CHANGELOG.md). New releases require matching version sections in both files.
 
+## 0.9.37
+
+- Added ZIP data transfer with selectable match history, timelines, player metadata, app preferences and overlay layout. Import previews contents, merges without overwriting existing matches, creates a local pre-import backup and excludes keys, tokens and images.
+
 ## 0.9.36
 
 - Refined the desktop interface with rounded buttons, navigation, text inputs and main statistics panels while retaining native keyboard controls and visible focus.

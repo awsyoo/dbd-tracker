@@ -76,6 +76,10 @@ Example of the encounter summary (fictional data):
 | ExamplePlayer | 3 | Ally, opponent | 18.12.2026 20:15 | 24.12.2026 21:31 |
 | ExampleKiller | 2 | Opponent | 20.12.2026 18:42 | 23.12.2026 19:06 |
 
+## Data transfer
+
+Open **Settings → Data → Export and import**. Select match history, timelines, player metadata, preferences and overlay layout as needed, then save a ZIP. On another computer, choose Import ZIP, inspect the contents and confirm. Matches are merged by fingerprint without overwriting existing records. Included preferences replace corresponding local values. A ZIP backup is created in `data/backups` before import. Statistics are recalculated. Archives may contain selected nicknames and history but exclude tokens, keys, Google Sheets connections, screenshots, maps and recognition references. Only timelines linked to saved matches are included. Uncompressed data is limited to 128 MB.
+
 ## Perk recognition
 
 A built-in database of 10,227 multi-template similarity signatures covers all 339 catalog labels (327 unified names). Normalized glyph shape, position and fine contours help distinguish visually similar perks. No icon download or manual installation is required. After capture, review the four perk slots per participant. Type part of a perk name to filter the live list, then select with the mouse or arrow keys and Enter. Missing fields are highlighted in red and uncertain fields in amber; saving is never blocked. Renamed perks from Halloween, Hellraiser, Chucky and the historical Stranger Things removal are treated as a single identity with both names displayed, e.g. Will to Live (Decisive Strike). Old and new names are searchable, and historical statistics are merged on export. Visually ambiguous unrelated perks may require manual selection; empty and unknown slots are distinct.

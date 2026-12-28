@@ -36,6 +36,8 @@ Try **Test match** without opening the game. It uses example data and never writ
 
 Escape rate, average kills, best streaks, map results, character performance, activity heatmap and play sessions are calculated locally. The app distinguishes unknown outcomes from losses. [User guide](docs/user-guide.md) · [Heatmap](docs/activity-heatmap.md) · [Encounter graph](docs/encounter-graph.md).
 
+[Export and import ZIP](docs/user-guide.md#data-transfer) to move your local history and selected preferences to another PC.
+
 ## Optional experimental tools
 
 [Clock maps](docs/map-overlay.md) · [HUD timers](docs/hook-timers.md) · [Twitch lobby lookup](docs/streamers.md) · [Match timeline](docs/timeline.md).

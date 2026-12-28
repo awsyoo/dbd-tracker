@@ -12,6 +12,8 @@ Optional live modules analyze visible game HUD or lobby images. Map identificati
 
 Match history resides in a local SQLite database and generated CSV exports, ordinarily under %LOCALAPPDATA%/DBDTracker (older portable installations may use their own folder). Local files are not encrypted by the tracker. Protect your Windows account and backups.
 
+A user-initiated ZIP transfer may contain saved nicknames, match data, linked timelines, local player labels, Twitch candidates and selected preferences. The archive is not encrypted. It excludes authentication tokens, API keys, Google Sheets connection details and images. Before import, a local ZIP backup is created in `data/backups`. Delete or protect these copies independently.
+
 ## Optional network services
 
 - GitHub: the app checks for new releases at startup by default, and retrieves updates when requested. Disable automatic update checks in Settings if desired. GitHub receives ordinary network request information such as IP address; match data is not sent for update checks.
