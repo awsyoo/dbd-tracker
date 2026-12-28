@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 EN = {
+    "Уведомления": "Notifications",
     "Загрузка установщика обновления...": "Downloading the update installer...",
     "Игровые сессии":"Play sessions",
     "Против убийц":"Against killers",

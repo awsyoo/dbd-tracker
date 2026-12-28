@@ -14,6 +14,8 @@ Match history resides in a local SQLite database and generated CSV exports, ordi
 
 A user-initiated ZIP transfer may contain saved nicknames, match data, linked timelines, local player labels, Twitch candidates and selected preferences. The archive is not encrypted. It excludes authentication tokens, API keys, Google Sheets connection details and images. Before import, a local ZIP backup is created in `data/backups`. Delete or protect these copies independently.
 
+The local notification history retains up to 200 operation events, timestamps, read status, repeat counts and limited numeric/version metadata. It excludes raw error messages, names, paths and credentials, is not uploaded or included in ZIP transfer, and can be cleared in Notifications.
+
 ## Optional network services
 
 - GitHub: the app checks for new releases at startup by default, and retrieves updates when requested. Disable automatic update checks in Settings if desired. GitHub receives ordinary network request information such as IP address; match data is not sent for update checks.

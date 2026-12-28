@@ -29,7 +29,7 @@ from dbd_tracker.capture_rates import normalize_rates, interval as capture_inter
 from dbd_tracker.map_stats import canonical_map_id,map_label,map_choices
 from scripts.update_app import latest_release, validate_checkout
 
-VERSION = "0.9.37"
+VERSION = "0.9.38"
 FROZEN = bool(getattr(sys, "frozen", False))
 # Bundled assets are in PyInstaller's _internal directory, not beside the exe.
 ROOT = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parents[1]
@@ -3089,6 +3089,28 @@ def run_gui(cfg, store, *, preview_driver=None):
     root._nav_logo=ImageTk.PhotoImage(Image.open(ROOT/"assets"/"logo.png").resize((32,32),Image.Resampling.LANCZOS),master=root)
     workspace=Workspace(root,L,root._nav_logo,VERSION,status,ref_status,lambda:not busy.is_set() and root.grab_current() is None)
     root._workspace=workspace
+    from dbd_tracker.notifications import Notifications
+    notices=Notifications(None if preview_driver is not None else DATA/"notifications.json")
+    notification_page=None
+    def notice_changed():
+        workspace.set_notification_count(notices.unread)
+        if notification_page is not None and notification_page.winfo_exists():
+            notification_page.refresh_notifications()
+    def notify(code,**params):
+        try:changed=notices.post(code,**params)
+        except ValueError:return
+        if changed:notice_changed()
+    def open_notification_page():
+        nonlocal notification_page
+        if busy.is_set() or root.grab_current() is not None:return
+        if notification_page is None or not notification_page.winfo_exists():
+            from dbd_tracker.notification_view import open_notifications
+            notification_page=open_notifications(workspace.content,notices,lambda:language_of(cfg),
+                    notice_changed,lambda:check_updates(True),lambda:not busy.is_set())
+        notification_page.refresh_notifications()
+        workspace.show("notifications",notification_page)
+    workspace.install_notifications(open_notification_page)
+    notice_changed()
     from dbd_tracker.map_overlay import OverlayController
     from dbd_tracker.overlay_view import open_overlay
     from dbd_tracker.hook_timers import TimerController
@@ -3188,7 +3210,7 @@ def run_gui(cfg, store, *, preview_driver=None):
     def edit_settings(wizard=False):
         nonlocal reader,stats_window,heatmap_window,map_stats_window,sessions_window,matchups_window,diagnostics_window
         nonlocal players_window,graph_window,perk_window,characters_window,overview_window,history_window
-        nonlocal overlay_page,live_timeline_window,timeline_page
+        nonlocal overlay_page,live_timeline_window,timeline_page,notification_page
         if busy.is_set():
             messagebox.showinfo("DBD Tracker",L("Дождись завершения текущей операции."),parent=root)
             return
@@ -3197,7 +3219,7 @@ def run_gui(cfg, store, *, preview_driver=None):
         imported=[]
         def transfer(parent):
             from dbd_tracker.data_archive_view import open_transfer
-            result=open_transfer(parent,store,cfg,CONFIG,DATA,language_of(cfg))
+            result=open_transfer(parent,store,cfg,CONFIG,DATA,language_of(cfg),notify)
             if result is None:return None
             updated,groups=result;imported.extend(groups)
             if "layout" in groups:
@@ -3219,9 +3241,12 @@ def run_gui(cfg, store, *, preview_driver=None):
                 workspace.relocalize()
                 ref_status.set(ref_text())
                 status.set(L("Настройки сохранены. Можно продолжать играть."))
+                if not imported:notify("settings_saved")
         finally:
             busy.clear()
         if old_language!=language_of(cfg) or imported:
+            if notification_page is not None and notification_page.winfo_exists():notification_page.destroy()
+            notification_page=None
             if stats_window is not None and stats_window.winfo_exists():stats_window.destroy()
             if heatmap_window is not None and heatmap_window.winfo_exists():heatmap_window.destroy()
             if map_stats_window is not None and map_stats_window.winfo_exists():map_stats_window.destroy()
@@ -3244,7 +3269,7 @@ def run_gui(cfg, store, *, preview_driver=None):
             if cfg.get("auto_sync_google",False) and not imported:manual_sync()
             else:
                 try:store.export(DATA,language_of(cfg))
-                except (OSError,sqlite3.Error) as exc:status.set(L("CSV не обновлён: ")+str(exc))
+                except (OSError,sqlite3.Error) as exc:status.set(L("CSV не обновлён: ")+str(exc));notify("csv_error")
         if try_demo:open_demo()
     def reference_import():
         nonlocal reader
@@ -3262,8 +3287,9 @@ def run_gui(cfg, store, *, preview_driver=None):
             reader=None
             status.set(L("Эталонов перков: {count}; добавлено вариантов: {added}. Не сопоставлено файлов: {unmapped}.").format(count=refs.count(),added=added,unmapped=unmapped))
             ref_status.set(L("Эталонов перков: {count}").format(count=refs.count()))
+            notify("references_saved")
         except Exception as exc:
-            status.set(L("Ошибка импорта эталонов: ")+L(str(exc)))
+            status.set(L("Ошибка импорта эталонов: ")+L(str(exc)));notify("references_error")
         finally:
             busy.clear()
     def beep(success):
@@ -3348,11 +3374,12 @@ def run_gui(cfg, store, *, preview_driver=None):
             busy.clear()
             if parent.winfo_exists():parent.lift()
         def saved():
+            notify("match_edited")
             try:
                 store.export(DATA,language_of(cfg))
                 status.set(L("Изменения сохранены локально."))
             except (OSError,sqlite3.Error) as exc:
-                status.set(L("CSV не обновлён: ")+str(exc))
+                status.set(L("CSV не обновлён: ")+str(exc));notify("csv_error")
             finally:
                 closed()
                 refresh_personal_stats();refresh_players();refresh_perk_analysis();refresh_characters();refresh_overview();refresh_history()
@@ -3439,8 +3466,10 @@ def run_gui(cfg, store, *, preview_driver=None):
         try:
             store.export(DATA,language_of(cfg))
             msg=L(sync_google(store,cfg))
+            events.put(("notice","sync_success" if cfg.get("spreadsheet_id") else "sync_unconfigured"))
             events.put(("complete",prefix+msg,True))
         except Exception as exc:
+            events.put(("notice","sync_error"))
             events.put(("complete",prefix+L("Синхронизация не удалась. Данные в SQLite сохранены; повтори позже. ")+L(str(exc))[:300],False))
     def manual_sync():
         if not busy.is_set():
@@ -3470,7 +3499,7 @@ def run_gui(cfg, store, *, preview_driver=None):
         threading.Thread(target=worker,daemon=True).start()
     def offer_update():
         nonlocal update_tag,pending_update
-        if pending_update is None or busy.is_set():
+        if pending_update is None or busy.is_set() or root.grab_current() is not None:
             return False
         if root.state()=="iconic":
             return False
@@ -3501,9 +3530,12 @@ def run_gui(cfg, store, *, preview_driver=None):
             if not downloading:busy.clear()
         return False
     def save_worker(rows, learning=(), timeline_id=None, played_at=None,map_id=""):
+        saved=False
         try:
             rows,own=normalize_submission(rows,cfg["my_nickname"])
             added=store.add(rows,cfg["my_nickname"],timeline_id,played_at=played_at,map_id=map_id)
+            saved=True
+            events.put(("notice","match_saved" if added else "match_duplicate"))
             try:store.remember_twitch(streamers.recent_candidates())
             except (sqlite3.Error,ValueError):pass  # Optional metadata never blocks a match.
             named=sum(r.status=="player" for r in rows)
@@ -3515,7 +3547,7 @@ def run_gui(cfg, store, *, preview_driver=None):
             learning_warning=""
             if learned:
                 try:refs.save()
-                except OSError:learning_warning=L(" Эталоны не удалось сохранить локально. ")
+                except OSError:learning_warning=L(" Эталоны не удалось сохранить локально. ");events.put(("notice","references_error"))
             prefix=L("Матч сохранён: участников {participants}, ников {named}. ").format(participants=participants,named=named) if added else L("Этот матч уже сохранён; итог обновлён при наличии новых данных. ")
             if own.role=="unknown":prefix+=L("Своя роль не определена. ")
             prefix+=L("Перков определено: {count}/20. ").format(count=sum(v is not None for r in rows for v in r.perks))+learning_warning
@@ -3526,8 +3558,10 @@ def run_gui(cfg, store, *, preview_driver=None):
                     store.export(DATA,language_of(cfg))
                     events.put(("complete",prefix+L("Данные сохранены локально."),True))
                 except Exception as exc:
+                    events.put(("notice","csv_error"))
                     events.put(("complete",prefix+L("CSV не обновлён: ")+str(exc),False))
         except Exception as exc:
+            events.put(("notice","post_save_error" if saved else "match_error"))
             events.put(("complete",L("Ошибка сохранения: ")+L(str(exc)),False))
     def start_save(rows,learning=(),timeline_id=None,map_id=""):
         status.set(L("Сохранение..."))
@@ -3760,6 +3794,7 @@ def run_gui(cfg, store, *, preview_driver=None):
                 try:
                     store.edit_match(history["id"],out,cfg["my_nickname"],map_id=map_options.get(map_var.get(),""))
                 except (ValueError,sqlite3.Error) as exc:
+                    notify("history_error")
                     messagebox.showerror("DBD Tracker",L(str(exc)),parent=win)
                     return "break"
                 win.destroy()
@@ -3886,7 +3921,7 @@ def run_gui(cfg, store, *, preview_driver=None):
         def updated(mid,notice):
             # History mutations are local; CSVs remain a derived export.
             try:store.export(DATA,language_of(cfg))
-            except (OSError,sqlite3.Error) as exc:notice+=" "+L("CSV не обновлён: ")+str(exc)
+            except (OSError,sqlite3.Error) as exc:notice+=" "+L("CSV не обновлён: ")+str(exc);notify("csv_error")
             refresh(preferred=mid)
             refresh_personal_stats();refresh_players();refresh_perk_analysis();refresh_characters();refresh_overview();refresh_history()
             message.set(notice)
@@ -3902,8 +3937,10 @@ def run_gui(cfg, store, *, preview_driver=None):
             try:
                 if not messagebox.askyesno(L("Удалить матч"),L("Удалить матч №{id} и всех его участников из локальной истории? Это действие нельзя отменить. При следующей синхронизации Google Sheets запись также исчезнет, если история не пуста.").format(id=mid),parent=win):return
                 store.delete_match(mid)
+                notify("match_deleted")
                 updated(mid,L("Матч удалён из локальной истории."))
             except (ValueError,sqlite3.Error) as exc:
+                notify("history_error")
                 messagebox.showerror("DBD Tracker",L(str(exc)),parent=win)
             finally:
                 busy.clear()
@@ -3987,11 +4024,13 @@ def run_gui(cfg, store, *, preview_driver=None):
             events.put(("recognized",reader.review_image,rows))
             reader.review_image=None
         except Exception as exc:
+            events.put(("notice","recognition_error"))
             events.put(("complete",L("Ошибка распознавания: ")+L(str(exc)),False))
         finally:captures.monitor.scan("scoreboard",(time.perf_counter()-started)*1000)
     def hotkey_loop():
         u=ctypes.windll.user32
         if not u.RegisterHotKey(None,1,0x4000,0x78): # MOD_NOREPEAT, VK_F9
+            events.put(("notice","f9_error"))
             events.put(("complete",L("Не удалось зарегистрировать F9. Возможно, клавиша уже занята."),False))
             return
         overlay_key=bool(u.RegisterHotKey(None,2,0x4000,0x79)) # F10
@@ -4014,7 +4053,7 @@ def run_gui(cfg, store, *, preview_driver=None):
             image=capture_game()
             captures.monitor.capture("scoreboard",True,(time.perf_counter()-started)*1000)
             events.put(("image",image))
-        except Exception as exc:events.put(("complete",L(str(exc)),False))
+        except Exception as exc:events.put(("notice","capture_error"));events.put(("complete",L(str(exc)),False))
     capture_map=""
     capture_at=None
     def pump():
@@ -4035,7 +4074,7 @@ def run_gui(cfg, store, *, preview_driver=None):
                 elif e[0]=="overlay_toggle":
                     overlay.toggle_visibility();timers.toggle_visibility();streamers.toggle_visibility()
                 elif e[0]=="overlay_key_error":
-                    status.set(L("F10 недоступна: клавиша занята."))
+                    status.set(L("F10 недоступна: клавиша занята."));notify("f10_error")
                 elif e[0]=="image":
                     status.set(L("Распознавание... Можно выйти из итоговой таблицы."))
                     threading.Thread(target=recognize,args=(e[1],),daemon=True).start()
@@ -4046,19 +4085,28 @@ def run_gui(cfg, store, *, preview_driver=None):
                         try:timeline_id=timeline.freeze(capture_at)
                         except sqlite3.Error as exc:timeline.error=str(exc)[:160]
                     review(e[1],rows,timeline_id=timeline_id,map_id=capture_map)
+                elif e[0]=="notice":
+                    notify(e[1])
                 elif e[0]=="update":
                     update_checking=False
                     _,tag,error,manual=e
-                    if error and manual:status.set(L("Обновление не удалось: ")+error[:220])
-                    elif tag:pending_update=tag
-                    elif manual:status.set(L("Установлена последняя версия."))
+                    if error:
+                        notify("update_error")
+                        if manual:status.set(L("Обновление не удалось: ")+error[:220])
+                    elif tag:
+                        version=tag.tag if FROZEN else tag
+                        notify("update_available",version=version)
+                        if manual:pending_update=tag
+                    elif manual:
+                        notify("update_current");status.set(L("Установлена последняя версия."))
                 elif e[0]=="installer_ready":
                     update_tag=e[1]
+                    notify("update_ready")
                     stop.set();root.quit()
                     return
                 elif e[0]=="installer_error":
                     busy.clear()
-                    status.set(L("Обновление не удалось: ")+e[1][:220])
+                    status.set(L("Обновление не удалось: ")+e[1][:220]);notify("update_error")
                 elif e[0]=="complete":
                     finish(e[1],e[2])
                     if not e[2]:
@@ -4074,7 +4122,8 @@ def run_gui(cfg, store, *, preview_driver=None):
         finally:
             shutdown_gui(root,stop,(overlay,timers,streamers,timeline,phases,captures))
         return None
-    store.export(DATA,language_of(cfg))
+    try:store.export(DATA,language_of(cfg))
+    except (OSError,sqlite3.Error) as exc:status.set(L("CSV не обновлён: ")+str(exc));notify("csv_error")
     hotkey_worker=threading.Thread(target=hotkey_loop,daemon=True,name="dbd-hotkeys")
     hotkey_worker.start()
     root.after(100,pump)

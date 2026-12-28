@@ -10,7 +10,7 @@ from dbd_tracker import desktop_theme as theme
 from dbd_tracker import data_archive as archive
 
 
-def open_transfer(parent, store, cfg, config_path, data_dir, language):
+def open_transfer(parent, store, cfg, config_path, data_dir, language, notify=lambda *_args, **_kwargs:None):
     tr=lambda ru,en:ru if language=="ru" else en
     names={
         "history": (tr("История матчей","Match history"),tr("Участники, результаты, карты, перки и билды","Participants, results, maps, perks and builds")),
@@ -57,8 +57,9 @@ def open_transfer(parent, store, cfg, config_path, data_dir, language):
             selected=[k for k,v in variables.items() if v.get()]
             window.configure(cursor="watch");window.update_idletasks()
             archive.write_archive(path,archive.snapshot(store.path,selected,cfg,folder))
+            notify("export_success")
             messagebox.showinfo("DBD Tracker",tr("Архив сохранён.","Archive saved."),parent=window)
-        except (OSError,ValueError,sqlite3.Error,zipfile.BadZipFile,RuntimeError,OverflowError) as exc:error(exc)
+        except (OSError,ValueError,sqlite3.Error,zipfile.BadZipFile,RuntimeError,OverflowError) as exc:notify("export_error");error(exc)
         finally:window.configure(cursor="")
     export_button=ttk.Button(export,text=tr("Экспортировать ZIP","Export ZIP"),style="Accent.TButton",command=export_file)
     export_button.pack(anchor="e",pady=(12,0))
@@ -81,7 +82,7 @@ def open_transfer(parent, store, cfg, config_path, data_dir, language):
             tables=data["tables"]
             details=[f"{names[k][0]}"+(f": {len(tables['matches'])}" if k=="history" else f": {len(tables['timeline_sessions'])}" if k=="timeline" else "") for k in names if k in data["groups"]]
             summary.set("\n".join(details));state["data"]=data;apply.configure(state="normal")
-        except (OSError,ValueError,sqlite3.Error,zipfile.BadZipFile,RuntimeError,OverflowError) as exc:error(exc)
+        except (OSError,ValueError,sqlite3.Error,zipfile.BadZipFile,RuntimeError,OverflowError) as exc:notify("import_error");error(exc)
         finally:window.configure(cursor="")
     ttk.Button(import_tab,text=tr("Выбрать ZIP","Choose ZIP"),command=choose).pack(anchor="w",pady=(0,12))
     def do_import():
@@ -95,10 +96,11 @@ def open_transfer(parent, store, cfg, config_path, data_dir, language):
             name=backup/("before-import-"+datetime.now().strftime("%Y%m%d-%H%M%S-%f")+".zip")
             archive.write_archive(name,archive.snapshot(store.path,(*archive.GROUPS,"settings","layout"),cfg,folder))
             counts,updated=archive.apply_archive(store.path,data,cfg,config_path,folder)
+            notify("import_success",**counts)
             messagebox.showinfo("DBD Tracker",tr("Импорт завершён.\nДобавлено матчей: {added}\nУже существовали: {duplicates}\nДобавлено хронологий: {timelines}",
                                                  "Import complete.\nMatches added: {added}\nAlready present: {duplicates}\nTimelines added: {timelines}").format(**counts),parent=window)
             result.append((updated,data["groups"]));window.destroy()
-        except (OSError,ValueError,sqlite3.Error,zipfile.BadZipFile,RuntimeError,OverflowError) as exc:error(exc)
+        except (OSError,ValueError,sqlite3.Error,zipfile.BadZipFile,RuntimeError,OverflowError) as exc:notify("import_error");error(exc)
         finally:
             if window.winfo_exists():window.configure(cursor="")
     apply=ttk.Button(import_tab,text=tr("Импортировать","Import"),style="Accent.TButton",command=do_import,state="disabled")

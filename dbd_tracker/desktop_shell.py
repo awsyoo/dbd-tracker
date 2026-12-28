@@ -68,6 +68,9 @@ def navigation_icon(key,color,master):
     elif key=="streamers":
         line([(2,4),(16,4),(16,13),(11,13),(8,16),(8,13),(2,13),(2,4)])
         line([(6,7),(6,10)]);line([(12,7),(12,10)])
+    elif key=="notifications":
+        line([(3,13),(5,10),(5,7),(6,4),(9,3),(12,4),(13,7),(13,10),(15,13),(3,13)])
+        line([(7,15),(9,16),(11,15)]);line([(9,1.8),(9,3)])
     elif key=="demo":
         line([(5,3),(14.5,9),(5,15),(5,3)])
     else:
@@ -103,7 +106,8 @@ class Workspace:
         self.version.pack(side="bottom",anchor="w",padx=10,pady=(12,1))
         separator=tk.Frame(self.frame,bg=theme.LINE,width=1);separator.pack(side="left",fill="y")
         main=ttk.Frame(self.frame);main.pack(side="left",fill="both",expand=True)
-        header=ttk.Frame(main,padding=(20,10));header.pack(fill="x")
+        header=ttk.Frame(main,padding=(20,10));header.pack(fill="x");self.header=header
+        self.notification_button=None;self.notification_count=0
         self.command_button=ttk.Button(header,text=L("Команды")+"   Ctrl+K",style="Toolbar.TButton",command=self.open_palette)
         self.command_button.pack(side="right")
         self.shortcut=ttk.Label(header,text="F9  ·  "+L("Запись матча"),style="Muted.TLabel")
@@ -118,6 +122,22 @@ class Workspace:
         self.content=ttk.Frame(main);self.content.pack(fill="both",expand=True)
         root.bind("<Control-k>",lambda _:self.open_palette(),add="+")
         root.bind("<Control-K>",lambda _:self.open_palette(),add="+")
+
+    def install_notifications(self,action):
+        self.notification_icons=(navigation_icon("notifications",theme.MUTED,self.root),
+                                 navigation_icon("notifications",theme.MISSING_TEXT,self.root))
+        self.notification_button=ttk.Button(self.header,compound="left",style="Toolbar.TButton",
+                                            command=lambda:self.run_shortcut(action))
+        self.notification_button.pack(side="right",padx=(0,8))
+        self.set_notification_count(self.notification_count)
+        self.add_tool("notifications","Уведомления",action,("notifications","inbox","ошибки","обновления"),visible=False)
+
+    def set_notification_count(self,count):
+        self.notification_count=count
+        if self.notification_button is not None:
+            suffix=("  "+("99+" if count>99 else str(count))) if count else ""
+            self.notification_button.configure(text=self.L("Уведомления")+suffix,
+                    image=self.notification_icons[int(count>0)])
 
     def add_nav(self,key,title,action,aliases=(),shortcut=""):
         self.icons[key]=(navigation_icon(key,theme.MUTED,self.root),navigation_icon(key,"#F1B6BB",self.root))
@@ -164,6 +184,7 @@ class Workspace:
         for b,title in self.nav.values():b.configure(text=self.L(title))
         self.command_button.configure(text=self.L("Команды")+"   Ctrl+K")
         self.shortcut.configure(text="F9  ·  "+self.L("Запись матча"))
+        self.set_notification_count(self.notification_count)
 
     def open_palette(self):
         if self.palette is not None and self.palette.winfo_exists():

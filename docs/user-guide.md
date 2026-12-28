@@ -16,6 +16,10 @@ The installer is not code-signed. Windows may show an unknown-publisher warning;
 
 The first-run setup wizard offers language, nickname, balanced or lower-CPU capture profiles, and a demo match. Leave timeline recording off if you only want post-match statistics. Automatic map detection can be disabled independently of the timeline. Older matches retain an unknown map until edited.
 
+### Notifications
+
+Open **Notifications** (bell) in the top bar to see match saves, history edits, ZIP transfers, synchronization, settings, errors and updates. Filter unread items or errors and warnings, mark one or all as read, or clear the list. Automatic update checks do not interrupt work with a dialog; select an update notification and choose Check for updates to confirm installation. The last 200 notifications are retained locally. Repeated errors within a minute are grouped. Nicknames, paths and raw exception messages are not stored.
+
 ### Navigate the desktop app
 
 All core sections now share one window, and filters stay in place when switching between them. Open the searchable command menu with **Ctrl+K** (also available by mouse). **Ctrl+1–6** switch between Overview, My statistics, Match history, Players, Characters, and Perks & builds. **Ctrl+7** opens Overlays, **Ctrl+8** opens Live match log, and **Ctrl+9** opens Encounter graph. F9 records the scoreboard; the Test match and Settings buttons are in the sidebar. Exports, optional Google Sheets sync and updates are available from the command menu.

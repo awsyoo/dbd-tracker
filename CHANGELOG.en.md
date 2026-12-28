@@ -2,6 +2,10 @@
 
 Recent releases and future changes. The complete historical record is available in the [Russian changelog](CHANGELOG.md). New releases require matching version sections in both files.
 
+## 0.9.38
+
+- Added a notification center in the top bar with unread count, filters and clear/read controls for match saves, transfer, synchronization, settings and updates. Automatic update checks notify without a popup; installation is initiated on request. Local history coalesces repeated errors.
+
 ## 0.9.37
 
 - Added ZIP data transfer with selectable match history, timelines, player metadata, app preferences and overlay layout. Import previews contents, merges without overwriting existing matches, creates a local pre-import backup and excludes keys, tokens and images.
