@@ -28,6 +28,9 @@ class InstallerTests(unittest.TestCase):
             self.assertTrue((tracker.ROOT/"assets"/name).is_file())
             self.assertNotIn("/",name)
 
+        for name in build_installer.RELEASE_NOTES:
+            self.assertTrue((tracker.ROOT/name).is_file())
+
     def test_frozen_install_never_uses_executable_folder_as_data_home(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d)/"program"

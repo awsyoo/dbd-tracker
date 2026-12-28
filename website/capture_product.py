@@ -57,6 +57,18 @@ def main(output):
             if frame.getbbox() is None or max(a - b for b, a in frame.convert("RGB").getextrema()) < 50:
                 raise RuntimeError("Desktop screenshot appears blank")
             frame.convert("RGB").save(output / "desktop-statistics.webp", quality=92)
+            root._workspace.changelog_button.invoke()
+            root.update()
+            if root._workspace.active != "changelog":
+                raise RuntimeError("Changelog did not open")
+            for name, w, h in (("desktop-changelog", 1150, 740), ("desktop-changelog-compact", 1000, 630)):
+                root.geometry(f"{min(w, root.winfo_screenwidth()-40)}x{min(h, root.winfo_screenheight()-60)}+10+10")
+                root.update()
+                time.sleep(.2)
+                root.update()
+                x, y = root.winfo_rootx(), root.winfo_rooty()
+                frame = ImageGrab.grab(bbox=(x, y, x + root.winfo_width(), y + root.winfo_height()))
+                frame.convert("RGB").save(output / (name + ".webp"), quality=92)
         cfg = {**tracker.DEFAULT_CONFIG, "my_nickname": "DemoPlayer", "language": "en",
                "auto_check_updates": False, "map_tracking_enabled": False}
         tracker.run_gui(cfg, store, preview_driver=driver)

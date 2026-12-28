@@ -18,6 +18,9 @@ ASSETS = ("catalog.json", "characters.json", "counter-digit-templates.json", "hu
           "perk-names.ru.json", "perk-signatures.tsv", "timeline-hud-features.json")
 
 
+RELEASE_NOTES = ("CHANGELOG.md", "CHANGELOG.en.md")
+
+
 def app_version():
     tree = ast.parse((ROOT / "dbd_tracker/tracker.py").read_text(encoding="utf-8"))
     value = next(ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign)
@@ -78,6 +81,8 @@ def build():
         raise SystemExit("Install Inno Setup 6 or set ISCC to its ISCC.exe path.")
     version = app_version()
     asset_args = []
+    for name in RELEASE_NOTES:
+        asset_args.extend(("--add-data", f"{ROOT / name}:."))
     for name in ASSETS:
         asset_args.extend(("--add-data", f"{ROOT / 'assets' / name}:assets"))
     subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean",

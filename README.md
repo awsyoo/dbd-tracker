@@ -30,6 +30,8 @@ Windows 10/11 (64-bit). No Python, Git or Google Sheets setup required.
 
 Character and perk names, translations and aliases update independently of application releases ([catalog updates](docs/user-guide.md#catalog-updates)).
 
+Use the release-notes icon in the top bar to read changes after updates, even offline.
+
 Try **Test match** without opening the game. It uses example data and never writes to your history.
 
 **Public beta:** recognition is best-effort and may require correction. The installer is unsigned; download only from official Releases. [Installation, upgrades and migration](docs/windows-installer.md).

@@ -2,6 +2,14 @@
 
 Recent releases and future changes. The complete historical record is available in the [Russian changelog](CHANGELOG.md). New releases require matching version sections in both files.
 
+## 0.9.40
+
+### Release history inside the app
+
+- A dedicated top-bar icon opens a searchable history of versions and release notes.
+- A red dot marks unread changes after an update and disappears when you open the history. No interrupting popups.
+- Notes are available offline in the interface language when translated, with a link to GitHub Releases.
+
 ## 0.9.39
 
 - Independent character and perk catalog updates: startup and six-hour checks, manual check in Settings, local fallback and notifications. New names take effect on the next launch without reinstalling. New visual perk references are not downloaded.

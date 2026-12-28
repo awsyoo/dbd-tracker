@@ -29,7 +29,7 @@ from dbd_tracker.capture_rates import normalize_rates, interval as capture_inter
 from dbd_tracker.map_stats import canonical_map_id,map_label,map_choices
 from scripts.update_app import latest_release, validate_checkout
 
-VERSION = "0.9.39"
+VERSION = "0.9.40"
 FROZEN = bool(getattr(sys, "frozen", False))
 # Bundled assets are in PyInstaller's _internal directory, not beside the exe.
 ROOT = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parents[1]
@@ -3140,6 +3140,20 @@ def run_gui(cfg, store, *, preview_driver=None):
         workspace.show("notifications",notification_page)
     workspace.install_notifications(open_notification_page)
     notice_changed()
+    from dbd_tracker.changelog import SeenRelease,load_release_notes
+    changelog_seen=SeenRelease(None if preview_driver is not None else DATA/"changelog-seen.txt")
+    changelog_page=None
+    def open_changelog_page():
+        nonlocal changelog_page
+        if busy.is_set() or root.grab_current() is not None:return
+        if changelog_page is None or not changelog_page.winfo_exists():
+            from dbd_tracker.changelog_view import ChangelogView
+            language=language_of(cfg)
+            changelog_page=ChangelogView(workspace.content,load_release_notes(ROOT,VERSION,language),VERSION,language)
+        workspace.show("changelog",changelog_page)
+        changelog_seen.mark_seen(VERSION)
+        workspace.set_changelog_unread(False)
+    workspace.install_changelog(open_changelog_page,changelog_seen.unread(VERSION))
     from dbd_tracker.map_overlay import OverlayController
     from dbd_tracker.overlay_view import open_overlay
     from dbd_tracker.hook_timers import TimerController
@@ -3239,7 +3253,7 @@ def run_gui(cfg, store, *, preview_driver=None):
     def edit_settings(wizard=False):
         nonlocal reader,stats_window,heatmap_window,map_stats_window,sessions_window,matchups_window,diagnostics_window
         nonlocal players_window,graph_window,perk_window,characters_window,overview_window,history_window
-        nonlocal overlay_page,live_timeline_window,timeline_page,notification_page
+        nonlocal overlay_page,live_timeline_window,timeline_page,notification_page,changelog_page
         if busy.is_set():
             messagebox.showinfo("DBD Tracker",L("Дождись завершения текущей операции."),parent=root)
             return
@@ -3276,6 +3290,8 @@ def run_gui(cfg, store, *, preview_driver=None):
         if old_language!=language_of(cfg) or imported:
             if notification_page is not None and notification_page.winfo_exists():notification_page.destroy()
             notification_page=None
+            if changelog_page is not None and changelog_page.winfo_exists():changelog_page.destroy()
+            changelog_page=None
             if stats_window is not None and stats_window.winfo_exists():stats_window.destroy()
             if heatmap_window is not None and heatmap_window.winfo_exists():heatmap_window.destroy()
             if map_stats_window is not None and map_stats_window.winfo_exists():map_stats_window.destroy()

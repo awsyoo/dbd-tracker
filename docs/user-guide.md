@@ -120,3 +120,8 @@ To report a bug, open an issue with the app version and steps to reproduce. Do n
 ## Catalog updates
 
 Open **Settings → Catalogs** to see the active game patch and catalog revision, check manually or turn off automatic checks. The app checks the official project catalog on GitHub at startup and every six hours. Updated character names, costume aliases, perk titles and translations are downloaded as data only, validated and used on the next normal launch. No installer or login is needed. Offline or invalid updates leave the existing catalog intact. New perk names can be selected manually; automatic icon recognition requires separate visual references. Match history and existing identifiers are retained.
+
+
+## Release history
+
+Open the release-notes icon in the top bar to read and search bundled release history. A red dot indicates an unread installed version. Older notes without English translations are labeled as Russian originals.

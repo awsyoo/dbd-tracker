@@ -448,8 +448,8 @@
     "Какие версии Windows поддерживаются?"
   ],
   "a6": [
-    "Windows 10 and 11, 64-bit. The app supports English and Russian, and provides updates through GitHub Releases. Character and perk names update separately, without reinstalling.",
-    "Windows 10 и 11, 64-разрядные. Приложение поддерживает русский и английский языки и обновляется через GitHub Releases. Названия персонажей и перков обновляются отдельно, без переустановки."
+    "Windows 10 and 11, 64-bit. The app supports English and Russian, and provides updates through GitHub Releases. Release notes are available inside the app, even offline. Character and perk names update separately, without reinstalling.",
+    "Windows 10 и 11, 64-разрядные. Приложение поддерживает русский и английский языки и обновляется через GitHub Releases. История изменений доступна в приложении даже без интернета. Названия персонажей и перков обновляются отдельно, без переустановки."
   ],
   "disclaimer": [
     "Unofficial community project. Not affiliated with Behaviour Interactive. Dead by Daylight belongs to its respective rights holders.",

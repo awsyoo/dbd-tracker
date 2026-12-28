@@ -35,7 +35,7 @@ def search_commands(commands,query):
     return [c for c in commands if matches(c)]
 
 
-def navigation_icon(key,color,master):
+def navigation_icon(key,color,master,*,unread=False):
     """Original, restrained 18px monochrome navigation glyphs."""
     scale=3
     im=Image.new("RGBA",(18*scale,18*scale))
@@ -71,12 +71,18 @@ def navigation_icon(key,color,master):
     elif key=="notifications":
         line([(3,13),(5,10),(5,7),(6,4),(9,3),(12,4),(13,7),(13,10),(15,13),(3,13)])
         line([(7,15),(9,16),(11,15)]);line([(9,1.8),(9,3)])
+    elif key=="changelog":
+        line([(4,2.5),(11,2.5),(14.5,6),(14.5,15.5),(4,15.5),(4,2.5)])
+        line([(11,2.5),(11,6),(14.5,6)]);line([(6.5,9),(12,9)]);line([(6.5,12),(11,12)])
     elif key=="demo":
         line([(5,3),(14.5,9),(5,15),(5,3)])
     else:
         ellipse((5,5,13,13));ellipse((7.5,7.5,10.5,10.5))
         for a,b in [((9,2.5),(9,5)),((9,13),(9,15.5)),((2.5,9),(5,9)),((13,9),(15.5,9)),
                     ((4.3,4.3),(6,6)),((12,12),(13.7,13.7)),((4.3,13.7),(6,12)),((12,6),(13.7,4.3))]:line([a,b])
+    if unread:
+        d.ellipse((36,0,53,17),fill=theme.BG)
+        d.ellipse((40,4,50,14),fill=theme.MISSING_TEXT)
     return ImageTk.PhotoImage(im.resize((18,18),Image.Resampling.LANCZOS),master=master)
 
 
@@ -108,6 +114,7 @@ class Workspace:
         main=ttk.Frame(self.frame);main.pack(side="left",fill="both",expand=True)
         header=ttk.Frame(main,padding=(20,10));header.pack(fill="x");self.header=header
         self.notification_button=None;self.notification_count=0
+        self.changelog_button=None;self.changelog_unread=False
         self.command_button=ttk.Button(header,text=L("Команды")+"   Ctrl+K",style="Toolbar.TButton",command=self.open_palette)
         self.command_button.pack(side="right")
         self.shortcut=ttk.Label(header,text="F9  ·  "+L("Запись матча"),style="Muted.TLabel")
@@ -138,6 +145,25 @@ class Workspace:
             suffix=("  "+("99+" if count>99 else str(count))) if count else ""
             self.notification_button.configure(text=self.L("Уведомления")+suffix,
                     image=self.notification_icons[int(count>0)])
+
+    def install_changelog(self,action,unread=False):
+        from dbd_tracker.journal_view import HoverTip
+        self.changelog_icons=(navigation_icon("changelog",theme.MUTED,self.root),
+                              navigation_icon("changelog",theme.MUTED,self.root,unread=True),
+                              navigation_icon("changelog",theme.MISSING_TEXT,self.root))
+        self.changelog_button=ttk.Button(self.header,compound="image",style="Toolbar.TButton",
+                                        takefocus=True,command=lambda:self.run_shortcut(action))
+        self.changelog_button.pack(side="right",padx=(0,8))
+        self.changelog_tip=HoverTip(self.changelog_button)
+        self.set_changelog_unread(unread)
+        self.add_tool("changelog","Что нового",action,("changelog","release notes","whats new","история изменений","версии"),visible=False)
+
+    def set_changelog_unread(self,unread):
+        self.changelog_unread=unread
+        if self.changelog_button is not None:
+            label=self.L("Что нового")
+            self.changelog_button.configure(text=label,image=self.changelog_icons[2 if self.active=="changelog" else int(unread)])
+            self.changelog_tip.text=label + (" · "+self.L("Доступны новые изменения") if unread else "")
 
     def add_nav(self,key,title,action,aliases=(),shortcut=""):
         self.icons[key]=(navigation_icon(key,theme.MUTED,self.root),navigation_icon(key,"#F1B6BB",self.root))
@@ -174,6 +200,7 @@ class Workspace:
             if p.winfo_exists() and active!=key:p.pack_forget()
         page.pack(fill="both",expand=True)
         self.active=key
+        self.set_changelog_unread(self.changelog_unread)
         for k,(b,title) in self.nav.items():
             active_nav=k==key or (key=="timeline" and k=="history") or (key in ("heatmap","map_stats","sessions","matchups") and k=="statistics")
             b.configure(style="NavActive.TButton" if active_nav else "Nav.TButton",image=self.icons[k][int(active_nav)])
@@ -185,6 +212,7 @@ class Workspace:
         self.command_button.configure(text=self.L("Команды")+"   Ctrl+K")
         self.shortcut.configure(text="F9  ·  "+self.L("Запись матча"))
         self.set_notification_count(self.notification_count)
+        self.set_changelog_unread(self.changelog_unread)
 
     def open_palette(self):
         if self.palette is not None and self.palette.winfo_exists():
