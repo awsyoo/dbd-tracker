@@ -10,7 +10,7 @@ Free and open source. Build your personal match history, discover recurring oppo
 [![MIT license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Latest release](https://img.shields.io/github/v/release/awsyoo/dbd-tracker)](https://github.com/awsyoo/dbd-tracker/releases/latest)
 
-**[Download for Windows](https://github.com/awsyoo/dbd-tracker/releases/latest)** · [Installation](#quick-start) · [Releases](https://github.com/awsyoo/dbd-tracker/releases) · [Русский](README.ru.md)
+**[Download for Windows](https://github.com/awsyoo/dbd-tracker/releases/latest)** · [Installation](#quick-start) · [Releases](https://github.com/awsyoo/dbd-tracker/releases) · [Community](https://github.com/awsyoo/dbd-tracker/discussions) · [Русский](README.ru.md)
 
 **One key after each match:** open MATCH SCOREBOARD → press F9 → review → save.
 

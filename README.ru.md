@@ -10,7 +10,7 @@
 [![Лицензия MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Последняя версия](https://img.shields.io/github/v/release/awsyoo/dbd-tracker)](https://github.com/awsyoo/dbd-tracker/releases/latest)
 
-**[Скачать для Windows](https://github.com/awsyoo/dbd-tracker/releases/latest)** · [Установка](#первый-запуск) · [Релизы](https://github.com/awsyoo/dbd-tracker/releases) · [English](README.md)
+**[Скачать для Windows](https://github.com/awsyoo/dbd-tracker/releases/latest)** · [Установка](#первый-запуск) · [Релизы](https://github.com/awsyoo/dbd-tracker/releases) · [Сообщество](https://github.com/awsyoo/dbd-tracker/discussions) · [English](README.md)
 
 **Одна клавиша после матча:** открой MATCH SCOREBOARD → нажми F9 → проверь → сохрани.
 
