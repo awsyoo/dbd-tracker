@@ -1,0 +1,36 @@
+name: Catalog compatibility
+
+on:
+  pull_request:
+    paths:
+      - 'assets/catalog.json'
+      - 'assets/catalog-source-state.json'
+      - 'scripts/catalog_sync.py'
+      - 'dbd_tracker/catalog_updates.py'
+      - '.github/workflows/catalog-validation.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate proposed catalog against the base branch
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          python - <<'PY'
+          import json, os, subprocess
+          from dbd_tracker.catalog_updates import read, validate
+          old=json.loads(subprocess.check_output(["git","show",os.environ["BASE_SHA"]+":assets/catalog.json"]))
+          validate(read("assets/catalog.json"),old)
+          PY
+          python -m unittest discover -s tests -p test_catalog_sync.py -v

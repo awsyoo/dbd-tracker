@@ -1,0 +1,2653 @@
+{
+  "characters": {
+    "ace-visconti": {
+      "aliases": "Ace Visconti",
+      "name": "Ace Visconti",
+      "role": "survivor",
+      "ru": "Эйс"
+    },
+    "ada-wong": {
+      "aliases": "Ada Wong",
+      "name": "Ada Wong",
+      "role": "survivor",
+      "ru": "Ада"
+    },
+    "adam-francis": {
+      "aliases": "Adam Francis",
+      "name": "Adam Francis",
+      "role": "survivor",
+      "ru": "Адам"
+    },
+    "alan-wake": {
+      "aliases": "Alan Wake",
+      "name": "Alan Wake",
+      "role": "survivor",
+      "ru": "Алан"
+    },
+    "ash-williams": {
+      "aliases": "Ashley J. Williams Ash Williams",
+      "name": "Ash Williams",
+      "role": "survivor",
+      "ru": "Эшли"
+    },
+    "aurora-stardotter": {
+      "aliases": "Aurora Stardotter",
+      "name": "Aurora Stardotter",
+      "role": "survivor",
+      "ru": "Аврора"
+    },
+    "bill-overbeck": {
+      "aliases": "William \"Bill\" Overbeck Bill Overbeck",
+      "name": "Bill Overbeck",
+      "role": "survivor",
+      "ru": "Уильям"
+    },
+    "cheryl-mason": {
+      "aliases": "Cheryl Mason",
+      "name": "Cheryl Mason",
+      "role": "survivor",
+      "ru": "Шерил"
+    },
+    "claudette-morel": {
+      "aliases": "Claudette Morel",
+      "name": "Claudette Morel",
+      "role": "survivor",
+      "ru": "Клодетт"
+    },
+    "david-king": {
+      "aliases": "David King",
+      "name": "David King",
+      "role": "survivor",
+      "ru": "Дэвид"
+    },
+    "david-tapp": {
+      "aliases": "Detective David Tapp David Tapp",
+      "name": "David Tapp",
+      "role": "survivor",
+      "ru": "Детектив"
+    },
+    "dustin-henderson": {
+      "aliases": "Dustin Henderson",
+      "name": "Dustin Henderson",
+      "role": "survivor",
+      "ru": "Дастин"
+    },
+    "dwight-fairfield": {
+      "aliases": "Dwight Fairfield",
+      "name": "Dwight Fairfield",
+      "role": "survivor",
+      "ru": "Дуайт"
+    },
+    "eleven": {
+      "aliases": "Eleven Jane Hopper",
+      "name": "Eleven",
+      "role": "survivor",
+      "ru": "Одиннадцать"
+    },
+    "ellen-ripley": {
+      "aliases": "Ellen Ripley",
+      "name": "Ellen Ripley",
+      "role": "survivor",
+      "ru": "Эллен"
+    },
+    "elodie-rakoto": {
+      "aliases": "Élodie Rakoto",
+      "name": "Élodie Rakoto",
+      "role": "survivor",
+      "ru": "Элоди"
+    },
+    "felix-richter": {
+      "aliases": "Felix Richter",
+      "name": "Felix Richter",
+      "role": "survivor",
+      "ru": "Феликс"
+    },
+    "feng-min": {
+      "aliases": "Feng Min 凤敏 (Chinese)",
+      "name": "Feng Min",
+      "role": "survivor",
+      "ru": "Фенг"
+    },
+    "gabriel-soma": {
+      "aliases": "Gabriel Soma",
+      "name": "Gabriel Soma",
+      "role": "survivor",
+      "ru": "Габриэль"
+    },
+    "haddie-kaur": {
+      "aliases": "Haddie Kaur",
+      "name": "Haddie Kaur",
+      "role": "survivor",
+      "ru": "Хэдди"
+    },
+    "jake-park": {
+      "aliases": "Jake Park 제이크 박 (Korean)",
+      "name": "Jake Park",
+      "role": "survivor",
+      "ru": "Джейк"
+    },
+    "jane-romero": {
+      "aliases": "Jane Romero",
+      "name": "Jane Romero",
+      "role": "survivor",
+      "ru": "Джейн"
+    },
+    "jeff-johansen": {
+      "aliases": "Jeffrey \"Jeff\" Johansen Jeff Johansen",
+      "name": "Jeff Johansen",
+      "role": "survivor",
+      "ru": "Джефф"
+    },
+    "jill-valentine": {
+      "aliases": "Jill Valentine",
+      "name": "Jill Valentine",
+      "role": "survivor",
+      "ru": "Джилл"
+    },
+    "jonah-vasquez": {
+      "aliases": "Jonah Vasquez",
+      "name": "Jonah Vasquez",
+      "role": "survivor",
+      "ru": "Хонас"
+    },
+    "kate-denson": {
+      "aliases": "Kate Denson",
+      "name": "Kate Denson",
+      "role": "survivor",
+      "ru": "Кейт"
+    },
+    "kwon-tae-young": {
+      "aliases": "Kwon Tae-young 권태영 (Korean)",
+      "name": "Kwon Tae-young",
+      "role": "survivor",
+      "ru": "Квон"
+    },
+    "lara-croft": {
+      "aliases": "Lara Croft",
+      "name": "Lara Croft",
+      "role": "survivor",
+      "ru": "Лара"
+    },
+    "laurie-strode": {
+      "aliases": "Laurie Strode",
+      "name": "Laurie Strode",
+      "role": "survivor",
+      "ru": null
+    },
+    "lee-yun-jin": {
+      "aliases": "Lee Yun-jin 이윤진 (Korean)",
+      "name": "Lee Yun-jin",
+      "role": "survivor",
+      "ru": "Юнчин"
+    },
+    "leon-scott-kennedy": {
+      "aliases": "Leon Scott Kennedy",
+      "name": "Leon Scott Kennedy",
+      "role": "survivor",
+      "ru": "Леон"
+    },
+    "meg-thomas": {
+      "aliases": "Meg Thomas",
+      "name": "Meg Thomas",
+      "role": "survivor",
+      "ru": "Мэг"
+    },
+    "michonne-grimes": {
+      "aliases": "Michonne Grimes",
+      "name": "Michonne Grimes",
+      "role": "survivor",
+      "ru": "Мишон"
+    },
+    "mikaela-reid": {
+      "aliases": "Mikaela Reid",
+      "name": "Mikaela Reid",
+      "role": "survivor",
+      "ru": "Микаэла"
+    },
+    "nancy-wheeler": {
+      "aliases": "Nancy Wheeler",
+      "name": "Nancy Wheeler",
+      "role": "survivor",
+      "ru": "Нэнси"
+    },
+    "nea-karlsson": {
+      "aliases": "Nea Karlsson",
+      "name": "Nea Karlsson",
+      "role": "survivor",
+      "ru": "Нея"
+    },
+    "nicolas-cage": {
+      "aliases": "Nicolas Cage",
+      "name": "Nicolas Cage",
+      "role": "survivor",
+      "ru": "Николас"
+    },
+    "orela-rose": {
+      "aliases": "Orela Rose",
+      "name": "Orela Rose",
+      "role": "survivor",
+      "ru": "Орела"
+    },
+    "quentin-smith": {
+      "aliases": "Quentin Smith",
+      "name": "Quentin Smith",
+      "role": "survivor",
+      "ru": "Квентин"
+    },
+    "rebecca-chambers": {
+      "aliases": "Rebecca Chambers",
+      "name": "Rebecca Chambers",
+      "role": "survivor",
+      "ru": "Ребекка"
+    },
+    "renato-lyra": {
+      "aliases": "Renato Lyra",
+      "name": "Renato Lyra",
+      "role": "survivor",
+      "ru": "Ренато"
+    },
+    "rick-grimes": {
+      "aliases": "Rick Grimes",
+      "name": "Rick Grimes",
+      "role": "survivor",
+      "ru": "Рик"
+    },
+    "sable-ward": {
+      "aliases": "Sable Ward",
+      "name": "Sable Ward",
+      "role": "survivor",
+      "ru": "Сейбл"
+    },
+    "shane-wiigwaas": {
+      "aliases": "Shane Wiigwaas",
+      "name": "Shane Wiigwaas",
+      "role": "survivor",
+      "ru": "Шейн"
+    },
+    "sienna-shaw": {
+      "aliases": "Sienna Shaw",
+      "name": "Sienna Shaw",
+      "role": "survivor",
+      "ru": null
+    },
+    "steve-harrington": {
+      "aliases": "Steve Harrington",
+      "name": "Steve Harrington",
+      "role": "survivor",
+      "ru": "Стив"
+    },
+    "taurie-cain": {
+      "aliases": "Taurie Cain",
+      "name": "Taurie Cain",
+      "role": "survivor",
+      "ru": "Тори"
+    },
+    "thalita-lyra": {
+      "aliases": "Thalita Lyra",
+      "name": "Thalita Lyra",
+      "role": "survivor",
+      "ru": "Талита"
+    },
+    "the-animatronic": {
+      "aliases": "Animatronic Springtrap William Afton",
+      "name": "The Animatronic",
+      "role": "killer",
+      "ru": "Аниматроник"
+    },
+    "the-artist": {
+      "aliases": "Artist The Bird Lady The Matron of Crows Carmina Mora",
+      "name": "The Artist",
+      "role": "killer",
+      "ru": "Художница"
+    },
+    "the-blight": {
+      "aliases": "Blight Talbot Grimes",
+      "name": "The Blight",
+      "role": "killer",
+      "ru": "Мор"
+    },
+    "the-cannibal": {
+      "aliases": "Cannibal Leatherface Bubba Sawyer",
+      "name": "The Cannibal",
+      "role": "killer",
+      "ru": "Каннибал"
+    },
+    "the-cenobite": {
+      "aliases": "Cenobite Pinhead Lead Cenobite Hell Priest Elliot Spencer",
+      "name": "The Cenobite",
+      "role": "killer",
+      "ru": null
+    },
+    "the-clown": {
+      "aliases": "Clown Kenneth Chase Jeffrey Hawk The Ringmaster The Medicine Man Kenneth Chase alias Jeffrey Hawk",
+      "name": "The Clown",
+      "role": "killer",
+      "ru": "Клоун"
+    },
+    "the-dark-lord": {
+      "aliases": "Dark Lord Vlad Tepes Dracula Vlad the Impaler Dracula",
+      "name": "The Dark Lord",
+      "role": "killer",
+      "ru": "Темный Властелин"
+    },
+    "the-deathslinger": {
+      "aliases": "Deathslinger The Collector Gunslinger Mad Mick Caleb Quinn",
+      "name": "The Deathslinger",
+      "role": "killer",
+      "ru": "Стрелок"
+    },
+    "the-demogorgon": {
+      "aliases": "Demogorgon The Monster The Beast",
+      "name": "The Demogorgon",
+      "role": "killer",
+      "ru": "Демогоргон"
+    },
+    "the-doctor": {
+      "aliases": "Doctor Mu Yi Herman Carter",
+      "name": "The Doctor",
+      "role": "killer",
+      "ru": "Доктор"
+    },
+    "the-dredge": {
+      "aliases": "Dredge The Druanee",
+      "name": "The Dredge",
+      "role": "killer",
+      "ru": "Грязь"
+    },
+    "the-executioner": {
+      "aliases": "Executioner Red Pyramid Thing Pyramid Head",
+      "name": "The Executioner",
+      "role": "killer",
+      "ru": "Палач"
+    },
+    "the-first": {
+      "aliases": "First Vecna One Henry Creel",
+      "name": "The First",
+      "role": "killer",
+      "ru": "Первый"
+    },
+    "the-ghost-face": {
+      "aliases": "Ghost Face Danny Johnson Jed Olsen Danny Johnson alias Jed Olsen",
+      "name": "The Ghost Face",
+      "role": "killer",
+      "ru": "Гоуст Фейс"
+    },
+    "the-ghoul": {
+      "aliases": "Ghoul Ken Kaneki",
+      "name": "The Ghoul",
+      "role": "killer",
+      "ru": "Гуль"
+    },
+    "the-good-guy": {
+      "aliases": "Good Guy Chucky The Lakeshore Strangler Charles Lee Ray",
+      "name": "The Good Guy",
+      "role": "killer",
+      "ru": "Хороший Парень"
+    },
+    "the-hag": {
+      "aliases": "Hag Witch Lisa Sherwood",
+      "name": "The Hag",
+      "role": "killer",
+      "ru": "Ведьма"
+    },
+    "the-hillbilly": {
+      "aliases": "Hillbilly The Crooked Max Thompson Jr.",
+      "name": "The Hillbilly",
+      "role": "killer",
+      "ru": "Деревенщина"
+    },
+    "the-houndmaster": {
+      "aliases": "Houndmaster Portia Maye",
+      "name": "The Houndmaster",
+      "role": "killer",
+      "ru": "Егерь"
+    },
+    "the-huntress": {
+      "aliases": "Huntress Анна Bear Anna",
+      "name": "The Huntress",
+      "role": "killer",
+      "ru": "Охотница"
+    },
+    "the-judgment": {
+      "aliases": "Judgment",
+      "name": "The Judgment",
+      "role": "killer",
+      "ru": "Правосудие"
+    },
+    "the-knight": {
+      "aliases": "Knight Tarhos Kovács",
+      "name": "The Knight",
+      "role": "killer",
+      "ru": "Рыцарь"
+    },
+    "the-krasue": {
+      "aliases": "Krasue Burong Sukapat",
+      "name": "The Krasue",
+      "role": "killer",
+      "ru": "Красу"
+    },
+    "the-legion": {
+      "aliases": "Legion Frank, Julie, Susie, Joey Frank Morrison, Julie Kostenko, Susie Lavoie, Joey Cadogan",
+      "name": "The Legion",
+      "role": "killer",
+      "ru": "Легион"
+    },
+    "the-lich": {
+      "aliases": "Lich Vecna",
+      "name": "The Lich",
+      "role": "killer",
+      "ru": "Лич"
+    },
+    "the-mastermind": {
+      "aliases": "Mastermind Albert Wesker",
+      "name": "The Mastermind",
+      "role": "killer",
+      "ru": "Кукловод"
+    },
+    "the-nemesis": {
+      "aliases": "Nemesis The Pursuer The Tyrant The Potential Nemesis T-Type",
+      "name": "The Nemesis",
+      "role": "killer",
+      "ru": "Немезис"
+    },
+    "the-nightmare": {
+      "aliases": "Nightmare The Sandman Freddy Krueger",
+      "name": "The Nightmare",
+      "role": "killer",
+      "ru": "Кошмар"
+    },
+    "the-nurse": {
+      "aliases": "Nurse Sally Smithson",
+      "name": "The Nurse",
+      "role": "killer",
+      "ru": "Медсестра"
+    },
+    "the-oni": {
+      "aliases": "Oni Kazan Yamaoka",
+      "name": "The Oni",
+      "role": "killer",
+      "ru": "Они"
+    },
+    "the-onryo": {
+      "aliases": "Onryō 山村 貞子 Sadako Yamamura",
+      "name": "The Onryō",
+      "role": "killer",
+      "ru": "Онрё"
+    },
+    "the-pig": {
+      "aliases": "Pig Amanda Young",
+      "name": "The Pig",
+      "role": "killer",
+      "ru": "Свинья"
+    },
+    "the-plague": {
+      "aliases": "Plague High Priestess of Babylon Adiris",
+      "name": "The Plague",
+      "role": "killer",
+      "ru": "Чума"
+    },
+    "the-shape": {
+      "aliases": "Shape Boogeyman Stalker Michael Myers",
+      "name": "The Shape",
+      "role": "killer",
+      "ru": null
+    },
+    "the-singularity": {
+      "aliases": "Singularity HUX-A7-13",
+      "name": "The Singularity",
+      "role": "killer",
+      "ru": "Сингулярность"
+    },
+    "the-skull-merchant": {
+      "aliases": "Skull Merchant Adriana Imai",
+      "name": "The Skull Merchant",
+      "role": "killer",
+      "ru": "Торговка черепами"
+    },
+    "the-slasher": {
+      "aliases": "Slasher Jason Voorhees",
+      "name": "The Slasher",
+      "role": "killer",
+      "ru": "Слэшер"
+    },
+    "the-spirit": {
+      "aliases": "Spirit Rin Yamaoka",
+      "name": "The Spirit",
+      "role": "killer",
+      "ru": "Дух"
+    },
+    "the-terrifier": {
+      "aliases": "Terrifier Art The Clown",
+      "name": "The Terrifier",
+      "role": "killer",
+      "ru": "Неведомое"
+    },
+    "the-trapper": {
+      "aliases": "Trapper Chuckles Evan MacMillan",
+      "name": "The Trapper",
+      "role": "killer",
+      "ru": "Охотник"
+    },
+    "the-trickster": {
+      "aliases": "Trickster Hak Ji-woon",
+      "name": "The Trickster",
+      "role": "killer",
+      "ru": "Трюкач"
+    },
+    "the-troupe": {
+      "aliases": "Aestri Yazar & Baermar Uraz Troupe",
+      "name": "The Troupe",
+      "role": "survivor",
+      "ru": "Аэстри"
+    },
+    "the-twins": {
+      "aliases": "Twins The Siblings Charlotte & Victor Deshayes",
+      "name": "The Twins",
+      "role": "killer",
+      "ru": "Близнецы"
+    },
+    "the-unknown": {
+      "aliases": "Unknown",
+      "name": "The Unknown",
+      "role": "killer",
+      "ru": "Неведомое"
+    },
+    "the-wraith": {
+      "aliases": "Wraith Banshee Bob Philip Ojomo",
+      "name": "The Wraith",
+      "role": "killer",
+      "ru": "Призрак"
+    },
+    "the-xenomorph": {
+      "aliases": "Xenomorph",
+      "name": "The Xenomorph",
+      "role": "killer",
+      "ru": "Ксеноморф"
+    },
+    "trevor-belmont": {
+      "aliases": "Trevor Belmont",
+      "name": "Trevor Belmont",
+      "role": "survivor",
+      "ru": "Тревор"
+    },
+    "vee-boonyasak": {
+      "aliases": "Vee Boonyasak",
+      "name": "Vee Boonyasak",
+      "role": "survivor",
+      "ru": "Ви"
+    },
+    "vittorio-toscano": {
+      "aliases": "Vittorio Toscano",
+      "name": "Vittorio Toscano",
+      "role": "survivor",
+      "ru": "Витторио"
+    },
+    "yoichi-asakawa": {
+      "aliases": "Yoichi Asakawa 浅川 陽一 (Japanese)",
+      "name": "Yoichi Asakawa",
+      "role": "survivor",
+      "ru": "Ёити"
+    },
+    "yui-kimura": {
+      "aliases": "Yui Kimura 木村 結衣 (Japanese)",
+      "name": "Yui Kimura",
+      "role": "survivor",
+      "ru": "Юи"
+    },
+    "zarina-kassir": {
+      "aliases": "Zarina Kassir",
+      "name": "Zarina Kassir",
+      "role": "survivor",
+      "ru": "Зарина"
+    }
+  },
+  "patch": "10.3.2b",
+  "perks": {
+    "a-nurses-calling": {
+      "name": "A Nurse's Calling",
+      "owner": "The Nurse",
+      "role": "killer",
+      "ru": "Зов Медсестры"
+    },
+    "a-place-for-us": {
+      "name": "A Place For Us",
+      "owner": "Kwon Tae-young",
+      "role": "survivor",
+      "ru": "Место для нас"
+    },
+    "ace-in-the-hole": {
+      "name": "Ace in the Hole",
+      "owner": "Ace Visconti",
+      "role": "survivor",
+      "ru": "Туз в рукаве"
+    },
+    "adrenaline": {
+      "name": "Adrenaline",
+      "owner": "Meg Thomas",
+      "role": "survivor",
+      "ru": "Адреналин"
+    },
+    "aftercare": {
+      "name": "Aftercare",
+      "owner": "Jeff Johansen",
+      "role": "survivor",
+      "ru": "Уход за больным"
+    },
+    "agitation": {
+      "name": "Agitation",
+      "owner": "The Trapper",
+      "role": "killer",
+      "ru": "Нетерпимость"
+    },
+    "alert": {
+      "name": "Alert",
+      "owner": "Feng Min",
+      "role": "survivor",
+      "ru": "Тревога"
+    },
+    "alien-instinct": {
+      "name": "Alien Instinct",
+      "owner": "The Xenomorph",
+      "role": "killer",
+      "ru": "Инстинкт чужого"
+    },
+    "all-shaking-thunder": {
+      "name": "All-Shaking Thunder",
+      "owner": "The Houndmaster",
+      "role": "killer",
+      "ru": "Оглушительный гром"
+    },
+    "any-means-necessary": {
+      "name": "Any Means Necessary",
+      "owner": "Yui Kimura",
+      "role": "survivor",
+      "ru": "Любыми средствами"
+    },
+    "apocalyptic-ingenuity": {
+      "name": "Apocalyptic Ingenuity",
+      "owner": "Rick Grimes",
+      "role": "survivor",
+      "ru": "Апокалиптическая смекалка"
+    },
+    "appraisal": {
+      "name": "Appraisal",
+      "owner": "Élodie Rakoto",
+      "role": "survivor",
+      "ru": "Изучение"
+    },
+    "autodidact": {
+      "name": "Autodidact",
+      "owner": "Adam Francis",
+      "role": "survivor",
+      "ru": "Самоучка"
+    },
+    "awakened-awareness": {
+      "name": "Awakened Awareness",
+      "owner": "The Mastermind",
+      "role": "killer",
+      "ru": "Развитая внимательность"
+    },
+    "babysitter": {
+      "name": "Babysitter",
+      "owner": "Steve Harrington",
+      "role": "survivor",
+      "ru": "Нянька"
+    },
+    "background-player": {
+      "name": "Background Player",
+      "owner": "Renato Lyra",
+      "role": "survivor",
+      "ru": "Запасной игрок"
+    },
+    "bada-bada-boom": {
+      "name": "Bada Bada Boom",
+      "owner": "Dustin Henderson",
+      "role": "survivor",
+      "ru": "Бада-бада-бум"
+    },
+    "balanced-landing": {
+      "name": "Balanced Landing",
+      "owner": "Nea Karlsson",
+      "role": "survivor",
+      "ru": "Ловкое приземление"
+    },
+    "bamboozle": {
+      "name": "Bamboozle",
+      "owner": "The Clown",
+      "role": "killer",
+      "ru": "Розыгрыш"
+    },
+    "barbecue-and-chilli": {
+      "name": "Barbecue & Chilli",
+      "owner": "The Cannibal",
+      "role": "killer",
+      "ru": "Барбекю и чили"
+    },
+    "bardic-inspiration": {
+      "name": "Bardic Inspiration",
+      "owner": "The Troupe",
+      "role": "survivor",
+      "ru": "Вдохновение барда"
+    },
+    "batteries-included": {
+      "name": "Batteries Included",
+      "owner": "The Good Guy",
+      "role": "killer",
+      "ru": "Батарейки в комплекте"
+    },
+    "beast-of-prey": {
+      "name": "Beast of Prey",
+      "owner": "The Huntress",
+      "role": "killer",
+      "ru": "Хищный зверь"
+    },
+    "best-gift-ever": {
+      "name": "Best Gift Ever",
+      "owner": "Sienna Shaw",
+      "role": "survivor",
+      "ru": null
+    },
+    "better-than-new": {
+      "name": "Better than New",
+      "owner": "Rebecca Chambers",
+      "role": "survivor",
+      "ru": "Как новенький"
+    },
+    "better-together": {
+      "name": "Better Together",
+      "owner": "Nancy Wheeler",
+      "role": "survivor",
+      "ru": "Лучше вместе"
+    },
+    "bite-the-bullet": {
+      "name": "Bite the Bullet",
+      "owner": "Leon Scott Kennedy",
+      "role": "survivor",
+      "ru": "Стиснув зубы"
+    },
+    "bitter-murmur": {
+      "name": "Bitter Murmur",
+      "owner": null,
+      "role": "killer",
+      "ru": "Тихий шорох"
+    },
+    "blast-mine": {
+      "name": "Blast Mine",
+      "owner": "Jill Valentine",
+      "role": "survivor",
+      "ru": "Фугасная мина"
+    },
+    "blood-echo": {
+      "name": "Blood Echo",
+      "owner": "The Oni",
+      "role": "killer",
+      "ru": "Отзвук крови"
+    },
+    "blood-pact": {
+      "name": "Blood Pact",
+      "owner": "Cheryl Mason",
+      "role": "survivor",
+      "ru": "Кровавый договор"
+    },
+    "blood-rush": {
+      "name": "Blood Rush",
+      "owner": "Renato Lyra",
+      "role": "survivor",
+      "ru": "Выше головы"
+    },
+    "blood-warden": {
+      "name": "Blood Warden",
+      "owner": "The Nightmare",
+      "role": "killer",
+      "ru": "Кровавый смотритель"
+    },
+    "bloodhound": {
+      "name": "Bloodhound",
+      "owner": "The Wraith",
+      "role": "killer",
+      "ru": "Ищейка"
+    },
+    "boil-over": {
+      "name": "Boil Over",
+      "owner": "Kate Denson",
+      "role": "survivor",
+      "ru": "Через край"
+    },
+    "bond": {
+      "name": "Bond",
+      "owner": "Dwight Fairfield",
+      "role": "survivor",
+      "ru": "Связь"
+    },
+    "boon-circle-of-healing": {
+      "name": "Boon: Circle of Healing",
+      "owner": "Mikaela Reid",
+      "role": "survivor",
+      "ru": "Дар: круг исцеления"
+    },
+    "boon-dark-theory": {
+      "name": "Boon: Dark Theory",
+      "owner": "Yoichi Asakawa",
+      "role": "survivor",
+      "ru": "Дар: теория мрака"
+    },
+    "boon-exponential": {
+      "name": "Boon: Exponential",
+      "owner": "Jonah Vasquez",
+      "role": "survivor",
+      "ru": "Дар: экспонента"
+    },
+    "boon-illumination": {
+      "name": "Boon: Illumination",
+      "owner": "Alan Wake",
+      "role": "survivor",
+      "ru": "Дар: освещение"
+    },
+    "boon-shadow-step": {
+      "name": "Boon: Shadow Step",
+      "owner": "Mikaela Reid",
+      "role": "survivor",
+      "ru": "Дар: уход в тень"
+    },
+    "boon-steadfast": {
+      "name": "Boon: Steadfast",
+      "owner": "Aurora Stardotter",
+      "role": "survivor",
+      "ru": "Дар: непоколебимость"
+    },
+    "borrowed-time": {
+      "name": "Borrowed Time",
+      "owner": "Bill Overbeck",
+      "role": "survivor",
+      "ru": "Одолженное время"
+    },
+    "botany-knowledge": {
+      "name": "Botany Knowledge",
+      "owner": "Claudette Morel",
+      "role": "survivor",
+      "ru": "Познания в ботанике"
+    },
+    "bound-by-obsession": {
+      "name": "Bound by Obsession",
+      "owner": null,
+      "role": "survivor",
+      "ru": "Сковывающая одержимость"
+    },
+    "breakdown": {
+      "name": "Breakdown",
+      "owner": "Jeff Johansen",
+      "role": "survivor",
+      "ru": "Поломка"
+    },
+    "breakout": {
+      "name": "Breakout",
+      "owner": "Yui Kimura",
+      "role": "survivor",
+      "ru": "Форсаж"
+    },
+    "brutal-strength": {
+      "name": "Brutal Strength",
+      "owner": "The Trapper",
+      "role": "killer",
+      "ru": "Зверская сила"
+    },
+    "buckle-up": {
+      "name": "Buckle Up",
+      "owner": "Ash Williams",
+      "role": "survivor",
+      "ru": "Пристегнись"
+    },
+    "built-to-last": {
+      "name": "Built to Last",
+      "owner": "Felix Richter",
+      "role": "survivor",
+      "ru": "Строим на века"
+    },
+    "call-of-brine": {
+      "name": "Call of Brine",
+      "owner": "The Onryō",
+      "role": "killer",
+      "ru": "Соленое море"
+    },
+    "calm-spirit": {
+      "name": "Calm Spirit",
+      "owner": "Jake Park",
+      "role": "survivor",
+      "ru": "Спокойствие духа"
+    },
+    "camaraderie": {
+      "name": "Camaraderie",
+      "owner": "Steve Harrington",
+      "role": "survivor",
+      "ru": "Товарищество"
+    },
+    "celestial-witness": {
+      "name": "Celestial Witness",
+      "owner": "The Judgment",
+      "role": "killer",
+      "ru": "Небесный свидетель"
+    },
+    "champion-of-light": {
+      "name": "Champion of Light",
+      "owner": "Alan Wake",
+      "role": "survivor",
+      "ru": "Воин света"
+    },
+    "change-of-plan": {
+      "name": "Change of Plan",
+      "owner": "Dustin Henderson",
+      "role": "survivor",
+      "ru": "Изменение плана"
+    },
+    "chemical-trap": {
+      "name": "Chemical Trap",
+      "owner": "Ellen Ripley",
+      "role": "survivor",
+      "ru": "Химическая ловушка"
+    },
+    "clairvoyance": {
+      "name": "Clairvoyance",
+      "owner": "Mikaela Reid",
+      "role": "survivor",
+      "ru": "Ясновидение"
+    },
+    "clean-break": {
+      "name": "Clean Break",
+      "owner": "Taurie Cain",
+      "role": "survivor",
+      "ru": "С чистого листа"
+    },
+    "come-and-get-me": {
+      "name": "Come and Get Me!",
+      "owner": "Rick Grimes",
+      "role": "survivor",
+      "ru": "Эй, я здесь!"
+    },
+    "conviction": {
+      "name": "Conviction",
+      "owner": "Michonne Grimes",
+      "role": "survivor",
+      "ru": "Убежденность"
+    },
+    "corrective-action": {
+      "name": "Corrective Action",
+      "owner": "Jonah Vasquez",
+      "role": "survivor",
+      "ru": "Корректировка"
+    },
+    "corrupt-intervention": {
+      "name": "Corrupt Intervention",
+      "owner": "The Plague",
+      "role": "killer",
+      "ru": "Вмешательство скверны"
+    },
+    "coulrophobia": {
+      "name": "Coulrophobia",
+      "owner": "The Clown",
+      "role": "killer",
+      "ru": "Клоунофобия"
+    },
+    "counterforce": {
+      "name": "Counterforce",
+      "owner": "Jill Valentine",
+      "role": "survivor",
+      "ru": "Противодействие"
+    },
+    "coup-de-grace": {
+      "name": "Coup de Grâce",
+      "owner": "The Twins",
+      "role": "killer",
+      "ru": "Добивание"
+    },
+    "cross-examination": {
+      "name": "Cross-Examination",
+      "owner": "Shane Wiigwaas",
+      "role": "survivor",
+      "ru": "Перекрестный допрос"
+    },
+    "cruel-limits": {
+      "name": "Cruel Limits",
+      "owner": "The Demogorgon",
+      "role": "killer",
+      "ru": "Жестокая изоляция"
+    },
+    "cull-the-weak": {
+      "name": "Cull the Weak",
+      "owner": null,
+      "role": "killer",
+      "ru": "Истребление слабых"
+    },
+    "cut-loose": {
+      "name": "Cut Loose",
+      "owner": "Thalita Lyra",
+      "role": "survivor",
+      "ru": "На волю"
+    },
+    "dance-with-me": {
+      "name": "Dance With Me",
+      "owner": "Kate Denson",
+      "role": "survivor",
+      "ru": "Потанцуй со мной"
+    },
+    "dark-arrogance": {
+      "name": "Dark Arrogance",
+      "owner": "The Lich",
+      "role": "killer",
+      "ru": "Темное высокомерие"
+    },
+    "dark-devotion": {
+      "name": "Dark Devotion",
+      "owner": "The Plague",
+      "role": "killer",
+      "ru": "Темная преданность"
+    },
+    "dark-sense": {
+      "name": "Dark Sense",
+      "owner": null,
+      "role": "survivor",
+      "ru": "Темное чувство"
+    },
+    "darkness-revealed": {
+      "name": "Darkness Revealed",
+      "owner": "The Dredge",
+      "role": "killer",
+      "ru": "Явление мрака"
+    },
+    "dead-hard": {
+      "name": "Dead Hard",
+      "owner": "David King",
+      "role": "survivor",
+      "ru": "Крепкий орешек"
+    },
+    "dead-mans-switch": {
+      "name": "Dead Man's Switch",
+      "owner": "The Deathslinger",
+      "role": "killer",
+      "ru": "Аварийная кнопка"
+    },
+    "deadline": {
+      "name": "Deadline",
+      "owner": "Alan Wake",
+      "role": "survivor",
+      "ru": "Дедлайн"
+    },
+    "deadlock": {
+      "name": "Deadlock",
+      "owner": "The Cenobite",
+      "role": "killer",
+      "ru": null
+    },
+    "deathbound": {
+      "name": "Deathbound",
+      "owner": "The Executioner",
+      "role": "killer",
+      "ru": "Смертельные узы"
+    },
+    "deception": {
+      "name": "Deception",
+      "owner": "Élodie Rakoto",
+      "role": "survivor",
+      "ru": "Уловка"
+    },
+    "decisive-strike": {
+      "name": "Decisive Strike",
+      "owner": "Laurie Strode",
+      "role": "survivor",
+      "ru": null
+    },
+    "deerstalker": {
+      "name": "Deerstalker",
+      "owner": null,
+      "role": "killer",
+      "ru": "Охотник на оленей"
+    },
+    "deja-vu": {
+      "name": "Déjà Vu",
+      "owner": null,
+      "role": "survivor",
+      "ru": "Дежавю"
+    },
+    "deliverance": {
+      "name": "Deliverance",
+      "owner": "Adam Francis",
+      "role": "survivor",
+      "ru": "Освобождение"
+    },
+    "desperate-measures": {
+      "name": "Desperate Measures",
+      "owner": "Felix Richter",
+      "role": "survivor",
+      "ru": "Отчаянные меры"
+    },
+    "detectives-hunch": {
+      "name": "Detective's Hunch",
+      "owner": "David Tapp",
+      "role": "survivor",
+      "ru": "Детективное чутье"
+    },
+    "discordance": {
+      "name": "Discordance",
+      "owner": "The Legion",
+      "role": "killer",
+      "ru": "Разлад"
+    },
+    "dissolution": {
+      "name": "Dissolution",
+      "owner": "The Dredge",
+      "role": "killer",
+      "ru": "Растворение"
+    },
+    "distortion": {
+      "name": "Distortion",
+      "owner": "Jeff Johansen",
+      "role": "survivor",
+      "ru": "Искажение"
+    },
+    "distressing": {
+      "name": "Distressing",
+      "owner": null,
+      "role": "killer",
+      "ru": "Сеющий страх"
+    },
+    "diversion": {
+      "name": "Diversion",
+      "owner": "Adam Francis",
+      "role": "survivor",
+      "ru": "Диверсия"
+    },
+    "do-no-harm": {
+      "name": "Do No Harm",
+      "owner": "Orela Rose",
+      "role": "survivor",
+      "ru": "Не навреди"
+    },
+    "dominance": {
+      "name": "Dominance",
+      "owner": "The Dark Lord",
+      "role": "killer",
+      "ru": "Владычество"
+    },
+    "down-to-the-last": {
+      "name": "Down to the Last",
+      "owner": null,
+      "role": "survivor",
+      "ru": "До последнего"
+    },
+    "dragons-grip": {
+      "name": "Dragon's Grip",
+      "owner": "The Blight",
+      "role": "killer",
+      "ru": "Драконья хватка"
+    },
+    "dramaturgy": {
+      "name": "Dramaturgy",
+      "owner": "Nicolas Cage",
+      "role": "survivor",
+      "ru": "Драматургия"
+    },
+    "duty-of-care": {
+      "name": "Duty of Care",
+      "owner": "Orela Rose",
+      "role": "survivor",
+      "ru": "Врачебный долг"
+    },
+    "dying-light": {
+      "name": "Dying Light",
+      "owner": "The Shape",
+      "role": "killer",
+      "ru": null
+    },
+    "empathic-connection": {
+      "name": "Empathic Connection",
+      "owner": "Yoichi Asakawa",
+      "role": "survivor",
+      "ru": "Эмпатическая связь"
+    },
+    "empathy": {
+      "name": "Empathy",
+      "owner": "Claudette Morel",
+      "role": "survivor",
+      "ru": "Сострадание"
+    },
+    "enduring": {
+      "name": "Enduring",
+      "owner": "The Hillbilly",
+      "role": "killer",
+      "ru": "Стойкий"
+    },
+    "eruption": {
+      "name": "Eruption",
+      "owner": "The Nemesis",
+      "role": "killer",
+      "ru": "Подрыв"
+    },
+    "extrasensory-perception": {
+      "name": "Extrasensory Perception",
+      "owner": "Eleven",
+      "role": "survivor",
+      "ru": "Восприятие экстрасенса"
+    },
+    "exultation": {
+      "name": "Exultation",
+      "owner": "Trevor Belmont",
+      "role": "survivor",
+      "ru": "Ликование"
+    },
+    "eyes-of-belmont": {
+      "name": "Eyes of Belmont",
+      "owner": "Trevor Belmont",
+      "role": "survivor",
+      "ru": "Глаза Бельмонта"
+    },
+    "fast-track": {
+      "name": "Fast Track",
+      "owner": "Lee Yun-jin",
+      "role": "survivor",
+      "ru": "За чужой счет"
+    },
+    "finesse": {
+      "name": "Finesse",
+      "owner": "Lara Croft",
+      "role": "survivor",
+      "ru": "Сноровка"
+    },
+    "fire-up": {
+      "name": "Fire Up",
+      "owner": "The Nightmare",
+      "role": "killer",
+      "ru": "Яркое пламя"
+    },
+    "five-moves-ahead": {
+      "name": "Five Moves Ahead",
+      "owner": "Kwon Tae-young",
+      "role": "survivor",
+      "ru": "На пять шагов впереди"
+    },
+    "fixated": {
+      "name": "Fixated",
+      "owner": "Nancy Wheeler",
+      "role": "survivor",
+      "ru": "Фиксация"
+    },
+    "flashbang": {
+      "name": "Flashbang",
+      "owner": "Leon Scott Kennedy",
+      "role": "survivor",
+      "ru": "Световая граната"
+    },
+    "flip-flop": {
+      "name": "Flip-Flop",
+      "owner": "Ash Williams",
+      "role": "survivor",
+      "ru": "Раскачка"
+    },
+    "flow-state": {
+      "name": "Flow State",
+      "owner": "Kwon Tae-young",
+      "role": "survivor",
+      "ru": "Состояние потока"
+    },
+    "fogwise": {
+      "name": "Fogwise",
+      "owner": "Vittorio Toscano",
+      "role": "survivor",
+      "ru": "Умудренный туманом"
+    },
+    "for-the-people": {
+      "name": "For the People",
+      "owner": "Zarina Kassir",
+      "role": "survivor",
+      "ru": "Ради людей"
+    },
+    "forced-hesitation": {
+      "name": "Forced Hesitation",
+      "owner": "The Singularity",
+      "role": "killer",
+      "ru": "Вынужденная нерешительность"
+    },
+    "forced-penance": {
+      "name": "Forced Penance",
+      "owner": "The Executioner",
+      "role": "killer",
+      "ru": "Принудительная мера"
+    },
+    "forever-entwined": {
+      "name": "Forever Entwined",
+      "owner": "The Ghoul",
+      "role": "killer",
+      "ru": "Переплетенные навсегда"
+    },
+    "franklins-demise": {
+      "name": "Franklin's Demise",
+      "owner": "The Cannibal",
+      "role": "killer",
+      "ru": "Гибель Франклина"
+    },
+    "friendly-competition": {
+      "name": "Friendly Competition",
+      "owner": "Thalita Lyra",
+      "role": "survivor",
+      "ru": "Дружеское состязание"
+    },
+    "friends-til-the-end": {
+      "name": "Friends 'til the End",
+      "owner": "The Good Guy",
+      "role": "killer",
+      "ru": "Друзья до гроба"
+    },
+    "fruits-of-your-labor": {
+      "name": "Fruits of Your Labor",
+      "owner": "Aurora Stardotter",
+      "role": "survivor",
+      "ru": "Плоды трудов"
+    },
+    "funny-business": {
+      "name": "Funny Business",
+      "owner": "The Terrifier",
+      "role": "killer",
+      "ru": null
+    },
+    "furtive-chase": {
+      "name": "Furtive Chase",
+      "owner": "The Ghost Face",
+      "role": "killer",
+      "ru": "Скрытная погоня"
+    },
+    "gaining-steam": {
+      "name": "Gaining Steam",
+      "owner": null,
+      "role": "killer",
+      "ru": null
+    },
+    "game-afoot": {
+      "name": "Game Afoot",
+      "owner": "The Skull Merchant",
+      "role": "killer",
+      "ru": "Догонялки"
+    },
+    "gearhead": {
+      "name": "Gearhead",
+      "owner": "The Deathslinger",
+      "role": "killer",
+      "ru": "Знаток техники"
+    },
+    "genetic-limits": {
+      "name": "Genetic Limits",
+      "owner": "The Singularity",
+      "role": "killer",
+      "ru": "Генетические ограничения"
+    },
+    "ghost-notes": {
+      "name": "Ghost Notes",
+      "owner": "Vee Boonyasak",
+      "role": "survivor",
+      "ru": "Записки о призраке"
+    },
+    "grim-embrace": {
+      "name": "Grim Embrace",
+      "owner": "The Artist",
+      "role": "killer",
+      "ru": "Мрачные объятья"
+    },
+    "hardened": {
+      "name": "Hardened",
+      "owner": "Lara Croft",
+      "role": "survivor",
+      "ru": "Закалка"
+    },
+    "haywire": {
+      "name": "Haywire",
+      "owner": "The Animatronic",
+      "role": "killer",
+      "ru": "Неполадки"
+    },
+    "head-on": {
+      "name": "Head On",
+      "owner": "Jane Romero",
+      "role": "survivor",
+      "ru": "Напролом"
+    },
+    "help-wanted": {
+      "name": "Help Wanted",
+      "owner": "The Animatronic",
+      "role": "killer",
+      "ru": "Требуются работники"
+    },
+    "hex-blood-favour": {
+      "name": "Hex: Blood Favour",
+      "owner": "The Blight",
+      "role": "killer",
+      "ru": "Порча: благоволение крови"
+    },
+    "hex-crowd-control": {
+      "name": "Hex: Crowd Control",
+      "owner": "The Trickster",
+      "role": "killer",
+      "ru": "Порча: контроль толпы"
+    },
+    "hex-devour-hope": {
+      "name": "Hex: Devour Hope",
+      "owner": "The Hag",
+      "role": "killer",
+      "ru": "Порча: пожирание надежды"
+    },
+    "hex-eye-for-an-eye": {
+      "name": "Hex: Eye for an Eye",
+      "owner": null,
+      "role": "killer",
+      "ru": null
+    },
+    "hex-face-the-darkness": {
+      "name": "Hex: Face the Darkness",
+      "owner": "The Knight",
+      "role": "killer",
+      "ru": "Порча: лик мрака"
+    },
+    "hex-fortunes-fool": {
+      "name": "Hex: Fortune's Fool",
+      "owner": null,
+      "role": "killer",
+      "ru": "Порча: шут судьбы"
+    },
+    "hex-haunted-ground": {
+      "name": "Hex: Haunted Ground",
+      "owner": "The Spirit",
+      "role": "killer",
+      "ru": "Порча: проклятая земля"
+    },
+    "hex-hive-mind": {
+      "name": "Hex: Hive Mind",
+      "owner": "The First",
+      "role": "killer",
+      "ru": "Порча: разум улья"
+    },
+    "hex-huntress-lullaby": {
+      "name": "Hex: Huntress Lullaby",
+      "owner": "The Huntress",
+      "role": "killer",
+      "ru": "Порча: колыбельная охотницы"
+    },
+    "hex-no-one-escapes-death": {
+      "name": "Hex: No One Escapes Death",
+      "owner": null,
+      "role": "killer",
+      "ru": "Порча: никому не скрыться от смерти"
+    },
+    "hex-nothing-but-misery": {
+      "name": "Hex: Nothing but Misery",
+      "owner": "The Ghoul",
+      "role": "killer",
+      "ru": "Порча: только отчаяние"
+    },
+    "hex-overture-of-doom": {
+      "name": "Hex: Overture of Doom",
+      "owner": "The Krasue",
+      "role": "killer",
+      "ru": "Порча: предвестие рока"
+    },
+    "hex-pentimento": {
+      "name": "Hex: Pentimento",
+      "owner": "The Artist",
+      "role": "killer",
+      "ru": "Порча: пентименто"
+    },
+    "hex-plaything": {
+      "name": "Hex: Plaything",
+      "owner": "The Cenobite",
+      "role": "killer",
+      "ru": null
+    },
+    "hex-retribution": {
+      "name": "Hex: Retribution",
+      "owner": "The Deathslinger",
+      "role": "killer",
+      "ru": "Порча: кара"
+    },
+    "hex-ruin": {
+      "name": "Hex: Ruin",
+      "owner": "The Hag",
+      "role": "killer",
+      "ru": "Порча: погибель"
+    },
+    "hex-scared-to-death": {
+      "name": "Hex: Scared to Death",
+      "owner": "The Slasher",
+      "role": "killer",
+      "ru": "Порча: смертельный испуг"
+    },
+    "hex-the-third-seal": {
+      "name": "Hex: The Third Seal",
+      "owner": "The Hag",
+      "role": "killer",
+      "ru": "Порча: третья печать"
+    },
+    "hex-thrill-of-the-hunt": {
+      "name": "Hex: Thrill of the Hunt",
+      "owner": null,
+      "role": "killer",
+      "ru": "Порча: охотничий азарт"
+    },
+    "hex-two-can-play": {
+      "name": "Hex: Two Can Play",
+      "owner": "The Good Guy",
+      "role": "killer",
+      "ru": "Порча: игра для двоих"
+    },
+    "hex-under-your-thumb": {
+      "name": "Hex: Under Your Thumb",
+      "owner": "The Judgment",
+      "role": "killer",
+      "ru": "Порча: в твоей власти"
+    },
+    "hex-undying": {
+      "name": "Hex: Undying",
+      "owner": "The Blight",
+      "role": "killer",
+      "ru": "Порча: не-смерть"
+    },
+    "hex-wretched-fate": {
+      "name": "Hex: Wretched Fate",
+      "owner": "The Dark Lord",
+      "role": "killer",
+      "ru": "Порча: горькая участь"
+    },
+    "hoarder": {
+      "name": "Hoarder",
+      "owner": "The Twins",
+      "role": "killer",
+      "ru": "Скопидом"
+    },
+    "hope": {
+      "name": "Hope",
+      "owner": null,
+      "role": "survivor",
+      "ru": "Надежда"
+    },
+    "hubris": {
+      "name": "Hubris",
+      "owner": "The Knight",
+      "role": "killer",
+      "ru": "Свирепая гордыня"
+    },
+    "human-greed": {
+      "name": "Human Greed",
+      "owner": "The Dark Lord",
+      "role": "killer",
+      "ru": "Алчность"
+    },
+    "hyperfocus": {
+      "name": "Hyperfocus",
+      "owner": "Rebecca Chambers",
+      "role": "survivor",
+      "ru": "Полная сосредоточенность"
+    },
+    "hysteria": {
+      "name": "Hysteria",
+      "owner": "The Nemesis",
+      "role": "killer",
+      "ru": "Истерия"
+    },
+    "im-all-ears": {
+      "name": "I'm All Ears",
+      "owner": "The Ghost Face",
+      "role": "killer",
+      "ru": "Чуткий слух"
+    },
+    "infectious-fright": {
+      "name": "Infectious Fright",
+      "owner": "The Plague",
+      "role": "killer",
+      "ru": "Заразительный ужас"
+    },
+    "inner-focus": {
+      "name": "Inner Focus",
+      "owner": "Haddie Kaur",
+      "role": "survivor",
+      "ru": "Собранность"
+    },
+    "inner-strength": {
+      "name": "Inner Strength",
+      "owner": "Nancy Wheeler",
+      "role": "survivor",
+      "ru": "Внутренняя сила"
+    },
+    "insidious": {
+      "name": "Insidious",
+      "owner": null,
+      "role": "killer",
+      "ru": "Коварство"
+    },
+    "invocation-treacherous-crows": {
+      "name": "Invocation: Treacherous Crows",
+      "owner": "Taurie Cain",
+      "role": "survivor",
+      "ru": "Чары: предательские вороны"
+    },
+    "invocation-weaving-spiders": {
+      "name": "Invocation: Weaving Spiders",
+      "owner": "Sable Ward",
+      "role": "survivor",
+      "ru": "Чары: пауки-прядильщики"
+    },
+    "iron-grasp": {
+      "name": "Iron Grasp",
+      "owner": null,
+      "role": "killer",
+      "ru": "Мертвая хватка"
+    },
+    "iron-maiden": {
+      "name": "Iron Maiden",
+      "owner": "The Legion",
+      "role": "killer",
+      "ru": "Железная дева"
+    },
+    "iron-will": {
+      "name": "Iron Will",
+      "owner": "Jake Park",
+      "role": "survivor",
+      "ru": "Железная воля"
+    },
+    "keep-them-waiting": {
+      "name": "Keep Them Waiting",
+      "owner": null,
+      "role": "killer",
+      "ru": "Пусть ждут"
+    },
+    "kill-spree": {
+      "name": "Kill Spree",
+      "owner": "The Terrifier",
+      "role": "killer",
+      "ru": null
+    },
+    "kindred": {
+      "name": "Kindred",
+      "owner": null,
+      "role": "survivor",
+      "ru": "Кровные узы"
+    },
+    "knock-out": {
+      "name": "Knock Out",
+      "owner": "The Cannibal",
+      "role": "killer",
+      "ru": "Нокаут"
+    },
+    "languid-touch": {
+      "name": "Languid Touch",
+      "owner": "The Lich",
+      "role": "killer",
+      "ru": "Безжизненное касание"
+    },
+    "last-stand": {
+      "name": "Last Stand",
+      "owner": "Michonne Grimes",
+      "role": "survivor",
+      "ru": "Последний рубеж"
+    },
+    "laughingstock": {
+      "name": "Laughingstock",
+      "owner": "The Terrifier",
+      "role": "killer",
+      "ru": null
+    },
+    "lay-waste": {
+      "name": "Lay Waste",
+      "owner": "The Judgment",
+      "role": "killer",
+      "ru": "Опустошение"
+    },
+    "leader": {
+      "name": "Leader",
+      "owner": "Dwight Fairfield",
+      "role": "survivor",
+      "ru": "Лидер"
+    },
+    "left-behind": {
+      "name": "Left Behind",
+      "owner": "Bill Overbeck",
+      "role": "survivor",
+      "ru": "Оставленный Позади"
+    },
+    "lend-a-hand": {
+      "name": "Lend a Hand",
+      "owner": "Shane Wiigwaas",
+      "role": "survivor",
+      "ru": "Оказание помощи"
+    },
+    "lethal-pursuer": {
+      "name": "Lethal Pursuer",
+      "owner": "The Nemesis",
+      "role": "killer",
+      "ru": "Преследователь-убийца"
+    },
+    "leverage": {
+      "name": "Leverage",
+      "owner": "The Skull Merchant",
+      "role": "killer",
+      "ru": "Рычаг влияния"
+    },
+    "light-footed": {
+      "name": "Light-Footed",
+      "owner": "Ellen Ripley",
+      "role": "survivor",
+      "ru": "Легкоступ"
+    },
+    "lightborn": {
+      "name": "Lightborn",
+      "owner": "The Hillbilly",
+      "role": "killer",
+      "ru": "Детище света"
+    },
+    "lightweight": {
+      "name": "Lightweight",
+      "owner": null,
+      "role": "survivor",
+      "ru": "Легковес"
+    },
+    "lithe": {
+      "name": "Lithe",
+      "owner": "Feng Min",
+      "role": "survivor",
+      "ru": "Гибкость"
+    },
+    "low-profile": {
+      "name": "Low Profile",
+      "owner": "Ada Wong",
+      "role": "survivor",
+      "ru": "Ниже травы"
+    },
+    "lucky-break": {
+      "name": "Lucky Break",
+      "owner": "Yui Kimura",
+      "role": "survivor",
+      "ru": "Везение"
+    },
+    "lucky-star": {
+      "name": "Lucky Star",
+      "owner": "Ellen Ripley",
+      "role": "survivor",
+      "ru": "Счастливая звезда"
+    },
+    "machine-learning": {
+      "name": "Machine Learning",
+      "owner": "The Singularity",
+      "role": "killer",
+      "ru": "Машинное обучение"
+    },
+    "mad-grit": {
+      "name": "Mad Grit",
+      "owner": "The Legion",
+      "role": "killer",
+      "ru": "Безумное упорство"
+    },
+    "made-for-this": {
+      "name": "Made for This",
+      "owner": "Gabriel Soma",
+      "role": "survivor",
+      "ru": "Призвание"
+    },
+    "make-your-choice": {
+      "name": "Make Your Choice",
+      "owner": "The Pig",
+      "role": "killer",
+      "ru": "Выбор за тобой"
+    },
+    "merciless-storm": {
+      "name": "Merciless Storm",
+      "owner": "The Onryō",
+      "role": "killer",
+      "ru": "Безжалостный шторм"
+    },
+    "mettle-of-man": {
+      "name": "Mettle of Man",
+      "owner": "Ash Williams",
+      "role": "survivor",
+      "ru": "Проверка на прочность"
+    },
+    "mindbreaker": {
+      "name": "Mindbreaker",
+      "owner": "The Demogorgon",
+      "role": "killer",
+      "ru": "Разрушитель разума"
+    },
+    "mirrored-illusion": {
+      "name": "Mirrored Illusion",
+      "owner": "The Troupe",
+      "role": "survivor",
+      "ru": "Зеркальная иллюзия"
+    },
+    "moment-of-glory": {
+      "name": "Moment of Glory",
+      "owner": "Trevor Belmont",
+      "role": "survivor",
+      "ru": "Момент славы"
+    },
+    "monitor-and-abuse": {
+      "name": "Monitor & Abuse",
+      "owner": "The Doctor",
+      "role": "killer",
+      "ru": "Слежка и наказание"
+    },
+    "nemesis": {
+      "name": "Nemesis",
+      "owner": "The Oni",
+      "role": "killer",
+      "ru": "Возмездие"
+    },
+    "no-holds-barred": {
+      "name": "No Holds Barred",
+      "owner": null,
+      "role": "killer",
+      "ru": "Все средства хороши"
+    },
+    "no-mither": {
+      "name": "No Mither",
+      "owner": "David King",
+      "role": "survivor",
+      "ru": "Без сожаления"
+    },
+    "no-one-left-behind": {
+      "name": "No One Left Behind",
+      "owner": null,
+      "role": "survivor",
+      "ru": "Никто не остался позади"
+    },
+    "no-quarter": {
+      "name": "No Quarter",
+      "owner": "The Houndmaster",
+      "role": "killer",
+      "ru": "Без пощады"
+    },
+    "no-way-out": {
+      "name": "No Way Out",
+      "owner": "The Trickster",
+      "role": "killer",
+      "ru": "Выхода нет"
+    },
+    "none-are-free": {
+      "name": "None Are Free",
+      "owner": "The Ghoul",
+      "role": "killer",
+      "ru": "Все несвободны"
+    },
+    "nowhere-to-hide": {
+      "name": "Nowhere to Hide",
+      "owner": "The Knight",
+      "role": "killer",
+      "ru": "Им не укрыться"
+    },
+    "object-of-obsession": {
+      "name": "Object of Obsession",
+      "owner": "Laurie Strode",
+      "role": "survivor",
+      "ru": null
+    },
+    "off-the-record": {
+      "name": "Off the Record",
+      "owner": "Zarina Kassir",
+      "role": "survivor",
+      "ru": "Без огласки"
+    },
+    "one-track-mind": {
+      "name": "One-Track Mind",
+      "owner": null,
+      "role": "killer",
+      "ru": null
+    },
+    "one-two-three-four": {
+      "name": "One-Two-Three-Four!",
+      "owner": "Vee Boonyasak",
+      "role": "survivor",
+      "ru": "Раз, два, три, четыре!"
+    },
+    "open-handed": {
+      "name": "Open-Handed",
+      "owner": "Ace Visconti",
+      "role": "survivor",
+      "ru": "Игра в открытую"
+    },
+    "oppression": {
+      "name": "Oppression",
+      "owner": "The Twins",
+      "role": "killer",
+      "ru": "Притеснение"
+    },
+    "overcharge": {
+      "name": "Overcharge",
+      "owner": "The Doctor",
+      "role": "killer",
+      "ru": "Перегрузка"
+    },
+    "overcome": {
+      "name": "Overcome",
+      "owner": "Jonah Vasquez",
+      "role": "survivor",
+      "ru": "Преодоление"
+    },
+    "overwhelming-presence": {
+      "name": "Overwhelming Presence",
+      "owner": "The Doctor",
+      "role": "killer",
+      "ru": "Невыносимое присутствие"
+    },
+    "overzealous": {
+      "name": "Overzealous",
+      "owner": "Haddie Kaur",
+      "role": "survivor",
+      "ru": "Усердие"
+    },
+    "parental-guidance": {
+      "name": "Parental Guidance",
+      "owner": "Yoichi Asakawa",
+      "role": "survivor",
+      "ru": "Родительская забота"
+    },
+    "phantom-fear": {
+      "name": "Phantom Fear",
+      "owner": "The Animatronic",
+      "role": "killer",
+      "ru": "Фантомный страх"
+    },
+    "pharmacy": {
+      "name": "Pharmacy",
+      "owner": "Quentin Smith",
+      "role": "survivor",
+      "ru": "Аптекарь"
+    },
+    "play-with-your-food": {
+      "name": "Play with Your Food",
+      "owner": "The Shape",
+      "role": "killer",
+      "ru": null
+    },
+    "plot-twist": {
+      "name": "Plot Twist",
+      "owner": "Nicolas Cage",
+      "role": "survivor",
+      "ru": "Вот это поворот"
+    },
+    "plunderers-instinct": {
+      "name": "Plunderer's Instinct",
+      "owner": null,
+      "role": "survivor",
+      "ru": "Мародерское чутье"
+    },
+    "poised": {
+      "name": "Poised",
+      "owner": "Jane Romero",
+      "role": "survivor",
+      "ru": "Равновесие"
+    },
+    "pop-goes-the-weasel": {
+      "name": "Pop Goes the Weasel",
+      "owner": "The Clown",
+      "role": "killer",
+      "ru": "Чертик из табакерки"
+    },
+    "potential-energy": {
+      "name": "Potential Energy",
+      "owner": "Vittorio Toscano",
+      "role": "survivor",
+      "ru": "Потенциальная энергия"
+    },
+    "power-struggle": {
+      "name": "Power Struggle",
+      "owner": "Élodie Rakoto",
+      "role": "survivor",
+      "ru": "Отчаянная борьба"
+    },
+    "predator": {
+      "name": "Predator",
+      "owner": "The Wraith",
+      "role": "killer",
+      "ru": "Хищник"
+    },
+    "premonition": {
+      "name": "Premonition",
+      "owner": null,
+      "role": "survivor",
+      "ru": "Предчувствие"
+    },
+    "prove-thyself": {
+      "name": "Prove Thyself",
+      "owner": "Dwight Fairfield",
+      "role": "survivor",
+      "ru": "Прояви себя"
+    },
+    "quick-and-quiet": {
+      "name": "Quick & Quiet",
+      "owner": "Meg Thomas",
+      "role": "survivor",
+      "ru": "Быстрый и тихий"
+    },
+    "quick-gambit": {
+      "name": "Quick Gambit",
+      "owner": "Vittorio Toscano",
+      "role": "survivor",
+      "ru": "Быстрый гамбит"
+    },
+    "rampage": {
+      "name": "Rampage",
+      "owner": "The Slasher",
+      "role": "killer",
+      "ru": "Неистовство"
+    },
+    "rancor": {
+      "name": "Rancor",
+      "owner": "The Spirit",
+      "role": "killer",
+      "ru": "Ненависть"
+    },
+    "rapid-brutality": {
+      "name": "Rapid Brutality",
+      "owner": "The Xenomorph",
+      "role": "killer",
+      "ru": "Быстрая жестокость"
+    },
+    "rapid-response": {
+      "name": "Rapid Response",
+      "owner": "Orela Rose",
+      "role": "survivor",
+      "ru": "Быстрое реагирование"
+    },
+    "ravenous": {
+      "name": "Ravenous",
+      "owner": "The Krasue",
+      "role": "killer",
+      "ru": "Голод"
+    },
+    "reactive-healing": {
+      "name": "Reactive Healing",
+      "owner": "Ada Wong",
+      "role": "survivor",
+      "ru": "Поспешное лечение"
+    },
+    "reassurance": {
+      "name": "Reassurance",
+      "owner": "Rebecca Chambers",
+      "role": "survivor",
+      "ru": "Ободрение"
+    },
+    "red-herring": {
+      "name": "Red Herring",
+      "owner": "Zarina Kassir",
+      "role": "survivor",
+      "ru": "Обман во благо"
+    },
+    "remember-me": {
+      "name": "Remember Me",
+      "owner": "The Nightmare",
+      "role": "killer",
+      "ru": "Помни меня"
+    },
+    "repressed-alliance": {
+      "name": "Repressed Alliance",
+      "owner": "Cheryl Mason",
+      "role": "survivor",
+      "ru": "Скрытый союз"
+    },
+    "residual-manifest": {
+      "name": "Residual Manifest",
+      "owner": "Haddie Kaur",
+      "role": "survivor",
+      "ru": "Остаточное проявление"
+    },
+    "resilience": {
+      "name": "Resilience",
+      "owner": null,
+      "role": "survivor",
+      "ru": "Устойчивость"
+    },
+    "resurgence": {
+      "name": "Resurgence",
+      "owner": "Jill Valentine",
+      "role": "survivor",
+      "ru": "Поправка"
+    },
+    "road-life": {
+      "name": "Road Life",
+      "owner": "Vee Boonyasak",
+      "role": "survivor",
+      "ru": "Жизнь в дороге"
+    },
+    "rookie-spirit": {
+      "name": "Rookie Spirit",
+      "owner": "Leon Scott Kennedy",
+      "role": "survivor",
+      "ru": "Дух новичка"
+    },
+    "saboteur": {
+      "name": "Saboteur",
+      "owner": "Jake Park",
+      "role": "survivor",
+      "ru": "Крушитель"
+    },
+    "salvations-cry": {
+      "name": "Salvation's Cry",
+      "owner": "Aurora Stardotter",
+      "role": "survivor",
+      "ru": "Зов на помощь"
+    },
+    "save-the-best-for-last": {
+      "name": "Save the Best for Last",
+      "owner": "The Shape",
+      "role": "killer",
+      "ru": null
+    },
+    "scavenger": {
+      "name": "Scavenger",
+      "owner": "Gabriel Soma",
+      "role": "survivor",
+      "ru": "Утилизатор"
+    },
+    "scene-partner": {
+      "name": "Scene Partner",
+      "owner": "Nicolas Cage",
+      "role": "survivor",
+      "ru": "Партнер по сцене"
+    },
+    "scourge-hook-floods-of-rage": {
+      "name": "Scourge Hook: Floods of Rage",
+      "owner": "The Onryō",
+      "role": "killer",
+      "ru": "Секущий крюк: пучина ярости"
+    },
+    "scourge-hook-gift-of-pain": {
+      "name": "Scourge Hook: Gift of Pain",
+      "owner": "The Cenobite",
+      "role": "killer",
+      "ru": null
+    },
+    "scourge-hook-hangmans-trick": {
+      "name": "Scourge Hook: Hangman's Trick",
+      "owner": "The Pig",
+      "role": "killer",
+      "ru": "Секущий крюк: секрет палача"
+    },
+    "scourge-hook-jagged-compass": {
+      "name": "Scourge Hook: Jagged Compass",
+      "owner": "The Houndmaster",
+      "role": "killer",
+      "ru": "Секущий крюк: щербатый компас"
+    },
+    "scourge-hook-monstrous-shrine": {
+      "name": "Scourge Hook: Monstrous Shrine",
+      "owner": null,
+      "role": "killer",
+      "ru": "Секущий крюк: чудовищный храм"
+    },
+    "scourge-hook-pain-resonance": {
+      "name": "Scourge Hook: Pain Resonance",
+      "owner": "The Artist",
+      "role": "killer",
+      "ru": "Секущий крюк: резонанс боли"
+    },
+    "scourge-hook-weeping-wounds": {
+      "name": "Scourge Hook: Weeping Wounds",
+      "owner": null,
+      "role": "killer",
+      "ru": "Секущий крюк: сочащиеся раны"
+    },
+    "second-wind": {
+      "name": "Second Wind",
+      "owner": "Steve Harrington",
+      "role": "survivor",
+      "ru": "Второе дыхание"
+    },
+    "secret-project": {
+      "name": "Secret Project",
+      "owner": "The First",
+      "role": "killer",
+      "ru": "Секретный проект"
+    },
+    "see-how-they-run": {
+      "name": "See How They Run",
+      "owner": null,
+      "role": "killer",
+      "ru": "Смотри, они бегут"
+    },
+    "self-care": {
+      "name": "Self-Care",
+      "owner": "Claudette Morel",
+      "role": "survivor",
+      "ru": "Сам себе доктор"
+    },
+    "self-preservation": {
+      "name": "Self-Preservation",
+      "owner": "Lee Yun-jin",
+      "role": "survivor",
+      "ru": "Самосохранение"
+    },
+    "septic-touch": {
+      "name": "Septic Touch",
+      "owner": "The Dredge",
+      "role": "killer",
+      "ru": "Тлетворное касание"
+    },
+    "shadowborn": {
+      "name": "Shadowborn",
+      "owner": "The Wraith",
+      "role": "killer",
+      "ru": "Детище тьмы"
+    },
+    "shared-trauma": {
+      "name": "Shared Trauma",
+      "owner": "Sienna Shaw",
+      "role": "survivor",
+      "ru": null
+    },
+    "shattered-hope": {
+      "name": "Shattered Hope",
+      "owner": null,
+      "role": "killer",
+      "ru": "Разбитые надежды"
+    },
+    "shoulder-the-burden": {
+      "name": "Shoulder the Burden",
+      "owner": "Taurie Cain",
+      "role": "survivor",
+      "ru": "Бремя на себя"
+    },
+    "silent-shadow": {
+      "name": "Silent Shadow",
+      "owner": "The Slasher",
+      "role": "killer",
+      "ru": "Безмолвная тень"
+    },
+    "slippery-meat": {
+      "name": "Slippery Meat",
+      "owner": null,
+      "role": "survivor",
+      "ru": "Скользкое мясо"
+    },
+    "sloppy-butcher": {
+      "name": "Sloppy Butcher",
+      "owner": null,
+      "role": "killer",
+      "ru": "Небрежный мясник"
+    },
+    "small-game": {
+      "name": "Small Game",
+      "owner": null,
+      "role": "survivor",
+      "ru": "Мелкая дичь"
+    },
+    "smash-hit": {
+      "name": "Smash Hit",
+      "owner": "Lee Yun-jin",
+      "role": "survivor",
+      "ru": "Ударный забег"
+    },
+    "sole-survivor": {
+      "name": "Sole Survivor",
+      "owner": "Laurie Strode",
+      "role": "survivor",
+      "ru": null
+    },
+    "solidarity": {
+      "name": "Solidarity",
+      "owner": "Jane Romero",
+      "role": "survivor",
+      "ru": "Солидарность"
+    },
+    "soul-guard": {
+      "name": "Soul Guard",
+      "owner": "Cheryl Mason",
+      "role": "survivor",
+      "ru": "Оберег души"
+    },
+    "specialist": {
+      "name": "Specialist",
+      "owner": "Lara Croft",
+      "role": "survivor",
+      "ru": "Специалист"
+    },
+    "spies-from-the-shadows": {
+      "name": "Spies from the Shadows",
+      "owner": null,
+      "role": "killer",
+      "ru": "Сумеречные шпионы"
+    },
+    "spine-chill": {
+      "name": "Spine Chill",
+      "owner": null,
+      "role": "survivor",
+      "ru": "Мурашки по спине"
+    },
+    "spirit-fury": {
+      "name": "Spirit Fury",
+      "owner": "The Spirit",
+      "role": "killer",
+      "ru": "Ярость духа"
+    },
+    "sprint-burst": {
+      "name": "Sprint Burst",
+      "owner": "Meg Thomas",
+      "role": "survivor",
+      "ru": "Спринтер"
+    },
+    "stake-out": {
+      "name": "Stake Out",
+      "owner": "David Tapp",
+      "role": "survivor",
+      "ru": "Выслеживание подозреваемого"
+    },
+    "starstruck": {
+      "name": "Starstruck",
+      "owner": "The Trickster",
+      "role": "killer",
+      "ru": "Фанатение"
+    },
+    "still-sight": {
+      "name": "Still Sight",
+      "owner": "The Troupe",
+      "role": "survivor",
+      "ru": "Замри и увидишь"
+    },
+    "streetwise": {
+      "name": "Streetwise",
+      "owner": "Nea Karlsson",
+      "role": "survivor",
+      "ru": "Уроки улиц"
+    },
+    "strength-in-shadows": {
+      "name": "Strength in Shadows",
+      "owner": "Sable Ward",
+      "role": "survivor",
+      "ru": "Сила во мраке"
+    },
+    "stridor": {
+      "name": "Stridor",
+      "owner": "The Nurse",
+      "role": "killer",
+      "ru": "Стридор"
+    },
+    "superior-anatomy": {
+      "name": "Superior Anatomy",
+      "owner": "The Mastermind",
+      "role": "killer",
+      "ru": "Лучшая анатомия"
+    },
+    "surge": {
+      "name": "Surge",
+      "owner": "The Demogorgon",
+      "role": "killer",
+      "ru": "Выброс"
+    },
+    "surveillance": {
+      "name": "Surveillance",
+      "owner": "The Pig",
+      "role": "killer",
+      "ru": "Наблюдение"
+    },
+    "teamwork-collective-stealth": {
+      "name": "Teamwork: Collective Stealth",
+      "owner": "Renato Lyra",
+      "role": "survivor",
+      "ru": "Командная работа: общая скрытность"
+    },
+    "teamwork-full-circuit": {
+      "name": "Teamwork: Full Circuit",
+      "owner": "Dustin Henderson",
+      "role": "survivor",
+      "ru": "Командная работа: полная схема"
+    },
+    "teamwork-power-of-two": {
+      "name": "Teamwork: Power of Two",
+      "owner": "Thalita Lyra",
+      "role": "survivor",
+      "ru": "Командная работа: быстрая пара"
+    },
+    "teamwork-soft-spoken": {
+      "name": "Teamwork: Soft-Spoken",
+      "owner": "Eleven",
+      "role": "survivor",
+      "ru": "Командная работа: приглушение"
+    },
+    "teamwork-throw-down": {
+      "name": "Teamwork: Throw Down",
+      "owner": "Michonne Grimes",
+      "role": "survivor",
+      "ru": "Командная работа: скромная победа"
+    },
+    "teamwork-toughen-up": {
+      "name": "Teamwork: Toughen Up",
+      "owner": "Rick Grimes",
+      "role": "survivor",
+      "ru": "Командная работа: собраться с силами"
+    },
+    "technician": {
+      "name": "Technician",
+      "owner": "Feng Min",
+      "role": "survivor",
+      "ru": "Техник"
+    },
+    "tenacity": {
+      "name": "Tenacity",
+      "owner": "David Tapp",
+      "role": "survivor",
+      "ru": "Выдержка"
+    },
+    "terminus": {
+      "name": "Terminus",
+      "owner": "The Mastermind",
+      "role": "killer",
+      "ru": "Последний этап"
+    },
+    "territorial-imperative": {
+      "name": "Territorial Imperative",
+      "owner": "The Huntress",
+      "role": "killer",
+      "ru": "Территориальный императив"
+    },
+    "thanatophobia": {
+      "name": "Thanatophobia",
+      "owner": "The Nurse",
+      "role": "killer",
+      "ru": "Танатофобия"
+    },
+    "this-is-not-happening": {
+      "name": "This Is Not Happening",
+      "owner": null,
+      "role": "survivor",
+      "ru": "Этому не бывать"
+    },
+    "thrilling-tremors": {
+      "name": "Thrilling Tremors",
+      "owner": "The Ghost Face",
+      "role": "killer",
+      "ru": "Пугающая тряска"
+    },
+    "thwack": {
+      "name": "THWACK!",
+      "owner": "The Skull Merchant",
+      "role": "killer",
+      "ru": "Бац!"
+    },
+    "tinkerer": {
+      "name": "Tinkerer",
+      "owner": "The Hillbilly",
+      "role": "killer",
+      "ru": "Умелец"
+    },
+    "trail-of-torment": {
+      "name": "Trail of Torment",
+      "owner": "The Executioner",
+      "role": "killer",
+      "ru": "Тропа терзаний"
+    },
+    "troubleshooter": {
+      "name": "Troubleshooter",
+      "owner": "Gabriel Soma",
+      "role": "survivor",
+      "ru": "Ремонтник"
+    },
+    "turn-back-the-clock": {
+      "name": "Turn Back the Clock",
+      "owner": "The First",
+      "role": "killer",
+      "ru": "Перевести часы назад"
+    },
+    "ultimate-weapon": {
+      "name": "Ultimate Weapon",
+      "owner": "The Xenomorph",
+      "role": "killer",
+      "ru": "Совершенное оружие"
+    },
+    "unbound": {
+      "name": "Unbound",
+      "owner": "The Unknown",
+      "role": "killer",
+      "ru": "Свободное"
+    },
+    "unbreakable": {
+      "name": "Unbreakable",
+      "owner": "Bill Overbeck",
+      "role": "survivor",
+      "ru": "Несокрушимый"
+    },
+    "undone": {
+      "name": "Undone",
+      "owner": "The Unknown",
+      "role": "killer",
+      "ru": "Незавершенное"
+    },
+    "unforeseen": {
+      "name": "Unforeseen",
+      "owner": "The Unknown",
+      "role": "killer",
+      "ru": "Непредвиденное"
+    },
+    "unnerving-presence": {
+      "name": "Unnerving Presence",
+      "owner": "The Trapper",
+      "role": "killer",
+      "ru": "Пугающее присутствие"
+    },
+    "unrelenting": {
+      "name": "Unrelenting",
+      "owner": null,
+      "role": "killer",
+      "ru": "Безжалостный"
+    },
+    "up-the-ante": {
+      "name": "Up the Ante",
+      "owner": "Ace Visconti",
+      "role": "survivor",
+      "ru": "Повысить ставки"
+    },
+    "urban-evasion": {
+      "name": "Urban Evasion",
+      "owner": "Nea Karlsson",
+      "role": "survivor",
+      "ru": "Городской бег"
+    },
+    "valkyries-rage": {
+      "name": "Valkyrie's Rage",
+      "owner": "Sienna Shaw",
+      "role": "survivor",
+      "ru": null
+    },
+    "vigil": {
+      "name": "Vigil",
+      "owner": "Quentin Smith",
+      "role": "survivor",
+      "ru": "Бессонница"
+    },
+    "visionary": {
+      "name": "Visionary",
+      "owner": "Felix Richter",
+      "role": "survivor",
+      "ru": "Визионер"
+    },
+    "wake-up": {
+      "name": "Wake Up!",
+      "owner": "Quentin Smith",
+      "role": "survivor",
+      "ru": "Проснись"
+    },
+    "wandering-eye": {
+      "name": "Wandering Eye",
+      "owner": "The Krasue",
+      "role": "killer",
+      "ru": "Блуждающий взгляд"
+    },
+    "we-see-you": {
+      "name": "We See You",
+      "owner": "Eleven",
+      "role": "survivor",
+      "ru": "Мы тебя видим"
+    },
+    "weave-attunement": {
+      "name": "Weave Attunement",
+      "owner": "The Lich",
+      "role": "killer",
+      "ru": "Связь с плетением"
+    },
+    "well-make-it": {
+      "name": "We'll Make It",
+      "owner": null,
+      "role": "survivor",
+      "ru": "Мы справимся"
+    },
+    "were-gonna-live-forever": {
+      "name": "We're Gonna Live Forever",
+      "owner": "David King",
+      "role": "survivor",
+      "ru": "Мы будем жить вечно"
+    },
+    "whispers": {
+      "name": "Whispers",
+      "owner": null,
+      "role": "killer",
+      "ru": "Шепоты"
+    },
+    "wicked": {
+      "name": "Wicked",
+      "owner": "Sable Ward",
+      "role": "survivor",
+      "ru": "Дерзость"
+    },
+    "wide-open-throttle": {
+      "name": "Wide Open Throttle",
+      "owner": "Shane Wiigwaas",
+      "role": "survivor",
+      "ru": "Полный газ!"
+    },
+    "will-to-live": {
+      "name": "Will to Live",
+      "owner": null,
+      "role": "survivor",
+      "ru": "Воля к жизни"
+    },
+    "windows-of-opportunity": {
+      "name": "Windows of Opportunity",
+      "owner": "Kate Denson",
+      "role": "survivor",
+      "ru": "Уникальная возможность"
+    },
+    "wiretap": {
+      "name": "Wiretap",
+      "owner": "Ada Wong",
+      "role": "survivor",
+      "ru": "Жучок"
+    },
+    "zanshin-tactics": {
+      "name": "Zanshin Tactics",
+      "owner": "The Oni",
+      "role": "killer",
+      "ru": "Тактика зансин"
+    }
+  },
+  "rename_hints": {
+    "deadlock": "no-holds-barred",
+    "decisive-strike": "will-to-live",
+    "dying-light": "cull-the-weak",
+    "hex-plaything": "hex-fortune-s-fool",
+    "object-of-obsession": "bound-by-obsession",
+    "play-with-your-food": "see-how-they-run",
+    "save-the-best-for-last": "keep-them-waiting",
+    "scourge-hook-gift-of-pain": "scourge-hook-weeping-wounds",
+    "sole-survivor": "down-to-the-last"
+  },
+  "schema": 1
+}

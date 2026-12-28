@@ -1,0 +1,89 @@
+name: Catalog refresh
+
+on:
+  schedule:
+    - cron: '23 4 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/catalog-sync.yml'
+      - 'scripts/catalog_sync.py'
+      - 'tests/test_catalog_sync.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: catalog-refresh
+  cancel-in-progress: false
+
+jobs:
+  propose:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test source parsing and safe proposal generation
+        run: python -m unittest discover -s tests -p test_catalog_sync.py -v
+      - name: Check public catalogs
+        run: |
+          python -m scripts.catalog_sync --report "$RUNNER_TEMP/catalog-review.md"
+          cat "$RUNNER_TEMP/catalog-review.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify compatibility and create a review pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if git diff --quiet -- assets/catalog.json assets/catalog-source-state.json; then
+            echo "No catalog changes."
+            exit 0
+          fi
+          # Compare against the actual previous published catalog, not just the
+          # compatibility floor bundled in application code.
+          python - <<'PY'
+          import json, subprocess
+          from dbd_tracker.catalog_updates import read, validate
+          old = json.loads(subprocess.check_output(["git", "show", "HEAD:assets/catalog.json"]))
+          validate(read("assets/catalog.json"), old)
+          PY
+          # Never overwrite a pending human review, even when a later patch lands.
+          pending="$(gh pr list --state open --limit 100 --json headRefName --jq '[.[] | select(.headRefName | startswith("automation/catalog-refresh-"))] | length')"
+          if [[ "$pending" != "0" ]]; then
+            echo "An earlier catalog proposal is awaiting review. No branch was changed."
+            exit 0
+          fi
+          digest="$(git diff -- assets/catalog.json assets/catalog-source-state.json | sha256sum | cut -c1-16)"
+          branch="automation/catalog-refresh-$digest"
+          existing="$(gh pr list --state all --head "$branch" --json number --jq 'length')"
+          if [[ "$existing" != "0" ]]; then
+            echo "This exact proposal has already been reviewed."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin "refs/heads/$branch" >/dev/null; then
+            # Retry a previously failed PR creation without replacing any edits.
+            git fetch origin "refs/heads/$branch"
+            git diff --quiet FETCH_HEAD -- assets/catalog.json assets/catalog-source-state.json || {
+              echo "Existing proposal branch was modified; leaving it untouched."
+              exit 1
+            }
+          else
+            git add -- assets/catalog.json assets/catalog-source-state.json
+            git commit -m "Propose updated game catalog metadata"
+            git push origin "HEAD:refs/heads/$branch"
+          fi
+          gh pr create --base main --head "$branch" \
+            --title "Review character and perk catalog updates" \
+            --body-file "$RUNNER_TEMP/catalog-review.md"

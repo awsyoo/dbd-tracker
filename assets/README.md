@@ -45,3 +45,5 @@ See [game rules and material inventory](../docs/release-readiness.md) for unreso
 ### Independent catalog
 
 `catalog.json` is the full versioned public metadata snapshot (schema 1). See [developer instructions](../docs/development.md#publish-catalog-metadata-independently). Legacy character and translation files and built-in signature labels are retained as the compatibility floor. The catalog contains names only and does not distribute artwork or new recognition models.
+
+The daily catalog proposal workflow uses DBD-Toolbox's English metadata and DBD Perk Randomizer's Russian name metadata. `catalog-source-state.json` is only a maintainer-side record of observed public names, source IDs and alias changes; it is not distributed in the installer or downloaded by the application. See [scheduled catalog proposals](../docs/development.md#scheduled-catalog-proposals).

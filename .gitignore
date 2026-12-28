@@ -3,6 +3,7 @@
 !config.example.json
 !assets/counter-digit-templates.json
 !assets/catalog.json
+!assets/catalog-source-state.json
 *.json.tmp
 *.sqlite*
 *.db*
