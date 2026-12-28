@@ -283,13 +283,21 @@
     "See who you have played with or against, when you first met and how often your paths cross. Explore shared matches in the encounter graph.",
     "Узнай, с кем играл вместе или против кого, когда встретился впервые и как часто пересекаетесь. Исследуй совместные матчи на графе."
   ],
+  "buildsdesktopalt": [
+    "DBD Tracker builds table with four compact perk tiles per build",
+    "Таблица билдов DBD Tracker с четырьмя компактными обозначениями перков"
+  ],
+  "buildsdesktopcaption": [
+    "Builds with example data. Initials are shown until local artwork is imported.",
+    "Билды с тестовыми данными. До импорта изображений показаны сокращения названий."
+  ],
   "f3": [
     "Understand the builds you meet",
     "Перки и билды игроков"
   ],
   "f3d": [
-    "Compare your own builds with those of allies and opponents, including anonymous participants. Search for current and former perk names.",
-    "Сравнивай свои билды с билдами союзников и противников, включая анонимов. Ищи перки по актуальным и прежним названиям."
+    "Compare your own builds with those of allies and opponents, including anonymous participants. Search current and former names, and import local perk artwork for visual builds.",
+    "Сравнивай свои билды с билдами союзников и противников, включая анонимов. Ищи перки по актуальным и прежним названиям и добавляй локальные иконки для отображения билдов."
   ],
   "f4": [
     "See how your play changes",

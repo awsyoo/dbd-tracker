@@ -18,7 +18,7 @@ Turn your scoreboard into a searchable match history. See your progress, which p
 | :--- | :--- |
 | **Scoreboard recognition**<br>Press F9 after a match to read nicknames, characters, scores, results and perks. Correct any mistakes before saving. | **Match history**<br>Search, filter, edit and delete saved matches in one desktop app. |
 | **[Personal statistics](#personal-statistics)**<br>Separate survivor and killer results, escape and kill rates, streaks, maps, activity and sessions. | **[Players](docs/player-profiles.md)**<br>Repeat encounters, player profiles, observed shared matches and encounter graph. |
-| **Perks & builds**<br>Compare your own and other players' loadouts, including anonymous participants. | **Characters & matchups**<br>Explore character usage and your results against individual killers. |
+| **Perks & builds**<br>Compare loadouts, including anonymous participants, with optional local perk artwork. | **Characters & matchups**<br>Explore character usage and your results against individual killers. |
 
 ## Quick start
 

@@ -69,6 +69,15 @@ def main(output):
                 x, y = root.winfo_rootx(), root.winfo_rooty()
                 frame = ImageGrab.grab(bbox=(x, y, x + root.winfo_width(), y + root.winfo_height()))
                 frame.convert("RGB").save(output / (name + ".webp"), quality=92)
+            root.geometry(f"{min(1150, root.winfo_screenwidth()-40)}x{min(740, root.winfo_screenheight()-60)}+10+10")
+            root._workspace.nav["perks"][0].invoke()
+            root._workspace.pages["perks"].show_perk_tab("builds")
+            root.update()
+            time.sleep(.2)
+            root.update()
+            x, y = root.winfo_rootx(), root.winfo_rooty()
+            frame = ImageGrab.grab(bbox=(x, y, x + root.winfo_width(), y + root.winfo_height()))
+            frame.convert("RGB").save(output / "desktop-builds.webp", quality=92)
         cfg = {**tracker.DEFAULT_CONFIG, "my_nickname": "DemoPlayer", "language": "en",
                "auto_check_updates": False, "map_tracking_enabled": False}
         tracker.run_gui(cfg, store, preview_driver=driver)

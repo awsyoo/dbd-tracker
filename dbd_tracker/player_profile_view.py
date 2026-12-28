@@ -4,6 +4,7 @@ import tkinter as tk
 from tkinter import ttk
 from dbd_tracker import desktop_theme as theme
 from dbd_tracker.player_directory import profile_stats,co_players
+from dbd_tracker.perk_icon_view import PerkRows
 
 def _label(language,ru,en):return ru if language=="ru" else en
 
@@ -25,7 +26,7 @@ def _clear(frame):
 def _roles(language,role):
     return _label(language,"Выживший","Survivor") if role=="survivor" else _label(language,"Убийца","Killer") if role=="killer" else _label(language,"Неизвестно","Unknown")
 
-def loadouts_tab(frame, player, matches, decode, character, perk_name, language):
+def loadouts_tab(frame, player, matches, decode, character, perk_name, language, *, artwork=None):
     _clear(frame)
     L=lambda a,b:_label(language,a,b)
     data=profile_stats(player,matches,decode)
@@ -43,27 +44,45 @@ def loadouts_tab(frame, player, matches, decode, character, perk_name, language)
     ttk.Label(frame,textvariable=summary,style="Muted.TLabel").pack(anchor="w",pady=(0,8))
     detail=tk.StringVar(master=frame)
     ttk.Label(frame,textvariable=detail,wraplength=740,style="Surface.TLabel",padding=8).pack(side="bottom",fill="x",pady=(8,0))
+    pageline=ttk.Frame(frame);pageline.pack(side="bottom",fill="x",pady=(5,0))
+    page=0;page_label=tk.StringVar(master=frame)
+    ttk.Label(pageline,textvariable=page_label,style="Muted.TLabel").pack(side="left")
+    def turn(delta):
+        nonlocal page
+        page+=delta;render(reset=False)
+    next_button=ttk.Button(pageline,text=L("Далее ›","Next ›"),style="Toolbar.TButton",command=lambda:turn(1));next_button.pack(side="right")
+    prev_button=ttk.Button(pageline,text=L("‹ Назад","‹ Back"),style="Toolbar.TButton",command=lambda:turn(-1));prev_button.pack(side="right",padx=6)
     tree=_table(frame,("name","role","count","share"),(L("Название","Name"),L("Роль","Role"),L("Встречи","Matches"),L("Доля","Share")),(470,105,90,88))
+    pictures=PerkRows(tree,artwork,"",4)
     def show_detail(_=None):
         selected=tree.selection()
         detail.set(tree.item(selected[0],"values")[0] if selected else L("Выбери строку для подробностей","Select a row for details"))
     tree.bind("<<TreeviewSelect>>",show_detail)
-    def render():
+    def render(reset=True):
+        nonlocal page
+        if reset:page=0
         kind=category.get();role=next(k for k,v in modes.items() if v==view.get())
         for k,button in buttons.items():button.configure(style="TabActive.TButton" if k==kind else "Tab.TButton")
-        tree.delete(*tree.get_children())
+        tree.delete(*tree.get_children());pictures.clear()
+        if kind in ("builds","perks"):pictures.enable(4 if kind=="builds" else 1)
+        else:pictures.disable()
         totals=data["complete_builds"] if kind=="builds" else data["known_perks"] if kind=="perks" else data["role_counts"]
         summary.set(L("Матчей с полным билдом: ","Complete builds: ")+str(sum(n for r,n in data["complete_builds"].items() if role=="all" or r==role))+
                     "   ·   "+L("Матчей с данными о перках: ","Matches with perk data: ")+str(sum(n for r,n in data["known_perks"].items() if role=="all" or r==role)))
         outcomes={"dead":L("Погиб","Died"),"escaped":L("Побег","Escaped"),"left":L("Выход","Left"),"partial":L("Частичный итог","Partial result"),"unknown":L("Неизвестно","Unknown")}
-        for (r,name),count in sorted(data[kind].items(),key=lambda x:(-x[1],str(x[0]))):
-            if role!="all" and role!=r:continue
+        rows=[(key,count) for key,count in sorted(data[kind].items(),key=lambda x:(-x[1],str(x[0]))) if role=="all" or role==key[0]]
+        pages=max(1,(len(rows)+99)//100);page=max(0,min(page,pages-1))
+        page_label.set(L("Страница","Page")+f" {page+1}/{pages}")
+        prev_button.configure(state="normal" if page else "disabled")
+        next_button.configure(state="normal" if page+1<pages else "disabled")
+        for (r,name),count in rows[page*100:(page+1)*100]:
             if kind=="builds":label=" · ".join(perk_name(v) if v else L("Пусто","Empty") for v in name)
             elif kind=="perks":label=perk_name(name)
             elif kind=="characters":label=character(name)
             else:label=outcomes.get(name,name)
             denominator=totals[r]
-            tree.insert("","end",values=(label,_roles(language,r),count,f"{count/denominator:.0%}" if denominator else "—"))
+            icon=pictures.image(r,name if kind=="builds" else (name,)) if kind in ("builds","perks") else ""
+            tree.insert("","end",image=icon,values=(label,_roles(language,r),count,f"{count/denominator:.0%}" if denominator else "—"))
         if not tree.get_children():tree.insert("","end",values=(L("Нет записанных данных","No recorded data"),"","",""))
         tree.selection_set(tree.get_children()[0]);show_detail()
     for key,label in labels.items():

@@ -5,6 +5,7 @@ from dbd_tracker import desktop_theme as theme
 from dbd_tracker.ui_controls import search_field
 from dbd_tracker.localization import translate
 from dbd_tracker.character_stats import build_character_stats, sort_characters
+from dbd_tracker.perk_icon_view import PerkRows,PerkSlot
 
 PAGE = 100
 ROLES = {"survivor":"Выживший","killer":"Убийца"}
@@ -13,7 +14,7 @@ OUTCOMES = {"escaped":"Побег","dead":"Погиб","left":"Выход","unkn
 
 
 def open_characters(parent, fetch, catalog, language, display_character, search_character,
-                    display_perk, date, open_match, *, embedded=False):
+                    display_perk, date, open_match, *, embedded=False, artwork=None):
     L=lambda s:translate(language,s)
     win=theme.page_window(parent,L("DBD Tracker · Персонажи"),(1200, 750),(790, 500),embedded)
     shell=ttk.Frame(win,padding=20);shell.pack(fill="both",expand=True)
@@ -154,6 +155,7 @@ def open_characters(parent, fetch, catalog, language, display_character, search_
     hist_frame=ttk.Frame(table_shell);build_frame=ttk.Frame(table_shell)
     hist=make_table(hist_frame,("date","id","relation","score","outcome"),("Дата","Матч","Отношение","Очки","Исход"),(180,90,130,125,150))
     builds=make_table(build_frame,("name","picks","share","known","rate"),("Билд","Выборов","Частота выбора","Исходов известно","Побеги, %"),(475,95,120,130,120))
+    pictures=PerkRows(builds,artwork,"",4)
     nav=ttk.Frame(profile);nav.pack(fill="x",pady=(6,0))
     page=tk.StringVar(master=win);ttk.Label(nav,textvariable=page,style="Muted.TLabel").pack(side="left")
     def turn(delta):
@@ -163,6 +165,11 @@ def open_characters(parent, fetch, catalog, language, display_character, search_
     detail=tk.StringVar(master=win)
     detail_label=ttk.Label(profile,textvariable=detail,style="Surface.TLabel",wraplength=1030,justify="left",padding=10)
     detail_label.pack(fill="x",pady=(8,8))
+    icon_strip=ttk.Frame(profile)
+    icon_strip.pack(anchor="w",pady=(0,6))
+    icons=[PerkSlot(icon_strip,artwork,size=38) for _ in range(4)]
+    from dbd_tracker.journal_view import HoverTip
+    tips=[HoverTip(icon) for icon in icons]
     pf=ttk.Frame(profile);pf.pack(fill="x")
     if not embedded:ttk.Button(pf,text=L("Закрыть"),command=close).pack(side="left")
     match_button=ttk.Button(pf,text=L("Открыть матч"),style="Accent.TButton",command=lambda:edit())
@@ -181,8 +188,12 @@ def open_characters(parent, fetch, catalog, language, display_character, search_
         r=current_detail()
         history=state["profile_tab"]=="history"
         match_button.configure(state="normal" if history and r else "disabled")
+        for icon in icons:icon.pack_forget()
         if r is None:
             detail.set(L("Нет данных для выбранных фильтров."));return
+        for value,icon,tip in zip(r.perks,icons,tips):
+            icon.show(selected("role"),value);icon.pack(side="left",padx=(0,5))
+            tip.text=L("Не распознан") if value is None else display_perk(value) if value else L("Нет перка")
         if history:
             text=" · ".join(L("Не распознан") if p is None else display_perk(p) if p else L("Нет перка") for p in r.perks) if r.perks else L("Без записи перков")
             detail.set(f"{L('Перки игрока')}: {text}")
@@ -207,6 +218,7 @@ def open_characters(parent, fetch, catalog, language, display_character, search_
         start=state["profile_page"]*PAGE
         t=hist if history else builds
         t.delete(*t.get_children())
+        if not history:pictures.clear()
         state["profile_rows"]=rows[start:start+PAGE]
         for i,r in enumerate(state["profile_rows"]):
             if history:
@@ -216,7 +228,7 @@ def open_characters(parent, fetch, catalog, language, display_character, search_
             else:
                 values=(build_name(r.perks),r.confirmed,pct(r.pick_rate),r.known,pct(r.result_rate))
                 group="missing" if r.known==0 else "small" if r.known<10 else "normal"
-            t.insert("","end",iid=str(i),values=values,tags=(f"{group}{i%2}",))
+            t.insert("","end",iid=str(i),image="" if history else pictures.image(selected("role"),r.perks),values=values,tags=(f"{group}{i%2}",))
         if state["profile_rows"]:t.selection_set("0");t.see("0")
         page.set(L("Страница {page} из {pages}").format(page=state["profile_page"]+1,pages=pages))
         prev.configure(state="normal" if state["profile_page"] else "disabled")

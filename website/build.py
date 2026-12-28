@@ -81,6 +81,11 @@ def build(destination, release=None):
         shutil.copyfile(screenshot, destination / "assets" / screenshot.name)
     else:
         template = re.sub(r'<section class="wrap actual-product".*?</section>\s*', '', template, flags=re.S)
+    builds = SOURCE / "desktop-builds.webp"
+    if builds.is_file():
+        shutil.copyfile(builds, destination / "assets" / builds.name)
+    else:
+        template = re.sub(r'<!-- builds-preview -->.*?<!-- /builds-preview -->', '', template, flags=re.S)
     for index, lang in enumerate(("en", "ru")):
         ru = lang == "ru"
         values = {key: pair[index] for key, pair in copy.items()}

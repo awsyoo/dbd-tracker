@@ -29,7 +29,7 @@ from dbd_tracker.capture_rates import normalize_rates, interval as capture_inter
 from dbd_tracker.map_stats import canonical_map_id,map_label,map_choices
 from scripts.update_app import latest_release, validate_checkout
 
-VERSION = "0.9.40"
+VERSION = "0.9.41"
 FROZEN = bool(getattr(sys, "frozen", False))
 # Bundled assets are in PyInstaller's _internal directory, not beside the exe.
 ROOT = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parents[1]
@@ -3118,6 +3118,8 @@ def run_gui(cfg, store, *, preview_driver=None):
     root._nav_logo=ImageTk.PhotoImage(Image.open(ROOT/"assets"/"logo.png").resize((32,32),Image.Resampling.LANCZOS),master=root)
     workspace=Workspace(root,L,root._nav_logo,VERSION,status,ref_status,lambda:not busy.is_set() and root.grab_current() is None)
     root._workspace=workspace
+    from dbd_tracker.perk_icons import PerkArtwork
+    artwork=PerkArtwork(DATA/"perk-icons",canonical_perk,perk_icon_name)
     from dbd_tracker.notifications import Notifications
     notices=Notifications(None if preview_driver is not None else DATA/"notifications.json")
     notification_page=None
@@ -3337,6 +3339,28 @@ def run_gui(cfg, store, *, preview_driver=None):
             status.set(L("Ошибка импорта эталонов: ")+L(str(exc)));notify("references_error")
         finally:
             busy.clear()
+    def import_perk_icons():
+        if busy.is_set():return
+        lang=language_of(cfg)
+        T=lambda ru,en:ru if lang=="ru" else en
+        answer=messagebox.askyesnocancel(T("Иконки перков","Perk icons"),
+            T("Выбери локальный набор, который разрешено использовать.\nДа: ZIP-архив; Нет: папка с PNG.\nИконки останутся на этом компьютере.",
+              "Choose a local pack you are permitted to use.\nYes: ZIP archive; No: PNG folder.\nIcons stay on this computer."),parent=root)
+        if answer is None:return
+        location=filedialog.askopenfilename(parent=root,filetypes=[("ZIP","*.zip")]) if answer else filedialog.askdirectory(parent=root)
+        if not location:return
+        busy.set()
+        status.set(T("Импорт иконок перков...","Importing perk icons..."))
+        root.update_idletasks()
+        try:
+            added,skipped=artwork.import_pack(location)
+            status.set(T("Иконок импортировано: ","Icons imported: ")+str(added)+T("; пропущено: ","; skipped: ")+str(skipped))
+        except (OSError,ValueError,RuntimeError) as exc:
+            status.set(T("Не удалось импортировать иконки.","Could not import icons."))
+        finally:
+            busy.clear()
+            refresh_perk_analysis();refresh_characters();refresh_players()
+
     def beep(success):
         try:
             import winsound
@@ -3447,7 +3471,7 @@ def run_gui(cfg, store, *, preview_driver=None):
             players_window=open_players(workspace.content,store.player_history,lang,lambda v:character_display_name(v,lang),local_datetime,player_perks,edit_player_match,embedded=True,
                 decode=decode_perks,perk_name=lambda n:perk_display_name(n,lang),
                 twitch=store.player_twitch,set_identity=assign_player_identity,open_graph=open_graph_window,
-                open_history=lambda mid:open_history(mid),open_timeline=lambda mid:show_history_timeline(mid,True))
+                open_history=lambda mid:open_history(mid),open_timeline=lambda mid:show_history_timeline(mid,True),artwork=artwork)
             workspace.show("players",players_window)
         except (sqlite3.Error,tk.TclError) as exc:
             messagebox.showerror("DBD Tracker",L("Не удалось открыть игроков: ")+str(exc),parent=root)
@@ -3480,7 +3504,7 @@ def run_gui(cfg, store, *, preview_driver=None):
         from dbd_tracker.perk_analysis_view import open_perk_analysis
         lang=language_of(cfg)
         try:
-            perk_window=open_perk_analysis(workspace.content,store.perk_observations,lang,lambda n:perk_display_name(n,lang),perk_search_choices,embedded=True)
+            perk_window=open_perk_analysis(workspace.content,store.perk_observations,lang,lambda n:perk_display_name(n,lang),perk_search_choices,embedded=True,artwork=artwork,import_icons=import_perk_icons)
             workspace.show("perks",perk_window)
         except (sqlite3.Error,tk.TclError) as exc:
             messagebox.showerror("DBD Tracker",L("Не удалось открыть перки и билды: ")+str(exc),parent=root)
@@ -3499,7 +3523,7 @@ def run_gui(cfg, store, *, preview_driver=None):
             return bool(q and name and any(q in char_key(term) for term in history_search_terms(name)))
         try:
             characters_window=open_characters(workspace.content,store.perk_observations,CHARACTERS,lang,
-                  lambda n:character_display_name(n,lang),search_character,lambda n:perk_display_name(n,lang),local_datetime,edit_player_match,embedded=True)
+                  lambda n:character_display_name(n,lang),search_character,lambda n:perk_display_name(n,lang),local_datetime,edit_player_match,embedded=True,artwork=artwork)
             workspace.show("characters",characters_window)
         except (sqlite3.Error,tk.TclError) as exc:
             messagebox.showerror("DBD Tracker",L("Не удалось открыть персонажей: ")+str(exc),parent=root)
@@ -3798,9 +3822,10 @@ def run_gui(cfg, store, *, preview_driver=None):
                 perk_line.columnconfigure(j,weight=1,uniform="perk")
                 cell=ttk.Frame(perk_line);cell.grid(row=0,column=j,padx=(0,8),sticky="ew")
                 if text_only:
-                    tile=tk.Frame(cell,width=36,height=36,bg=theme.FIELD)
-                    tile.pack(side="left",padx=(0,3));tile.pack_propagate(False)
-                    tk.Label(tile,text=str(j+1),font=("Segoe UI",12,"bold"),bg=theme.FIELD,fg=theme.MUTED).pack(expand=True)
+                    from dbd_tracker.perk_icon_view import PerkSlot
+                    tile=PerkSlot(cell,artwork,size=36)
+                    tile.pack(side="left",padx=(0,3))
+                    tile.show(r.role,r.perks[j])
                     ranked=[]
                 else:
                     icon=ImageTk.PhotoImage(crop.resize((36,36),Image.Resampling.LANCZOS),master=win);photos.append(icon)
@@ -3808,6 +3833,8 @@ def run_gui(cfg, store, *, preview_driver=None):
                     accepted,ranked=refs.suggest(crop,r.role)
                 value=r.perks[j]
                 var=tk.StringVar(master=win,value=L(PERK_UNKNOWN) if value is None else L(PERK_EMPTY) if value=="" else perk_display_name(value,language_of(cfg)))
+                if text_only:
+                    var.trace_add("write",lambda *_,tile=tile,var=var,role=r.role:tile.show(role,canonical_perk(var.get(),role)))
                 preferred=[perk_display_name(name,language_of(cfg)) for name,score in ranked]
                 choices=list(dict.fromkeys(preferred+[L(PERK_UNKNOWN),L(PERK_EMPTY)]+sorted({perk_display_name(unified_perk_name(p),language_of(cfg)) for p in PERK_NAMES.get(r.role,[])},key=str.casefold)))
                 field,entry=make_perk_picker(cell,var,choices,13 if compact else 19,tk,ttk,L("Нет совпадений"),r.role)
@@ -4074,6 +4101,7 @@ def run_gui(cfg, store, *, preview_driver=None):
     workspace.add_tool("settings","Настройки",edit_settings,("settings","preferences"))
     workspace.add_tool("csv","Открыть CSV",lambda:os.startfile(str(DATA)),("export","csv"),visible=False)
     workspace.add_tool("references","Эталоны перков",reference_import,("references","import"),visible=False)
+    workspace.add_tool("perk_icons","Импорт иконок перков",import_perk_icons,("perk icons","import artwork","иконки"),visible=False)
     workspace.add_tool("google","Google Sheets",manual_sync,("sync","синхронизация"),visible=False)
     workspace.add_tool("setup","Первичная настройка",lambda:edit_settings(True),("setup","wizard","onboarding","первый запуск"),visible=False)
     workspace.add_tool("updates","Обновления",lambda:check_updates(True),("update","version"),visible=False)

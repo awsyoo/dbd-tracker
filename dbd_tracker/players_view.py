@@ -9,6 +9,8 @@ from dbd_tracker import desktop_theme as theme
 from dbd_tracker.ui_controls import search_field
 from dbd_tracker.player_directory import build_players, filter_players, encounter_outcome
 from dbd_tracker.player_profile_view import loadouts_tab,graph_tab
+from dbd_tracker.perk_icon_view import PerkSlot
+from dbd_tracker.perk_icons import NOT_RECORDED
 
 RELATIONS = {"ally": "Друг", "opponent": "Враг", "both": "Друг / враг", "unknown": "Не определено"}
 ROLES = {"survivor": "Выживший", "killer": "Убийца"}
@@ -19,7 +21,7 @@ PAGE = 100
 
 def open_players(parent, fetch, language, character, date, perks, open_match, *, embedded=False,
                  decode=None, perk_name=None, twitch=lambda _:[],
-                 set_identity=None, open_history=None, open_timeline=None, open_graph=None):
+                 set_identity=None, open_history=None, open_timeline=None, open_graph=None, artwork=None):
     L = lambda s: translate(language, s)
     T = lambda ru,en: ru if language=="ru" else en
     open_history=open_history or (lambda mid:open_match(mid,win))
@@ -195,9 +197,14 @@ def open_players(parent, fetch, language, character, date, perks, open_match, *,
     detail_label.pack(anchor="w",pady=(10,6))
     perk_frame = ttk.Frame(history_panel); perk_frame.pack(fill="x")
     perk_vars = [tk.StringVar(master=win) for _ in range(4)]
+    perk_icons=[]
     for i,var in enumerate(perk_vars):
         perk_frame.columnconfigure(i,weight=1,uniform="perks")
-        ttk.Label(perk_frame,textvariable=var,style="Surface.TLabel",wraplength=170,padding=8).grid(row=0,column=i,sticky="nsew",padx=(0,5))
+        tile=ttk.Frame(perk_frame,style="Surface.TFrame",padding=(6,6))
+        tile.grid(row=0,column=i,sticky="nsew",padx=(0,5))
+        icon=PerkSlot(tile,artwork,size=38,style="Surface.TLabel");icon.pack(side="left",padx=(0,6))
+        perk_icons.append(icon)
+        ttk.Label(tile,textvariable=var,style="Surface.TLabel",wraplength=115,justify="left").pack(side="left",fill="both",expand=True)
     action = ttk.Frame(history_panel); action.pack(fill="x",pady=(12,0))
     if not embedded:ttk.Button(action,text=L("Закрыть"),command=close).pack(side="left")
     match_button = ttk.Button(action,text=L("Открыть матч"),style="Accent.TButton",command=lambda:edit_selected())
@@ -226,7 +233,10 @@ def open_players(parent, fetch, language, character, date, perks, open_match, *,
             b.configure(state="normal" if e else "disabled")
         detail.set(L("Выбери встречу, чтобы увидеть перки.") if not e else
                    f"{L('Моя роль')}: {L(ROLES.get(e.my_role,'Не определена'))}  ·  {L('Мой персонаж')}: {character(e.my_character)}  |  {L('Перки игрока')}")
-        for var,value in zip(perk_vars,perks(e) if e else ("—",)*4): var.set(value)
+        values=decode(e.perks_json,e.role) if e else ()
+        for i,(var,value,icon) in enumerate(zip(perk_vars,perks(e) if e else ("—",)*4,perk_icons)):
+            var.set(value)
+            icon.show(e.role if e else "",values[i] if i<len(values) else NOT_RECORDED)
 
     def edit_selected():
         e=selected_encounter()
@@ -304,7 +314,7 @@ def open_players(parent, fetch, language, character, date, perks, open_match, *,
         panels[key].pack(fill="both",expand=True)
         p=next((p for p in state["players"] if p.key==state["key"]),None)
         if not p:return
-        if key=="loadouts":loadouts_tab(panels[key],p,state["matches"],decode,character,perk_name,language)
+        if key=="loadouts":loadouts_tab(panels[key],p,state["matches"],decode,character,perk_name,language,artwork=artwork)
         elif key=="graph":graph_tab(panels[key],p,state["players"],language,show_key,open_history,open_graph)
 
     def show_key(key,tab="matches"):

@@ -1125,3 +1125,7 @@ details p {
 .privacy-document p,.privacy-document li {line-height:1.75; margin:0 0 14px}
 .privacy-document ul {padding-inline-start:1.3em}
 .privacy-document a {color:var(--ink); text-decoration:underline; text-underline-offset:3px}
+
+.builds-preview { grid-column: 2; margin: -18px 0 0; }
+.builds-preview figcaption { color: var(--muted); font-size: .875rem; margin-top: 10px; }
+@media(max-width:825px) { .builds-preview { grid-column: 1; margin: 0; } }

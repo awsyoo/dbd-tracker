@@ -5,12 +5,13 @@ from dbd_tracker import desktop_theme as theme
 from dbd_tracker.ui_controls import search_field
 from dbd_tracker.localization import translate
 from dbd_tracker.perk_analysis import build_analysis, sort_usage
+from dbd_tracker.perk_icon_view import PerkRows
 
 PAGE = 100
 MIN_OUTCOMES = 10
 
 
-def open_perk_analysis(parent, fetch, language, display_perk, search_perks, *, embedded=False):
+def open_perk_analysis(parent, fetch, language, display_perk, search_perks, *, embedded=False, artwork=None, import_icons=None):
     L = lambda s: ({"Пары":"Pairs","Тройки":"Triples","Пара":"Pair","Тройка":"Triple","Разница, п.п.":"Difference, pp"}.get(s,translate(language,s)) if language=="en" else s)
     win=theme.page_window(parent,L("DBD Tracker · Перки и билды"),(1240, 750),(790, 520),embedded)
     shell = ttk.Frame(win,padding=20);shell.pack(fill="both",expand=True)
@@ -27,7 +28,15 @@ def open_perk_analysis(parent, fetch, language, display_perk, search_perks, *, e
     if not embedded:win.protocol("WM_DELETE_WINDOW",close)
     win.bind("<Destroy>",on_destroy)
 
-    ttk.Label(shell,text=L("Перки и билды"),style="Heading.TLabel").pack(anchor="w")
+    title=ttk.Frame(shell);title.pack(fill="x")
+    ttk.Label(title,text=L("Перки и билды"),style="Heading.TLabel").pack(side="left")
+    if import_icons is not None:
+        from dbd_tracker.journal_view import HoverTip
+        import_button=ttk.Button(title,text="Импорт иконок" if language=="ru" else "Import icons",style="Toolbar.TButton",command=import_icons)
+        import_button.pack(side="right")
+        tip=HoverTip(import_button)
+        tip.text=("Локальный ZIP или папка PNG. Без набора показаны сокращения названий."
+                  if language=="ru" else "Local ZIP or PNG folder. Without artwork, tiles show name initials.")
     filters = ttk.Frame(shell);filters.pack(fill="x",pady=(12,10))
     roles = {"survivor":"Выживший","killer":"Убийца"}
     sources = {"self":"Мои","others":"Другие игроки","ally":"Союзники","opponent":"Противники",
@@ -78,6 +87,7 @@ def open_perk_analysis(parent, fetch, language, display_perk, search_perks, *, e
     cols=("name","confirmed","complete","pick","known","result","delta")
     treebox=ttk.Frame(shell);treebox.pack(fill="both",expand=True)
     tree=ttk.Treeview(treebox,columns=cols,show="headings",selectmode="browse")
+    pictures=PerkRows(tree,artwork,"",1)
     headings={"name":"Перк","confirmed":"Выборов","complete":"В полных","pick":"Частота выбора","known":"Исходов известно","result":"Побеги, %","delta":"Разница, п.п."}
     widths={"name":390,"confirmed":85,"complete":95,"pick":125,"known":130,"result":125,"delta":105}
     for k in cols:
@@ -156,12 +166,13 @@ def open_perk_analysis(parent, fetch, language, display_perk, search_perks, *, e
         pages=max(1,(len(rows)+PAGE-1)//PAGE)
         state["page"]=min(max(0,state["page"]),pages-1)
         start=state["page"]*PAGE
-        tree.delete(*tree.get_children())
+        tree.delete(*tree.get_children());pictures.clear()
+        pictures.enable({"perks":1,"pairs":2,"triples":3,"builds":4}[state["tab"]])
         state["visible"]=rows[start:start+PAGE]
         chosen_id=None
         for i,r in enumerate(state["visible"]):
             group="missing" if r.known==0 else "small" if r.known<MIN_OUTCOMES else "normal"
-            tree.insert("","end",iid=str(i),values=(name_of(r),r.confirmed,r.complete_picks,pct(r.pick_rate),r.known,pct(r.result_rate),("—" if r.difference is None else f"{r.difference*100:+.1f}")),tags=(f"{group}{i%2}",))
+            tree.insert("","end",iid=str(i),image=pictures.image(selected("role"),r.perks),values=(name_of(r),r.confirmed,r.complete_picks,pct(r.pick_rate),r.known,pct(r.result_rate),("—" if r.difference is None else f"{r.difference*100:+.1f}")),tags=(f"{group}{i%2}",))
             if old and old.perks==r.perks:chosen_id=str(i)
         if state["visible"]:
             tree.selection_set(chosen_id or "0");tree.see(chosen_id or "0")
@@ -202,6 +213,7 @@ def open_perk_analysis(parent, fetch, language, display_perk, search_perks, *, e
     def refresh():
         state["observations"]=fetch();recalculate()
     win.refresh_perks=refresh
+    win.show_perk_tab=switch
     try:
         switch("perks");refresh()
     except Exception:

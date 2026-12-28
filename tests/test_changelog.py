@@ -19,7 +19,7 @@ class ReleaseHistoryTests(unittest.TestCase):
         self.assertGreater(len(en), 20)
         self.assertIn("ru", {note.language for note in en})
         self.assertEqual([n.version for n in en], [n.version for n in ru])
-        self.assertIn(en[0], search_notes(en, "release history"))
+        self.assertIn("0.9.40", [note.version for note in search_notes(en, "release history")])
         self.assertTrue(search_notes(ru, "0.9.39"))
         self.assertEqual(search_notes(en, "not-a-real-release-123"), [])
 

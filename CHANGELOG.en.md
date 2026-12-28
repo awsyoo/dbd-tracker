@@ -2,6 +2,14 @@
 
 Recent releases and future changes. The complete historical record is available in the [Russian changelog](CHANGELOG.md). New releases require matching version sections in both files.
 
+## 0.9.41
+
+### Perk icons and visual builds
+
+- Perk, pair, triple and build tables, player profiles and character profiles display compact rows of icons while retaining searchable names.
+- Test matches and saved match editing update icons as perks are selected; F9 review keeps the actual screenshot crops.
+- Import a local ZIP or PNG folder from Perks & builds → Import icons. Artwork stays on the computer; without a pack, tiles show initials, a question mark for unknown perks and a dash for empty slots. Recognition is unchanged.
+
 ## 0.9.40
 
 ### Release history inside the app
