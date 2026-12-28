@@ -28,11 +28,15 @@ def main(output):
             changed = [replace(row, score=12000 + number * 450 + row.slot * 120,
                                outcome=("escaped" if number % 3 else "dead") if row.status == "self" else row.outcome)
                        for row in rows]
-            # Alternate example survivor/killer results, without any actual account.
+            # Give all survivors known outcomes in synthetic killer matches.
             if number % 2:
-                changed = [replace(row, status="self", nickname="DemoPlayer") if row.role == "killer"
-                           else replace(row, status="player", nickname="DemoSurvivor", outcome="dead")
-                           if row.status == "self" else row for row in changed]
+                kills = 2 + (number // 2) % 3
+                changed = [
+                    replace(row, status="self", nickname="DemoPlayer") if row.role == "killer"
+                    else replace(row, status="player", nickname=f"DemoSurvivor{row.slot}",
+                                 outcome="dead" if row.slot <= kills else "escaped")
+                    for row in changed
+                ]
             store.add(changed, "DemoPlayer")
         with closing(sqlite3.connect(store.path)) as db, db:
             for number in range(24):

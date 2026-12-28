@@ -5,6 +5,7 @@ import argparse
 parser = argparse.ArgumentParser()
 parser.add_argument('--site', type=Path, required=True)
 parser.add_argument('--screenshots', type=Path, required=True)
+parser.add_argument('--axe', type=Path)
 args = parser.parse_args()
 args.screenshots.mkdir(parents=True, exist_ok=True)
 with sync_playwright() as p:
@@ -33,6 +34,10 @@ with sync_playwright() as p:
             assert page.locator('a.primary').first.get_attribute('href').startswith('https://github.com/awsyoo/dbd-tracker/releases/')
             assert page.locator('html').get_attribute('lang')==lang
             assert page.locator('img').evaluate_all('(imgs)=>imgs.every(i=>i.complete && i.naturalWidth>0)')
+            if args.axe:
+                page.add_script_tag(path=str(args.axe.resolve()))
+                violations=page.evaluate("async () => (await axe.run(document, {runOnly: {type: 'tag', values: ['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa']}})).violations.map(v=>({id:v.id, targets:v.nodes.map(n=>n.target)}))")
+                assert not violations, (lang,width,violations)
             print(lang,width,'PASS')
             page.close()
     browser.close()

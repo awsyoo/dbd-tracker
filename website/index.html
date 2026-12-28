@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#121313">
   <meta name="description" content="{{description}}">
-  <meta property="og:title" content="DBD Tracker — {{title}}">
+  <meta property="og:title" content="DBD Tracker: {{title}}">
   <meta property="og:description" content="{{description}}">
   <meta property="og:image" content="https://awsyoo.github.io/dbd-tracker/assets/brand-banner.webp">
   <meta property="og:type" content="website">
@@ -16,7 +16,7 @@
   <link rel="icon" href="{{base}}assets/logo.png" type="image/png">
   <link rel="stylesheet" href="{{base}}style.css">
   <script src="{{base}}app.js" defer></script>
-  <title>DBD Tracker — {{title}}</title>
+  <title>DBD Tracker: {{title}}</title>
 </head>
 <body>
 <a class="skip" href="#main">{{skip}}</a>
@@ -40,7 +40,7 @@
   <div id="preview" class="preview">
     <div class="preview-caption"><span>{{previewlabel}}</span><span>{{sample}}</span></div>
     <div class="app-window">
-      <div class="app-top"><span><img src="{{base}}assets/logo.png" alt="" width="20" height="20"> DBD Tracker</span><span class="window-controls" aria-hidden="true">— □ ×</span></div>
+      <div class="app-top"><span><img src="{{base}}assets/logo.png" alt="" width="20" height="20"> DBD Tracker</span><span class="window-controls" aria-hidden="true">− □ ×</span></div>
       <div class="app-body">
         <div class="app-nav" role="tablist" aria-label="{{previewlabel}}">
           <button type="button" id="tab-stats" role="tab" aria-controls="panel-stats" aria-selected="true" class="selected" data-tab="stats"><span aria-hidden="true">▥</span>{{stats}}</button>
@@ -99,6 +99,10 @@
     <article><div><h3>{{f3}}</h3><p>{{f3d}}</p></div><a href="{{base}}{{path}}#preview" data-open-tab="perks" aria-label="{{viewdemo}}: {{f3}}">{{viewdemo}} <span aria-hidden="true">↗</span></a></article>
     <article><div><h3>{{f4}}</h3><p>{{f4d}}</p></div><a href="{{readme}}#{{statsanchor}}">{{details}} <span aria-hidden="true">↗</span></a></article>
   </div>
+</section>
+<section class="wrap actual-product" aria-labelledby="desktop-heading">
+  <div class="actual-product-heading"><h2 id="desktop-heading">{{desktopheading}}</h2><p>{{desktopcaption}}</p></div>
+  <img src="{{base}}assets/desktop-statistics.webp" alt="{{desktopalt}}" width="984" height="708" decoding="async">
 </section>
 <section class="tools-section"><div class="wrap tools-layout"><div><p class="eyebrow"><span class="red-line"></span>{{optional}}</p><h2>{{toolsheading}}</h2><p>{{toolslead}}</p><a class="text-link" href="{{readme}}">{{docs}} ↗</a></div><div class="tools-list">
   <article><div><h3>{{timers}}</h3><p>{{timersdesc}}</p></div></article>

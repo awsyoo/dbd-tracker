@@ -19,7 +19,8 @@ concurrency:
   cancel-in-progress: false
 jobs:
   publish:
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    needs: product-screenshot
+    if: always() && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -32,6 +33,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: main
+      - uses: actions/download-artifact@v4
+        if: needs.product-screenshot.result == 'success'
+        continue-on-error: true
+        with:
+          name: actual-product-preview
+          path: website
       - name: Build bilingual website
         env:
           GH_TOKEN: ${{ github.token }}
@@ -40,8 +47,9 @@ jobs:
         run: |
           python3 -m pip install playwright
           python3 -m playwright install --with-deps chromium
+          npm install --no-save --ignore-scripts axe-core
       - name: Audit responsive website
-        run: python3 website/audit.py --site _site --screenshots screenshots
+        run: python3 website/audit.py --site _site --screenshots screenshots --axe node_modules/axe-core/axe.min.js
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -54,10 +62,12 @@ jobs:
       - uses: actions/deploy-pages@v4
         id: deployment
   product-screenshot:
-    if: github.event_name != 'workflow_run'
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'

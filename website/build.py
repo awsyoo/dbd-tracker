@@ -49,6 +49,11 @@ def build(destination, release=None):
     (destination / "assets").mkdir(exist_ok=True)
     for name in ("logo.png", "brand-banner.webp"):
         shutil.copyfile(ROOT / "assets" / name, destination / "assets" / name)
+    screenshot = SOURCE / "desktop-statistics.webp"
+    if screenshot.is_file():
+        shutil.copyfile(screenshot, destination / "assets" / screenshot.name)
+    else:
+        template = re.sub(r'<section class="wrap actual-product".*?</section>\s*', '', template, flags=re.S)
     for index, lang in enumerate(("en", "ru")):
         ru = lang == "ru"
         values = {key: pair[index] for key, pair in copy.items()}

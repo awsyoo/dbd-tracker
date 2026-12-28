@@ -474,5 +474,17 @@
   "matchcount": [
     "148 matches",
     "148 матчей"
+  ],
+  "desktopheading": [
+    "The actual desktop app",
+    "Настоящее приложение"
+  ],
+  "desktopcaption": [
+    "DBD Tracker running on Windows with an isolated, fictional match history.",
+    "DBD Tracker на Windows с отдельной базой вымышленных матчей. Интерфейс на английском."
+  ],
+  "desktopalt": [
+    "Actual DBD Tracker statistics view with separate survivor and killer results and a sidebar for match history, player profiles and other tracking modules.",
+    "Настоящее окно статистики DBD Tracker с результатами выживших и убийц и боковым меню разделов приложения."
   ]
 }

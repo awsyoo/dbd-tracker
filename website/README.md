@@ -1,6 +1,6 @@
 # DBD Tracker website
 The public site uses one HTML template, localized copy, CSS design tokens, and a small vanilla JavaScript module. No dependencies, analytics scripts, cookies, remote fonts or game artwork are needed.
- 
+
 Design direction: an editorial match log. Alternatives considered were a cinematic horror landing page (atmospheric but distracting) and a generic SaaS dashboard (functional but less specific to the game). The chosen palette uses graphite, warm white, restrained red and accessible role colors. The demo uses fictional match data and is explicitly labeled as a web reconstruction of product features.
 
 Build locally:
