@@ -1,0 +1,36 @@
+# Changelog (English)
+
+Recent releases and future changes. The complete historical record is available in the [Russian changelog](CHANGELOG.md). New releases require matching version sections in both files.
+
+## 0.9.36
+
+- Refined the desktop interface with rounded buttons, navigation, text inputs and main statistics panels while retaining native keyboard controls and visible focus.
+- Updated the website preview with matching visual styling and automated screenshots of the actual app.
+
+## 0.9.35
+
+- Map recognition for saved matches now works independently of the map overlay, imported artwork and timeline recording. The confirmed map is preserved when the HUD temporarily disappears.
+- Added a unified overlay layout editor: drag and resize maps, calibrate the survivor and killer HUD separately, and position Twitch badges. Preview using a built-in example, a local image or one game capture. Settings remain local.
+
+## 0.9.34
+
+- Moved the hook timer to the right of the native hook progress bar. A compact seconds label replaces the ring and indicates inferred pauses without duplicating the game's own progress indicator.
+
+## 0.9.33
+
+- Removed the redundant hook stage number from the countdown; it displays remaining seconds or the pause indicator only.
+
+## 0.9.32
+
+- Added an optional hook-stage countdown based on visible progress changes. It estimates pauses and stage transitions, hides when uncertain, and does not require timeline recording or extra captures.
+
+## 0.9.31
+
+- Added an optional estimated Endurance countdown when a survivor transitions from dying to injured, reflecting the possible We're Gonna Live Forever effect. The Will to Live countdown does not restart.
+- Timer recognition reuses existing HUD features without enabling the timeline or increasing capture frequency.
+
+## 0.9.30
+
+- Estimate the unhook transition from capture timestamps rather than starting only after the confirmation frames.
+- Removed the default two-second delay and added a signed timing adjustment from −2 to +4 seconds; preserve custom settings.
+- Capture frequency is unchanged. In-game timing differences still need real-match verification.

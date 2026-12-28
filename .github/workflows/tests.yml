@@ -78,11 +78,18 @@ jobs:
           version="$(python -c 'import ast; a=ast.parse(open("dbd_tracker/tracker.py",encoding="utf-8").read()); print(next(n.value.value for n in a.body if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=="VERSION" for t in n.targets)))')"
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           tag="v$version"
+          python3 scripts/release_notes.py --version "$version" --output release/notes.md
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "$tag is already published."
+            existing="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json body --jq '.body // ""')"
+            if [[ -z "$existing" ]] || [[ "$existing" =~ ^\*\*Full[[:space:]]Changelog\*\*:[[:space:]]https://github\.com/awsyoo/dbd-tracker/compare/[v0-9.]+\.\.\.[v0-9.]+[[:space:]]*$ ]]; then
+              gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --notes-file release/notes.md
+              echo "Updated the legacy description for $tag."
+            else
+              echo "$tag is already published with release notes."
+            fi
             exit 0
           fi
           asset="release/DBD-Tracker-$version-Windows-x64-Setup.exe"
           test -s "$asset"
           gh release create "$tag" "$asset" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "DBD Tracker $tag" --generate-notes --latest
+            --title "DBD Tracker $tag" --notes-file release/notes.md --latest
