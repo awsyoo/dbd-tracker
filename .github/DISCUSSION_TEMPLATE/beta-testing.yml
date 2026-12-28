@@ -1,0 +1,40 @@
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Share your experience with experimental features. English and Russian are welcome.
+        Please redact player names and other personal information from screenshots and diagnostic data.
+        Report reproducible defects in Issues.
+  - type: input
+    id: version
+    attributes:
+      label: DBD Tracker version
+    validations:
+      required: true
+  - type: dropdown
+    id: module
+    attributes:
+      label: Feature tested
+      options:
+        - HUD timers
+        - Overlay layout
+        - Map recognition
+        - Lobby streamer detection
+        - Match timeline
+        - Scoreboard recognition
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Testing experience
+      description: What did you try, and what happened? Include your game language and display resolution if relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: improvements
+    attributes:
+      label: Suggestions
+    validations:
+      required: false

@@ -1,0 +1,20 @@
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Tell us about your experience with DBD Tracker in English or Russian.
+        Do not post player names, personal data, credentials, unredacted logs or match databases.
+  - type: input
+    id: version
+    attributes:
+      label: DBD Tracker version
+      placeholder: "0.9.35"
+    validations:
+      required: false
+  - type: textarea
+    id: feedback
+    attributes:
+      label: What works well? What could be improved?
+      description: Share your experience with recognition, performance, statistics or overlays.
+    validations:
+      required: true
