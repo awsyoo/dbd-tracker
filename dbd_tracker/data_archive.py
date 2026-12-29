@@ -29,7 +29,7 @@ COLUMNS = {
 }
 COLUMNS = {k: v.split() for k, v in COLUMNS.items()}
 PREFERENCES = ("my_nickname", "language", "auto_review_min_confidence", "auto_check_updates", "auto_check_catalog",
-               "timeline_enabled", "map_tracking_enabled", "capture_fps", "ui_animations")
+               "timeline_enabled", "map_tracking_enabled", "capture_fps", "ui_animations", "chase_merge_gap")
 LAYOUT = {
     "settings.json": {"x": (0, 1), "y": (0, 1), "size": (10, 65), "opacity": (15, 100)},
     "hook-timers.json": {"scale": (70, 130), "opacity": (30, 100), "profiles": None},
@@ -53,6 +53,8 @@ def clean_preferences(value):
             if v not in ("en", "ru"): raise ValueError("Invalid language")
         elif k == "auto_review_min_confidence":
             if not _number(v, 0, 1): raise ValueError("Invalid confidence")
+        elif k == "chase_merge_gap":
+            if not _number(v, 0, 30): raise ValueError("Invalid chase merge gap")
         elif k == "capture_fps":
             if not isinstance(v, dict): raise ValueError("Invalid capture rates")
             out[k] = normalize_rates(v)

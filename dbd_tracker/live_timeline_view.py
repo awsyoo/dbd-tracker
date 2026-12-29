@@ -4,7 +4,7 @@ import sqlite3
 import tkinter as tk
 from tkinter import ttk
 from dbd_tracker import desktop_theme as theme
-from dbd_tracker.timeline_view import LABELS,COLORS,clock,multiselect,visible_event,display_label,player_label
+from dbd_tracker.timeline_view import LABELS,COLORS,clock,multiselect,visible_event,display_label,player_label,merge_chases
 from dbd_tracker.timeline_catalog import GROUPS,event_group,event_label
 
 def update_event_rows(tree,previous,rows):
@@ -36,7 +36,7 @@ def live_event_visible(event):
     return visible_event(event) and not event["type"].endswith("_interval") and not event["payload"].get("initial") and event["type"] not in {"gap","resume","hook_stage","interrupted"}
 
 
-def open_live_timeline(parent,controller,language,embedded=False,set_enabled=None):
+def open_live_timeline(parent,controller,language,embedded=False,set_enabled=None,portraits=None,character_for_name=None,chase_gap=lambda:5):
     ru=language=="ru"
     L=lambda a,b:a if ru else b
     win=theme.page_window(parent,L("Журнал матча","Live match log"),(1040,620),(640,440),embedded)
@@ -53,11 +53,15 @@ def open_live_timeline(parent,controller,language,embedded=False,set_enabled=Non
     ttk.Label(header,textvariable=elapsed,style="Heading.TLabel").pack(side="left",padx=15)
     status=tk.StringVar(master=win);ttk.Label(body,textvariable=status,style="Muted.TLabel",wraplength=820).pack(anchor="w",pady=(6,8))
     slots=ttk.Frame(body,style="Card.TFrame",padding=12);slots.pack(fill="x")
-    portrait=[]
+    from PIL import ImageTk
+    from dbd_tracker.character_artwork import portrait_tile
+    portrait=[];portrait_icons=[];portrait_keys=[None]*4
     for i in range(4):
         slots.columnconfigure(i,weight=1)
-        label=tk.Label(slots,bg=theme.SURFACE,fg=theme.MUTED,anchor="w",justify="left",wraplength=180)
-        label.grid(row=0,column=i,sticky="ew",padx=5);portrait.append(label)
+        cell=tk.Frame(slots,bg=theme.SURFACE);cell.grid(row=0,column=i,sticky="ew",padx=5)
+        icon=tk.Label(cell,bg=theme.SURFACE);icon.pack(side="left",padx=(0,8));portrait_icons.append(icon)
+        label=tk.Label(cell,bg=theme.SURFACE,fg=theme.MUTED,anchor="w",justify="left",wraplength=125)
+        label.pack(side="left",fill="x",expand=True);portrait.append(label)
     info=tk.StringVar(master=win);ttk.Label(body,textvariable=info,style="Muted.TLabel",wraplength=820).pack(anchor="w",pady=(7,2))
     groups={k:v[not ru] for k,v in GROUPS.items()}
     filter_row=ttk.Frame(body);filter_row.pack(fill="x",pady=(0,7))
@@ -133,6 +137,12 @@ def open_live_timeline(parent,controller,language,embedded=False,set_enabled=Non
                 stable=snap["states"][i]
                 rawname=LIVE_STATES.get(stable,(L("Ожидание","Waiting"),L("Ожидание","Waiting")))[not ru]
                 name=snap["names"].get(str(i)) or L(f"Выживший {i+1}",f"Survivor {i+1}")
+                character=character_for_name(name) if character_for_name else None
+                key=(character,name,getattr(portraits,"generation",None))
+                if portrait_keys[i]!=key:
+                    tile=portrait_tile(portraits if character else None,"survivor",character or name,40,42)
+                    photo=ImageTk.PhotoImage(tile,master=win)
+                    portrait_icons[i].configure(image=photo);portrait_icons[i].photo=photo;portrait_keys[i]=key
                 extra=[]
                 if obs and stable and mode=="recording":
                     if obs.activities[i] and obs.activities[i]+"_start" in LABELS:extra.append(LABELS[obs.activities[i]+"_start"][not ru])
@@ -145,12 +155,13 @@ def open_live_timeline(parent,controller,language,embedded=False,set_enabled=Non
             if objective.get("hatch_open"):items.append(L("Люк открыт","Hatch open"))
             if objective.get("collapse"):items.append(L("Коллапс","Endgame collapse"))
             info.set(" · ".join(items))
-            key=(snap["session_id"],snap["revision"])
+            key=(snap["session_id"],snap["revision"],chase_gap())
             if key!=state["key"]:
                 data=controller.store.live(snap["session_id"]);state["data"]=data;state["key"]=key
                 sel=tree.selection();y=tree.yview()[0];rows=[]
+                view_events=merge_chases(data["events"],chase_gap()) if data else []
                 if data:
-                    for e in data["events"]:
+                    for e in view_events:
                         kind=event_group(e)
                         if not live_event_visible(e) or kind not in group_filter:continue
                         slot=e["participant_id"];player=player_label(data,slot,ru) if slot is not None else L("Мои действия","My actions") if e["type"]=="score" else L("Матч","Match")
@@ -158,7 +169,7 @@ def open_live_timeline(parent,controller,language,embedded=False,set_enabled=Non
                 state["rows"]=update_event_rows(tree,state["rows"],rows)
                 if sel and tree.exists(sel[0]) and tree.selection()!=sel:tree.selection_set(sel[0])
                 tree.yview_moveto(y)
-                total=sum(live_event_visible(e) for e in data["events"]) if data else 0
+                total=sum(live_event_visible(e) for e in view_events) if data else 0
                 n=len(tree.get_children())
                 count.set(L(f"Событий: {n} из {total}",f"Events: {n} of {total}"))
                 if not n:detail.set(L("Нет событий по выбранным фильтрам.","No events match the selected filters."))

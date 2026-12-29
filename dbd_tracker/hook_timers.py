@@ -517,6 +517,8 @@ class TimerController:
                     releases.append((role,i,slot.end_source,slot.pending_since,name,confidence))
                 if self.settings.hook_stage and coherent and name=="hooked" and slot.stable=="hooked":
                     slot.hook_clock.observe(bars[i],now)
+                elif self.settings.hook_stage and slot.stable=="hooked" and (not coherent or name is None):
+                    slot.hook_clock.observe(None,now)
                 else:slot.hook_clock.reset()
                 if coherent and ((name=="hooked" and slot.stable=="hooked") or
                                  (name=="downed" and slot.stable=="downed" and slot.revive_armed)):

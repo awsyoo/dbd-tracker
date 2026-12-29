@@ -68,7 +68,7 @@ def read_hook_bar(image):
     # At most one stage cell is partially consumed. Avoid treating unrelated
     # red scenery or an outline as a plausible two-cell bar.
     low,high=sorted(fills)
-    if high<.92 and low>.10:return None
+    if high<.86 and low>.10:return None
     if sum(fills)<.025:return None
     if mask.sum()-sum(round(f*n) for f,n in zip(fills,widths))>max(5,w*.10):return None
     return BarReading(sum(fills)/2,1/min(widths))
@@ -93,8 +93,10 @@ class HookStageTracker:
 
     def observe(self,reading,now):
         if reading is None:
-            # Do not infer pause or movement through a hidden/uncertain HUD.
-            self.reset();return
+            # Keep the last measured value across isolated contrast failures.
+            # The overlay lease still expires; never extrapolate through a gap.
+            if self.last is None or now-self.last>1.5:self.reset()
+            return
         if self.last is not None and now<=self.last:return
         if self.pending is not None and now<=self.pending[2]:return
         total=reading.fraction

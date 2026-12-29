@@ -69,12 +69,52 @@ def display_label(e,data,ru,details=True):
     if details and e["payload"].get("initial"):label+=" · "+("уже наблюдалось" if ru else "already observed")
     return label
 
+def normalize_chase_gap(value):
+    try:return max(0,min(30,float(value))) if float(value)==float(value) else 5.
+    except (ValueError,TypeError,OverflowError):return 5.
+
+def merge_chases(events,gap_seconds=5):
+    """Presentation only: preserve raw observations and measured statistics."""
+    gap=normalize_chase_gap(gap_seconds)*1000
+    if not gap:return list(events)
+    ordered=sorted(events,key=lambda e:(e["timestamp_ms"],e["id"]))
+    merged={};hidden=set();boundaries={}
+    intervals={}
+    barriers={"gap","downed","carried","hooked","dead","sacrificed","escaped"}
+    for e in ordered:
+        slot=e.get("participant_id");kind=e["type"];at=e["timestamp_ms"]
+        if kind=="gap":intervals.clear()
+        elif kind in barriers:boundaries.pop(slot,None);intervals.pop(slot,None)
+        elif kind=="chase_interval" and e["duration_ms"] is not None:
+            old=intervals.get(slot)
+            if old and old["payload"].get("complete") and 0<=at-(old["timestamp_ms"]+old["duration_ms"])<gap:
+                old_end=old["timestamp_ms"]+old["duration_ms"]
+                hidden.add(e["id"])
+                boundaries[(slot,old_end,"chase_end")]=True
+                boundaries[(slot,at,"chase_start")]=True
+                old={**old,"duration_ms":at+e["duration_ms"]-old["timestamp_ms"],
+                     "payload":{**old["payload"],"complete":bool(e["payload"].get("complete")),"merged":True}}
+                merged[old["id"]]=old;intervals[slot]=old
+            else:intervals[slot]=e
+        elif kind=="chase_start":
+            # A new ongoing chase can already remove an intermediate end
+            # in the live journal, before its interval has been completed.
+            old=intervals.get(slot)
+            if old and old["payload"].get("complete"):
+                old_end=old["timestamp_ms"]+old["duration_ms"]
+                if 0<=at-old_end<gap:
+                    boundaries[(slot,old_end,"chase_end")]=True
+                    boundaries[(slot,at,"chase_start")]=True
+    return [merged.get(e["id"],e) for e in events if e["id"] not in hidden and
+            not boundaries.get((e.get("participant_id"),e["timestamp_ms"],e["type"]))]
+
+
 def multiselect(parent,items,caption,on_change,initial=None,ru=True):
     """Shared checkbox panel; preserve the selected set used by existing filters."""
     button=CheckboxDropdown(parent,items,caption,on_change,initial,ru)
     return button,button.selected
 
-def open_timeline(parent,match_id,data,language,embedded=False,on_back=None,back_label=None):
+def open_timeline(parent,match_id,data,language,embedded=False,on_back=None,back_label=None,chase_gap=5):
     ru=language=="ru";L=lambda a,b:a if ru else b
     win=theme.page_window(parent,L("Хронология матча","Match timeline")+f" #{match_id}",(1160,760),(730,480),embedded)
     panel=ttk.Frame(win,padding=18);panel.pack(fill="both",expand=True)
@@ -84,7 +124,7 @@ def open_timeline(parent,match_id,data,language,embedded=False,on_back=None,back
     if not data:
         ttk.Label(panel,text=L("Для этого матча хронология не записана.","No timeline was recorded for this match."),style="Muted.TLabel").pack(anchor="w",pady=12)
         return win
-    duration=max(data["duration_ms"],1000);events=[e for e in data["events"] if visible_event(e)]
+    duration=max(data["duration_ms"],1000);events=[e for e in merge_chases(data["events"],chase_gap) if visible_event(e)]
     from dbd_tracker.timeline import metrics
     summary=metrics(data)
     ttk.Label(panel,text=f"{clock(duration)}  ·  {len(events)} "+L("событий","events")+f"  ·  {summary['generators_observed']} "+L("генераторов зафиксировано","generators observed")+("  ·  "+L("Неполная запись","Partial recording") if data["partial"] else ""),style="Muted.TLabel").pack(anchor="w",pady=(5,12))

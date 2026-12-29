@@ -29,7 +29,7 @@ from dbd_tracker.capture_rates import normalize_rates, interval as capture_inter
 from dbd_tracker.map_stats import canonical_map_id,map_label,map_choices
 from scripts.update_app import latest_release, validate_checkout
 
-VERSION = "0.10.4"
+VERSION = "0.10.5"
 FROZEN = bool(getattr(sys, "frozen", False))
 # Bundled assets are in PyInstaller's _internal directory, not beside the exe.
 ROOT = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parents[1]
@@ -513,6 +513,8 @@ def config(path=None, require_nick=True):
     cfg["timeline_enabled"]=cfg.get("timeline_enabled") is True
     cfg["map_tracking_enabled"]=cfg.get("map_tracking_enabled") is not False
     cfg["capture_fps"]=normalize_rates(cfg.get("capture_fps"))
+    from dbd_tracker.timeline_view import normalize_chase_gap
+    cfg["chase_merge_gap"]=normalize_chase_gap(cfg.get("chase_merge_gap",5))
     if require_nick and not cfg["my_nickname"]:
         raise ValueError("Сначала запусти трекер и укажи свой ник.")
     return cfg
@@ -534,6 +536,8 @@ def validate_settings(cfg, home=None):
     out["timeline_enabled"]=out.get("timeline_enabled") is True
     out["map_tracking_enabled"]=out.get("map_tracking_enabled") is not False
     out["capture_fps"]=normalize_rates(out.get("capture_fps"))
+    from dbd_tracker.timeline_view import normalize_chase_gap
+    out["chase_merge_gap"]=normalize_chase_gap(out.get("chase_merge_gap",5))
     nick = out.get("my_nickname", "").strip()
     if not nick:
         raise ValueError("Укажи свой ник из итоговой таблицы игры.")
@@ -600,6 +604,9 @@ def settings_dialog(parent,cfg,transfer=None,catalog_check=None,catalog_status=N
     ttk.Checkbutton(frame,text="Распознавать карты для статистики" if language_of(cfg)=="ru" else "Detect maps for statistics",variable=map_tracking).grid(row=14,column=0,columnspan=2,sticky="w",pady=3)
     animations=tk.BooleanVar(master=win,value=cfg.get("ui_animations",True))
     ttk.Checkbutton(frame,text="Анимации интерфейса" if language_of(cfg)=="ru" else "Interface animations",variable=animations).grid(row=15,column=0,columnspan=2,sticky="w",pady=3)
+    chase_gap=tk.StringVar(master=win,value=f"{cfg.get('chase_merge_gap',5):g}")
+    ttk.Label(frame,text="Объединять погони при паузе менее (с)" if language_of(cfg)=="ru" else "Merge chases with gaps shorter than (s)").grid(row=16,column=0,sticky="w",pady=4)
+    ttk.Spinbox(frame,textvariable=chase_gap,from_=0,to=30,increment=1,width=8).grid(row=16,column=1,sticky="e")
     auto_catalog=tk.BooleanVar(master=win,value=cfg.get("auto_check_catalog",True))
     ru=language_of(cfg)=="ru"
     catalog_page=ttk.Frame(notebook,padding=18)
@@ -625,7 +632,7 @@ def settings_dialog(parent,cfg,transfer=None,catalog_check=None,catalog_status=N
         ttk.Button(data_page,text="Экспорт и импорт…" if ru else "Export and import…",command=transfer_data,style="Accent.TButton").pack(anchor="w")
     def commit(event=None):
         try:
-            result=validate_settings({**cfg,"my_nickname":nickname.get(),"spreadsheet_id":sheet.get(),"service_account_file":key.get(),"language":"ru" if lang.get()=="Русский" else "en","auto_check_updates":auto_update.get(),"auto_check_catalog":auto_catalog.get(),"auto_sync_google":auto_sync.get(),"timeline_enabled":timeline_enabled.get(),"map_tracking_enabled":map_tracking.get(),"ui_animations":animations.get(),"capture_fps":rates.values()})
+            result=validate_settings({**cfg,"my_nickname":nickname.get(),"spreadsheet_id":sheet.get(),"service_account_file":key.get(),"language":"ru" if lang.get()=="Русский" else "en","auto_check_updates":auto_update.get(),"auto_check_catalog":auto_catalog.get(),"auto_sync_google":auto_sync.get(),"timeline_enabled":timeline_enabled.get(),"map_tracking_enabled":map_tracking.get(),"chase_merge_gap":chase_gap.get(),"ui_animations":animations.get(),"capture_fps":rates.values()})
             save_config(result)
         except (ValueError,OSError) as exc:
             messagebox.showerror("DBD Tracker",translate("ru" if lang.get()=="Русский" else "en",str(exc)),parent=win)
@@ -3222,7 +3229,12 @@ def run_gui(cfg, store, *, preview_driver=None):
         nonlocal live_timeline_window
         if live_timeline_window is None or not live_timeline_window.winfo_exists():
             from dbd_tracker.live_timeline_view import open_live_timeline
-            live_timeline_window=open_live_timeline(workspace.content,timeline,language_of(cfg),embedded=True,set_enabled=toggle_timeline)
+            def known_character(name):
+                # Public character names and standard bot labels only; do not
+                # guess a character from an arbitrary nickname.
+                candidate=canonical_character(re.sub(r"_\d{2}$","",name))
+                return candidate if CHARACTERS.get(candidate,{}).get("role")=="survivor" else None
+            live_timeline_window=open_live_timeline(workspace.content,timeline,language_of(cfg),embedded=True,set_enabled=toggle_timeline,portraits=portraits,character_for_name=known_character,chase_gap=lambda:cfg.get("chase_merge_gap",5))
         workspace.show("live_timeline",live_timeline_window)
     def show_history_timeline(mid,from_players=False):
         nonlocal timeline_page
@@ -3230,7 +3242,7 @@ def run_gui(cfg, store, *, preview_driver=None):
         from dbd_tracker.timeline_view import open_timeline
         timeline_page=open_timeline(workspace.content,mid,timeline.store.load(mid),language_of(cfg),embedded=True,
             on_back=open_players_window if from_players else open_history,
-            back_label=("← Игроки" if language_of(cfg)=="ru" else "← Players") if from_players else None)
+            back_label=("← Игроки" if language_of(cfg)=="ru" else "← Players") if from_players else None,chase_gap=cfg.get("chase_merge_gap",5))
         workspace.show("timeline",timeline_page)
     root._timeline=timeline
     root._streamers=streamers

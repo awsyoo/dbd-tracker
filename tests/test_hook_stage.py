@@ -160,3 +160,14 @@ class HookStageTests(unittest.TestCase):
             self.assertAlmostEqual(result["killer"][1][1].fraction,.75,delta=.035)
             self.assertIsNone(result["killer"][0][1])
             c.close()
+
+class DimHookBarTests(unittest.TestCase):
+    def test_dim_nearly_full_cell_and_missed_frame(self):
+        # In the supplied 1440p clip the full cell covered 52 of 58 pixels.
+        self.assertIsNotNone(read_hook_bar(image_bar(.90,.82,139,31,background=(42,48,50),color=(72,31,36))))
+        clock=HookStageTracker()
+        clock.observe(BarReading(.90,.02),10)
+        clock.observe(BarReading(.90,.02),10.2)
+        clock.observe(None,10.3)
+        self.assertIsNotNone(clock.face(10.3))
+        self.assertIsNone(clock.face(12))

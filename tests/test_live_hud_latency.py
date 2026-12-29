@@ -175,3 +175,24 @@ class SharedTimerJournalTests(unittest.TestCase):
         for digit,wanted in ((4,("generator",4,"killer")),(None,(None,None,None))):
             with patch("dbd_tracker.timeline_hud.score_bank",side_effect=[.32,.74,.30,.40]),patch("dbd_tracker.timeline_hud.recognize_counter_robust",return_value=digit):
                 self.assertEqual(hud_objectives(crop,100,100,55,True,role_hint="killer"),wanted)
+
+class ChasePresentationTests(unittest.TestCase):
+    def test_merge_same_player_strict_threshold_and_keep_raw(self):
+        from dbd_tracker.timeline_view import merge_chases
+        def e(i,kind,at,slot=0,duration=None):
+            return dict(id=i,type=kind,timestamp_ms=at,participant_id=slot,duration_ms=duration,payload={"complete":True})
+        events=[e(1,"chase_start",1000),e(2,"chase_interval",1000,duration=2000),e(3,"chase_end",3000),
+                e(4,"chase_start",7500),e(5,"chase_interval",7500,duration=1000),e(6,"chase_end",8500),
+                e(7,"chase_start",13500),e(8,"chase_interval",13500,duration=1000),e(9,"chase_end",14500),
+                e(10,"chase_interval",4000,slot=1,duration=3000)]
+        result=merge_chases(events,5)
+        self.assertEqual([x["id"] for x in result],[1,2,6,7,8,9,10])
+        self.assertEqual(result[1]["duration_ms"],7500)
+        self.assertEqual(events[1]["duration_ms"],2000)
+        self.assertEqual(merge_chases(events,0),events)
+        self.assertEqual(len(merge_chases(events,4)),len(events))
+    def test_no_merge_across_hook_or_unknown(self):
+        from dbd_tracker.timeline_view import merge_chases
+        events=[dict(id=i,type=kind,timestamp_ms=at,participant_id=0,duration_ms=duration,payload={"complete":True})
+                for i,kind,at,duration in [(1,"chase_interval",1000,1000),(2,"hooked",2500,None),(3,"chase_interval",4000,1000)]]
+        self.assertEqual(merge_chases(events,5),events)

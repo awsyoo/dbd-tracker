@@ -2,6 +2,12 @@
 
 Recent releases and future changes. The complete historical record is available in the [Russian changelog](CHANGELOG.md). New releases require matching version sections in both files.
 
+## 0.10.5
+
+- Hook timer tolerates dimmer and slightly shifted sacrifice bars; isolated unreadable frames no longer reset its measurement.
+- Configurable merging of adjacent chases for the same survivor (default: gaps shorter than 5 seconds), preserving raw events.
+- Live journal portraits use locally imported artwork for known characters, with initials otherwise; name and status colors reflect health state.
+
 ## 0.10.4
 
 - The live journal displays gameplay events and current states only; technical details remain in the copied diagnostics. Confirmed timer releases are recorded without duplicate events.

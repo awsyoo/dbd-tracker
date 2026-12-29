@@ -10,6 +10,7 @@
   "auto_sync_google": false,
   "timeline_enabled": false,
   "map_tracking_enabled": true,
+  "chase_merge_gap": 5,
   "capture_fps": {
     "phase": 1.2,
     "maps": 1.3,
