@@ -29,7 +29,7 @@ from dbd_tracker.capture_rates import normalize_rates, interval as capture_inter
 from dbd_tracker.map_stats import canonical_map_id,map_label,map_choices
 from scripts.update_app import latest_release, validate_checkout
 
-VERSION = "0.10.6"
+VERSION = "0.10.7"
 FROZEN = bool(getattr(sys, "frozen", False))
 # Bundled assets are in PyInstaller's _internal directory, not beside the exe.
 ROOT = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parents[1]
@@ -1743,7 +1743,8 @@ class Reader:
     def __init__(self, cfg):
         # Lazy OCR imports keep startup and database-only tests lightweight.
         global cv2
-        import cv2
+        from dbd_tracker.performance_monitor import configure_opencv
+        cv2=configure_opencv()
         from rapidocr_onnxruntime import RapidOCR
         self.cfg = cfg
         self.references = PerkReferences()

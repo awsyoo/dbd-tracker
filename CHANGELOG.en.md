@@ -2,6 +2,12 @@
 
 Recent releases and future changes. The complete historical record is available in the [Russian changelog](CHANGELOG.md). New releases require matching version sections in both files.
 
+## 0.10.7
+
+- Reduce memory usage with shared read-only frames and small text crops instead of retaining whole screenshots.
+- Reuse verified HUD observations for background OCR; calculate diagnostics on demand and avoid redundant live journal widget updates.
+- Limit OpenCV internal threading to avoid competing background worker pools, without reducing configured capture rates.
+
 ## 0.10.6
 
 - Suppress false injury/healing cycles by detecting diagonal injury slashes independently of portrait similarity; healing requires two seconds of continuous evidence.

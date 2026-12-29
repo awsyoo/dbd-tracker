@@ -6,7 +6,7 @@ from PIL import Image
 
 from dbd_tracker.hook_timers import descriptor,score_bank,suggested_profile
 from dbd_tracker.timeline import Observation,Recorder
-from dbd_tracker.timeline_capture import ScanFrame,ExactOCR,performance_summary,read_observation
+from dbd_tracker.timeline_capture import ScanFrame,ExactOCR,performance_summary,read_observation,text_snapshot,read_text_snapshot
 
 
 def legacy_descriptor(image):
@@ -87,6 +87,28 @@ class PerformanceTests(unittest.TestCase):
         self.assertTrue(obs.valid);self.assertEqual(obs.generators,4)
         self.assertEqual(f.grabs,1);self.assertEqual(f.crops,6)  # no top-bar scan while generators are visible
         self.assertEqual(ocr.read.call_count,6)
+
+    def test_background_text_reuses_hud_and_retains_only_needed_pixels(self):
+        rect=(-2560,0,0,1440)
+        image=Image.new("RGB",(2560,1440),"white")
+        profile=suggested_profile()
+        observation=Observation(10,True,states=("injured","free","hooked","free"))
+        for kind,lines in (("scores",[("HIT +300",.99)]),("name1",[("Some Player",.99),("BOT",.99)])):
+            crops=text_snapshot(image,rect,profile,kind)
+            self.assertLess(sum(c.width*c.height for c in crops),image.width*image.height*.10)
+            ocr=Mock();ocr.read.return_value=lines
+            with patch("dbd_tracker.timeline_capture.classify_state",side_effect=AssertionError("duplicate HUD recognition")):
+                result,_=read_text_snapshot(observation,kind,crops,ocr)
+            self.assertTrue(result.valid);self.assertEqual(result.states,observation.states)
+            self.assertEqual(ocr.read.call_count,1)
+            if kind=="name1":self.assertEqual((result.names[1],result.bot_slots),("Some Player",(1,)))
+            else:self.assertTrue(result.scores)
+
+    def test_opencv_thread_limit_is_lazy_and_idempotent(self):
+        from dbd_tracker.performance_monitor import configure_opencv
+        cv=configure_opencv()
+        self.assertEqual(cv.getNumThreads(),1)
+        self.assertIs(configure_opencv(),cv)
 
     def test_summary_is_bounded_and_p95_correct(self):
         d=[dict(total_ms=i,cpu_ms=1,capture_ms=2,ocr_ms=3,ocr_calls=2,ocr_cache_hits=1,native_grabs=1) for i in range(1,21)]

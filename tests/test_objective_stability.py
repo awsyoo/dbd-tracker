@@ -97,6 +97,17 @@ class ObjectiveStabilityTests(unittest.TestCase):
             c.remember_objectives(Observation(4.4),{})
             self.assertIsNone(c.live_status(4.4)["objectives"])
 
+    def test_lightweight_live_status_skips_expensive_diagnostics(self):
+        with tempfile.TemporaryDirectory() as d:
+            c=TimelineController(Mock(),Store(Path(d)/"db.sqlite").path,Path(d),Mock(),lambda:False,lambda:True,lambda:[],lambda:"en")
+            with patch("dbd_tracker.timeline_capture.performance_summary",return_value={"samples":1}) as summary:
+                light=c.live_status(4,diagnostics=False)
+                summary.assert_not_called()
+                full=c.live_status(4)
+                self.assertEqual(summary.call_count,2)
+            self.assertEqual(light["performance"],{});self.assertEqual(full["performance"],{"samples":1})
+            self.assertEqual(light["states"],full["states"])
+
     def test_valid_layout_not_suppressed_by_ambiguous_higher_similarity(self):
         crop=Mock(return_value=Image.new("RGB",(20,20)))
         # Killer exit and generator are nearly identical, survivor generator wins.

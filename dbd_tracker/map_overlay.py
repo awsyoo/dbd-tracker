@@ -176,6 +176,8 @@ class DetectionState:
 
 class Ocr:
     def __init__(self, model_folder, language, pool=None):
+        from dbd_tracker.performance_monitor import configure_opencv
+        configure_opencv()
         from rapidocr_onnxruntime import RapidOCR
         kwargs={"intra_op_num_threads":1,"inter_op_num_threads":1}
         if language=="ru":

@@ -81,7 +81,7 @@ def open_live_timeline(parent,controller,language,embedded=False,set_enabled=Non
     note=tk.StringVar(master=win);ttk.Entry(foot,textvariable=note).pack(side="left",fill="x",expand=True,padx=(0,6))
     detail=tk.StringVar(master=win,value=L("Выбери событие или запиши пропуск.","Select an event or report a missed event."))
     ttk.Label(body,textvariable=detail,style="Muted.TLabel",wraplength=820).pack(anchor="w",pady=(6,0))
-    state={"key":None,"data":None,"snap":None,"timer":None,"rows":{}}
+    state={"key":None,"data":None,"snap":None,"timer":None,"rows":{},"feedback":None,"slot_display":[None]*4}
     verdicts={"correct":L("Верно","Correct"),"incorrect":L("Ошибка","Incorrect"),"missing":L("Пропуск","Missing")}
     labels={"disabled":L("Отключено","Disabled"),"busy":L("Пауза: обработка матча","Paused: processing match"),
         "unfocused":L("Ожидание активного окна DBD","Waiting for DBD foreground"),"phase_wait":L("Ожидание матча","Waiting for match"),"error":L("Ошибка распознавания","Recognition error"),
@@ -109,10 +109,13 @@ def open_live_timeline(parent,controller,language,embedded=False,set_enabled=Non
         b.pack(side="left",padx=2);mark_buttons[verdict]=b
     def enable_feedback():
         available=bool(state["data"] and state["snap"] and state["snap"].get("session_id"))
+        key=(available,bool(selected()) if available else False)
+        if key==state["feedback"]:return
+        state["feedback"]=key
         for verdict,b in mark_buttons.items():
-            b.configure(state="normal" if available and (verdict=="missing" or selected()) else "disabled")
+            b.configure(state="normal" if available and (verdict=="missing" or key[1]) else "disabled")
     def copy():
-        snap=state["snap"] or {};data=state["data"] or {}
+        snap=controller.live_status();data=controller.store.live(snap.get("session_id")) or {}
         # No screenshots or network transmission; copy only on request.
         export={"status":snap.get("status"),"session":snap.get("session_id"),"error":snap.get("error"),
                 "phase":snap.get("phase"),"objectives":snap.get("objectives"),"diagnostics":snap.get("diagnostic"),"performance":snap.get("performance"),"text_performance":snap.get("text_performance"),"text_error":snap.get("text_error"),"hud_fps":snap.get("hud_fps"),"capture_totals":snap.get("capture_totals"),"states":snap.get("states"),"scans":snap.get("scan_count"),**data}
@@ -128,7 +131,7 @@ def open_live_timeline(parent,controller,language,embedded=False,set_enabled=Non
         state["timer"]=None
         if not win.winfo_exists():return
         try:
-            snap=controller.live_status();state["snap"]=snap;obs=snap["observation"];mode=snap["status"]
+            snap=controller.live_status(diagnostics=False);state["snap"]=snap;obs=snap["observation"];mode=snap["status"]
             enabled.set(controller.enabled())
             elapsed.set(clock(snap.get("elapsed_ms") or snap.get("duration_ms") or 0).split(".")[0])
             current.configure(text=labels.get(mode,mode),fg=theme.OK if mode in ("recording","intro") else theme.MISSING_TEXT if mode=="error" else theme.UNCERTAIN_TEXT)
@@ -147,7 +150,9 @@ def open_live_timeline(parent,controller,language,embedded=False,set_enabled=Non
                 if obs and stable and mode=="recording":
                     if obs.activities[i] and obs.activities[i]+"_start" in LABELS:extra.append(LABELS[obs.activities[i]+"_start"][not ru])
                     if obs.chases[i]:extra.append(L("Погоня","Chase"))
-                widget.configure(text=f"{name}\n{rawname}"+("\n"+" · ".join(extra) if extra else ""),fg=theme.OK if stable=="free" else COLORS.get(stable,theme.MUTED))
+                display=(f"{name}\n{rawname}"+("\n"+" · ".join(extra) if extra else ""),theme.OK if stable=="free" else COLORS.get(stable,theme.MUTED))
+                if state["slot_display"][i]!=display:
+                    widget.configure(text=display[0],fg=display[1]);state["slot_display"][i]=display
             objective=snap.get("objectives") or {}
             gen=snap["generators"]
             items=[L("Осталось генераторов: ","Generators remaining: ")+str(gen if gen is not None else L("не определено","unknown"))]

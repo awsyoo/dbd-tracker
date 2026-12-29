@@ -181,7 +181,7 @@ class PhaseController:
                 check()
                 if self.ocr is None:self.ocr=Ocr(self.models,lang,self.pool) if self.pool is not None else Ocr(self.models,lang)
                 return self.ocr
-            frame=ScanFrame(game.bbox,ImageGrab.grab,check,check,lambda:self.broker.capture(game,"phase",game.bbox,active))
+            frame=ScanFrame(game.bbox,ImageGrab.grab,check,check,lambda:self.broker.capture(game,"phase",game.bbox,active,borrow_full=True))
             reader=ExactOCR(engine,check,self.ocr_cache)
             from types import SimpleNamespace
             controls=ExactOCR(lambda:SimpleNamespace(read=engine().read_control),check,self.control_cache)

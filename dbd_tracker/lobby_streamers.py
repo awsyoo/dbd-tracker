@@ -580,7 +580,7 @@ class StreamerController:
             if self.ocr is None or self.ocr_language!=language:
                 self.ocr=LobbyOCR(self.home/"models",language,self.ocr_pool) if self.ocr_pool is not None else LobbyOCR(self.home/"models",language);self.ocr_language=language
             if not active():return
-            image=(self.capture_broker.capture(game,"streamers",game.bbox,active)[0] if self.capture_broker is not None
+            image=(self.capture_broker.capture(game,"streamers",game.bbox,active,borrow_full=True)[0] if self.capture_broker is not None
                    else ImageGrab.grab(bbox=game.bbox,all_screens=True))
             if not active():return
             audit=[]

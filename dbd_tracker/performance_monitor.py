@@ -7,6 +7,20 @@ import time
 
 MODULES=("phase","maps","timers","streamers","timeline","scoreboard")
 
+_cv_lock=threading.Lock()
+_cv_configured=False
+
+def configure_opencv():
+    """Keep OpenCV lazy and cap its global native worker pool once."""
+    global _cv_configured
+    with _cv_lock:
+        import cv2
+        if not _cv_configured:
+            cv2.setNumThreads(1)
+            _cv_configured=True
+        return cv2
+
+
 class PerformanceMonitor:
     def __init__(self,clock=time.monotonic):
         self.clock=clock;self.lock=threading.Lock()

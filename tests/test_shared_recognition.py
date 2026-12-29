@@ -35,6 +35,16 @@ class SharedRecognitionTests(unittest.TestCase):
         self.assertTrue(self.broker.capture(self.game,"timers",self.game.bbox,self.valid)[1])
         self.assertEqual(self.grab.call_count,2)
 
+    def test_crop_only_scanners_borrow_full_frame_without_copy(self):
+        first,native=self.broker.capture(self.game,"phase",self.game.bbox,self.valid,borrow_full=True)
+        second,shared=self.broker.capture(self.game,"timeline",self.game.bbox,self.valid,borrow_full=True)
+        self.assertIs(first,self.image);self.assertIs(second,first)
+        self.assertTrue(native);self.assertFalse(shared)
+        independent,_=self.broker.capture(self.game,"other",self.game.bbox,self.valid)
+        independent.putpixel((0,0),(0,0,0))
+        self.assertEqual(first.getpixel((0,0)),(255,0,0))
+        self.assertEqual(self.grab.call_count,1)
+
     def test_timestamp_is_original_shared_capture_not_consumer_time(self):
         def grab(**kwargs):
             self.clock[0]=10.04

@@ -40,6 +40,70 @@ class HudSchedule:
         for group in groups:self.last[group]=now
 
 
+def name_box(x,y,d):
+    return (x+d*.6,y-d*.12,x+d*3.8,y+d*.43)
+
+def score_box(rect):
+    l,t,r,b=rect;w=r-l;h=b-t
+    return (l+w*.72,t+h*.02,l+w*.995,t+h*.36)
+
+def heading_box(rect):
+    l,t,r,b=rect;w=r-l;h=b-t
+    return (l+w*.025,t+h*.055,l+w*.43,t+h*.17)
+
+def read_name(ocr,im):
+    lines=ocr.read(im)
+    candidates=[text for text,c in lines if c>=.88 and len(text.strip())>=2 and text.upper()!="BOT"]
+    if not candidates and any(len(text.strip())>=2 for text,c in lines):
+        retry=ocr.read(local_text_contrast(im))
+        candidates=[text for text,c in retry if c>=.92 and len(text.strip())>=2 and text.upper()!="BOT"]
+        lines+=retry
+    return (candidates[0] if len(candidates)==1 else None,
+            bool(candidates and any(text.strip().upper()=="BOT" and c>=.88 for text,c in lines)))
+
+def read_score_text(ocr,im):
+    lines=ocr.read(im)
+    scores=parse_scores(lines)
+    if not scores and any(c<.80 and (re.search(r"\+\s*\d",t) or re.search(r"\b(?:MAX|МАКС)\b",t,re.I)) for t,c in lines):
+        retry=ocr.read(local_text_contrast(im))
+        scores=parse_scores([(t,c) for t,c in retry if c>=.90])
+        lines+=retry
+    return scores,lines
+
+def text_snapshot(image,rect,profile,kind):
+    """Retain only text pixels while a potentially slow model runs."""
+    if kind=="counter":return image  # counter still needs independent HUD geometry
+    if kind.startswith("name"):
+        boxes=(name_box(*profile.centres(rect)[int(kind[-1])]),)
+    elif kind=="scores":boxes=(score_box(rect),)
+    elif kind=="banner":boxes=(region(rect,"map"),)
+    elif kind=="end":boxes=(region(rect,"end"),heading_box(rect))
+    else:raise ValueError("Unknown text task")
+    l,t,_,_=rect
+    return tuple(image.crop((x-l,y-t,r-l,b-t)) for x,y,r,b in (bounded(rect,box) for box in boxes))
+
+def read_text_snapshot(o,kind,images,ocr):
+    """Use already verified HUD evidence from this exact captured frame."""
+    diagnostic={}
+    if kind=="scores":
+        scores,diagnostic["score_ocr"]=read_score_text(ocr,images[0])
+        result=replace(o,scores=scores)
+    elif kind.startswith("name"):
+        slot=int(kind[-1]);name,bot=read_name(ocr,images[0]);names=[None]*4;names[slot]=name
+        result=replace(o,names=tuple(names),bot_slots=(slot,) if bot else ())
+    elif kind=="banner":
+        result=replace(o,intro=read_map_banner(ocr.read,images[0]))
+    elif kind=="end":
+        end=read_end_label(ocr.read,images[0])
+        if end:
+            from dbd_tracker.game_phase import scoreboard_heading,in_match_overlay_heading
+            heading=ocr.read(images[1])
+            end=scoreboard_heading(heading) and not in_match_overlay_heading(heading)
+        result=Observation(o.now,end=end)
+    else:raise ValueError("Unknown text task")
+    return result,diagnostic
+
+
 def read_observation(now,rect,capture,ocr,profiles,recording=False,read_names=False,read_end=True,read_banner=True,read_scores=True,read_counter=True,chase_history=None,features=None,sampled=None,name_slot=None,state_reader=None):
     """Shared screen-region recognition; capture() can read a saved frame."""
     l,t,r,b=rect;w=r-l;h=b-t
@@ -189,27 +253,11 @@ def read_observation(now,rect,capture,ocr,profiles,recording=False,read_names=Fa
         result=[None]*4;bots=[]
         for index,(x,y,d) in enumerate(centers):
             if name_slot is not None and index!=name_slot:continue
-            im=capture((x+d*.6,y-d*.12,x+d*3.8,y+d*.43))
-            lines=ocr.read(im)
-            candidates=[text for text,c in lines if c>=.88 and len(text.strip())>=2 and text.upper()!="BOT"]
-            if not candidates and any(len(text.strip())>=2 for text,c in lines):
-                retry=ocr.read(local_text_contrast(im))
-                candidates=[text for text,c in retry if c>=.92 and len(text.strip())>=2 and text.upper()!="BOT"]
-                lines+=retry
-            result[index]=candidates[0] if len(candidates)==1 else None
-            if candidates and any(text.strip().upper()=="BOT" and c>=.88 for text,c in lines):bots.append(index)
+            result[index],bot=read_name(ocr,capture(name_box(x,y,d)))
+            if bot:bots.append(index)
         names=tuple(result);bot_slots=tuple(bots)
     if valid and recording and read_scores:
-        im=capture((l+w*.72,t+h*.02,l+w*.995,t+h*.36))
-        lines=ocr.read(im)
-        scores=parse_scores(lines)
-        # Do not double OCR on empty notification regions or on successfully
-        # parsed events. Retry weak visible text with an explicit points marker.
-        if not scores and any(c<.80 and (re.search(r"\+\s*\d",t) or re.search(r"\b(?:MAX|МАКС)\b",t,re.I)) for t,c in lines):
-            retry=ocr.read(local_text_contrast(im))
-            scores=parse_scores([(t,c) for t,c in retry if c>=.90])
-            lines+=retry
-        diagnostic["score_ocr"]=lines
+        scores,diagnostic["score_ocr"]=read_score_text(ocr,capture(score_box(rect)))
     return Observation(now,valid,tuple(s for s,c in states),gen,intro,end,names,scores,tuple(c for s,c in states),bot_slots,deep,chase,ready,collapse,activities,ticks,hatch,None if sampled is None else frozenset(groups)),profile,diagnostic
 
 
@@ -316,7 +364,7 @@ class TimelineController:
                                   "hatch_open":o.hatch_open,"collapse":o.collapse,
                                   "source":diagnostic.get("generator_source")}
 
-    def live_status(self,now=None):
+    def live_status(self,now=None,*,diagnostics=True):
         now=time.monotonic() if now is None else now
         obs=self.last_observation
         r=self.recorder
@@ -342,8 +390,8 @@ class TimelineController:
                     phase=self.phase(),observation=obs,age=max(0,now-self.last_observation_at) if obs else None,
                     states=tuple(r.stable),pending=tuple(r.pending),names=dict(r.names),generators=r.gen,
                     objectives=dict(objectives) if objectives else None,
-                    error=self.error,scan_count=self.scan_count,diagnostic={**self.diagnostic,"background_text":dict(self.text_diagnostic)},performance=performance_summary(self.performance),
-                    text_performance=performance_summary(self.text_performance),text_error=self.text_error,hud_fps=hud_fps,
+                    error=self.error,scan_count=self.scan_count,diagnostic={**self.diagnostic,"background_text":dict(self.text_diagnostic)} if diagnostics else {},performance=performance_summary(self.performance) if diagnostics else {},
+                    text_performance=performance_summary(self.text_performance) if diagnostics else {},text_error=self.text_error,hud_fps=hud_fps,
                     capture_totals=self.capture_broker.stats() if self.capture_broker is not None else {},
                     duration_ms=r.ms(r.last) if r.id else None, elapsed_ms=r.ms(now if r.status=="recording" else r.last) if r.id else None)
 
@@ -422,7 +470,7 @@ class TimelineController:
                 if self.find_window()!=game:raise CaptureCancelled("Foreground changed")
             # Read the entire *game client* once. Pillow on Windows captures
             # the desktop before cropping; extra bbox grabs repeat that work.
-            def shared():return self.capture_broker.capture(game,"timeline",rect,lambda:active() and self.find_window()==game,include_timestamp=True)
+            def shared():return self.capture_broker.capture(game,"timeline",rect,lambda:active() and self.find_window()==game,include_timestamp=True,borrow_full=True)
             frame=ScanFrame(rect,ImageGrab.grab,foreground_check,check,shared if self.capture_broker is not None else None)
             features=self.features;old_hits=features.hits;old_calls=features.calls
             schedule=self.hud_schedule;groups=schedule.due(now,recording)
@@ -468,7 +516,7 @@ class TimelineController:
         last_kind=max(self.text_last,key=self.text_last.get) if self.text_last else None
         kind="scores" if "scores" in due and last_kind!="scores" else min(due,key=lambda k:self.text_last.get(k,-1e9))
         self.text_last[kind]=o.now
-        self.text_worker=threading.Thread(target=self.scan_text,args=(generation,self.text_epoch,session,game,language,o,profile,image,kind),daemon=True)
+        self.text_worker=threading.Thread(target=self.scan_text,args=(generation,self.text_epoch,session,game,language,o,profile,text_snapshot(image,game.bbox,profile,kind),kind),daemon=True)
         self.text_worker.start()
 
     def scan_text(self,generation,epoch,session,game,language,o,profile,image,kind):
@@ -491,12 +539,14 @@ class TimelineController:
                     init_ms+=(time.perf_counter()-t)*1000
                 return self.ocr
             reader=ExactOCR(engine,check,self.ocr_cache,"read_control" if kind=="counter" else "read")
-            rect=game.bbox
-            frame=ScanFrame(rect,None,check,check);frame.image=image
             with (self.ocr_pool.guard(active) if self.ocr_pool is not None else nullcontext()):
-                result,_,diagnostic=read_observation(o.now,rect,frame.capture,reader,[profile],kind!="banner",
-                    kind.startswith("name"),kind=="end",kind=="banner",kind=="scores",kind=="counter",None,None,
-                    {"objectives"} if kind=="counter" else set(),name_slot=int(kind[-1]) if kind.startswith("name") else None)
+                if kind=="counter":
+                    rect=game.bbox
+                    frame=ScanFrame(rect,None,check,check);frame.image=image
+                    result,_,diagnostic=read_observation(o.now,rect,frame.capture,reader,[profile],True,
+                        False,False,False,False,True,None,None,{"objectives"})
+                else:
+                    result,diagnostic=read_text_snapshot(o,kind,image,reader)
             check()
             metrics={"total_ms":(time.perf_counter()-started)*1000,"cpu_ms":(time.thread_time()-cpu)*1000,
                      "capture_ms":0.,"ocr_ms":reader.ms,"ocr_init_ms":init_ms,"ocr_calls":reader.calls,

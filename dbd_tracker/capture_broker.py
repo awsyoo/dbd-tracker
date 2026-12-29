@@ -20,11 +20,13 @@ class CaptureBroker:
         self._closed=False
         self.monitor=PerformanceMonitor(clock)
 
-    def capture(self, game, consumer, box, valid, *, include_timestamp=False):
+    def capture(self, game, consumer, box, valid, *, include_timestamp=False, borrow_full=False):
         """Return an independent crop and whether a native grab was necessary.
 
         With include_timestamp, also return the original monotonic capture time,
         even for frames shared by another module.
+        Internal crop-only scanners may borrow a full frame; they must never
+        mutate it or expose it to callers. Default crops remain independent.
 
         A consumer never receives the same snapshot twice; independent
         confirmations still require independent frames. Validate focus/cancel
@@ -71,7 +73,7 @@ class CaptureBroker:
             used.add(consumer)
             native_count,shared_count=self._counts
             self._counts=(native_count+int(native),shared_count+int(not native))
-            result=image.crop((x-a,y-b,r-a,t-b))
+            result=image if borrow_full and box==game.bbox else image.crop((x-a,y-b,r-a,t-b))
             self.monitor.capture(consumer,native,(time.perf_counter()-started)*1000)
             return (result,native,captured_at) if include_timestamp else (result,native)
 
