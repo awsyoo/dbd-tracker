@@ -6,7 +6,7 @@ import webbrowser
 from tkinter import ttk
 from datetime import datetime
 from dbd_tracker import desktop_theme as theme
-from dbd_tracker.twitch_api import candidates, LOGIN
+from dbd_tracker.twitch_api import candidates, LOGIN, unverified_advertisement
 from dbd_tracker.overlay_window import native_window, KEY
 
 
@@ -175,7 +175,7 @@ class JournalPanel(ttk.Frame):
             "recognizing":("◌",theme.MUTED,tr("Подпись распознана · ждём подтверждения","Label found · confirming")),
             "queued":("◌",theme.MUTED,tr("Ник подтверждён · ожидание запроса","Name confirmed · queued")),
             "checking":("◷",theme.UNCERTAIN_TEXT,tr("Выполняется запрос Twitch","Twitch lookup in progress")),
-            "offline":("–",theme.MUTED,tr("Канал найден · не в эфире","Channel found · offline")),
+            "offline":("TV",theme.MUTED,tr("Канал найден · не в эфире","Channel found · offline")),
             "live":("TV",theme.MISSING_TEXT,tr("Канал найден · в эфире","Channel found · live")),
             "live_dbd":("TV",theme.MISSING_TEXT,tr("В эфире · Dead by Daylight","Live · Dead by Daylight")),
             "live_cached":("TV~",theme.MISSING_TEXT,tr("Эфир по кэшированным данным DecAPI (до 5 минут)","Cached DecAPI live status (up to 5 minutes)")),
@@ -200,6 +200,9 @@ class JournalPanel(ttk.Frame):
                 continue
             item=journal.rows[i]
             glyph,color,meaning=states.get(item.state,states["unknown"])
+            if unverified_advertisement(item.nickname,item.state):
+                glyph="TV?"
+                meaning=tr("В нике указан Twitch · ","Twitch indicated in nickname · ")+meaning
             url=stream_url(item.state,item.channel);self.links[i]=url
             cursor="hand2" if url else ""
             # Keep the prior result visible while a background refresh is running.

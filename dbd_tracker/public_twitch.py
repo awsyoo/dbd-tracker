@@ -14,7 +14,7 @@ from urllib.error import HTTPError
 import threading
 import time
 
-from dbd_tracker.twitch_api import LOGIN, TwitchError, candidates
+from dbd_tracker.twitch_api import LOGIN, TwitchError, candidates, advertises
 
 DECAPI = "https://decapi.me/twitch"
 HEATSYNC = "https://heatsync.org/api/platform/live-status"
@@ -186,7 +186,7 @@ class PublicResolver:
     def check(self,nicknames,now,cancelled=lambda:False):
         self.diagnostics={}
         if cancelled():return {}
-        variants={name:candidates(name) for name in nicknames}
+        variants={name:candidates(name) for name in sorted(nicknames,key=lambda name:not advertises(name))}
         logins=list(dict.fromkeys(login for values in variants.values() for login in values))
         heat_ok=self._heat_batch(logins,now,cancelled)
         heat_live={login for login in logins if heat_ok and self.heat.get(login,(0,None))[1] is True}

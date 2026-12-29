@@ -147,6 +147,20 @@ class JournalInteractionTests(unittest.TestCase):
         for cursor,size,area,expected in cases:
             self.assertEqual(tooltip_position(cursor,size,area),expected)
 
+    def test_badges_distinguish_advertised_unverified_and_verified_offline(self):
+        from dbd_tracker.streamer_window import StreamerWindow
+        from dbd_tracker.lobby_streamers import Player
+        w=StreamerWindow(Mock())
+        name="Palych/TTV ()"
+        players={name:Player("VITTORIO TOSCANO",name,(.3,.4,.35,.42))}
+        with patch("dbd_tracker.streamer_window.Badge") as badge:
+            w.show((0,0,1920,1080),players,{name:("no_channel","")},True)
+            self.assertEqual(badge.return_value.show.call_args.args[0],"TV?")
+            w.show((0,0,1920,1080),players,{name:("offline","palych")},True)
+            self.assertEqual(badge.return_value.show.call_args.args[:2],("TV","#4a4a50"))
+            w.show((0,0,1920,1080),players,{name:("live","palych")},True)
+            self.assertEqual(badge.return_value.show.call_args.args[:2],("TV","#ad2439"))
+
     def test_live_channels_only_and_fixed_twitch_host(self):
         from dbd_tracker.journal_view import stream_url
         for state in ("live","live_dbd","live_cached","live_dbd_cached"):
@@ -205,6 +219,13 @@ class OverlayUI(unittest.TestCase):
                 self.assertEqual(panel.links[0],"")
                 panel.open_stream(0)
                 self.assertEqual(launch.call_count,1)
+            marked="Palych/TTV ()"
+            journal.scan([Observation(marked,"VITTORIO TOSCANO","candidate",.95)],{marked},4)
+            journal.started([marked]);journal.finished([marked],{marked:("unknown","")},5)
+            panel.render(journal)
+            self.assertEqual(panel.rows[0][0].cget("text"),"TV?")
+            self.assertIn("palych",panel.rows[0][3].text)
+            self.assertEqual(panel.links[0],"")
             tabs.show("maps");tabs.show("streamers")
             self.assertIs(panel.master,tabs.pages["streamers"])
             from dbd_tracker.streamer_window import Badge

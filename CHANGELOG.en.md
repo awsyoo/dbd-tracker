@@ -2,6 +2,10 @@
 
 Recent releases and future changes. The complete historical record is available in the [Russian changelog](CHANGELOG.md). New releases require matching version sections in both files.
 
+## 0.10.10
+
+- Fix Twitch lookups for names with TTV, separators and decorative brackets such as Palych/TTV (). Prioritize explicit Twitch hints; show TV? for unverified hints and gray TV for verified offline channels.
+
 ## 0.10.9
 
 - Hide Twitch and encounter badges when loading or gameplay starts, independently of the timeline. Stale recognition results cannot restore the overlay.

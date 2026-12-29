@@ -4,10 +4,10 @@ import sys
 import tkinter as tk
 import time
 from dbd_tracker.overlay_window import native_window, KEY
-from dbd_tracker.twitch_api import advertises
+from dbd_tracker.twitch_api import advertises, unverified_advertisement
 
 LABELS={"live_dbd":("TV","#ad2439"),"live":("TV","#ad2439"),
-        "offline":("–","#4a4a50"),"ambiguous":("?","#765a2c"),
+        "offline":("TV","#4a4a50"),"ambiguous":("?","#765a2c"),
         "channel_unknown":("?","#765a2c"),
         "live_cached":("TV~","#ad2439"),"live_dbd_cached":("TV~","#ad2439"),
         "no_channel":("×","#38383d"),"unknown":("?","#765a2c"),"error":("!","#765a2c"),
@@ -97,6 +97,7 @@ class StreamerWindow:
                 text="◴◷◶◵"[int(time.monotonic()*5)%4];color="#38383d"
             else:text,color=LABELS[kind]
             if kind in ("live","live_dbd","live_cached","live_dbd_cached") and not advertises(nick):text+="?"
+            if unverified_advertisement(nick,kind):text="TV?"
             if kind=="offline" and not offline:text=""
             if meetings.get(nick) is not None:
                 text=(text+" " if text else "")+f"({meetings[nick]})"

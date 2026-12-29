@@ -18,34 +18,56 @@ LOGIN = re.compile(r"[a-z0-9_]{1,25}\Z")
 CLIENT = re.compile(r"[a-zA-Z0-9]{10,80}\Z")
 
 
-def candidates(nickname):
-    """Only exact, plausible login alternatives; never guess unrelated channels."""
-    name = nickname.strip().casefold()
-    explicit = re.fullmatch(r"(?:https?://)?(?:www\.)?twitch\.tv/([a-z0-9_]+)/?", name)
-    if explicit:
-        return (explicit[1],) if LOGIN.fullmatch(explicit[1]) else ()
-    variants = [name]
-    trimmed=re.sub(r"^[^a-z0-9_]+|[^a-z0-9_]+$", "", name)
-    if trimmed and trimmed!=name and LOGIN.fullmatch(trimmed):variants.append(trimmed)
-    # Strip markers only at a delimiter or name boundary. Keep the original too.
-    marker = r"(?:twitch(?:\s*\.\s*tv)?|ttv|tv)"
-    stripped = re.sub(rf"^(?:{marker})[\s_:.|/-]+|[\s_:.|/-]+(?:{marker})$", "", name).strip()
-    if stripped == name:
-        stripped = re.sub(rf"(?<=\w)(?:ttv|twitch|tv)$", "", name)
+# Common decorations from lobby nicknames and OCR, including empty brackets.
+MARKER = r"(?:twitch(?:\s*\.\s*tv)?|ttv|tv)"
+SEPARATOR = r"[\s_:.|/\\()\[\]{}<>-]+"
+TWITCH_URL = re.compile(r"(?:https?://)?(?:www\.)?twitch\.tv/([a-z0-9_]+)/?\Z")
+
+
+def _decorated_name(nickname):
+    return re.sub(r"^[^\w]+|[^\w]+$", "", nickname.strip().casefold())
+
+
+def _marked_login(name):
+    """Separate an explicit advertisement from the candidate's actual login."""
+    stripped = re.sub(rf"^{MARKER}{SEPARATOR}|{SEPARATOR}{MARKER}$", "", name).strip()
+    if stripped != name:return stripped.strip(" .:|/\\()[]{}<>-")
+    stripped = re.sub(r"(?<=\w)(?:ttv|twitch|tv)$", "", name)
     if stripped == name and name.startswith("ttv") and len(name)>4:
         stripped=name[3:]
-    if stripped and stripped != name:
-        variants.insert(0, stripped)
-    result = []
+    return stripped if stripped != name else None
+
+
+def candidates(nickname):
+    """Only exact, plausible login alternatives; never guess unrelated channels."""
+    raw=nickname.strip().casefold()
+    name=_decorated_name(nickname)
+    explicit=TWITCH_URL.fullmatch(name)
+    if explicit:
+        return (explicit[1],) if LOGIN.fullmatch(explicit[1]) else ()
+    stripped=_marked_login(name)
+    # If a marker is present, don't manufacture marker-containing logins
+    # from spaces or punctuation. Preserve a genuinely valid full login.
+    if stripped is not None:
+        variants=[stripped]
+        if LOGIN.fullmatch(name) and name!=stripped:variants.append(name)
+    else:variants=[raw,name]
+    result=[]
     for value in variants:
-        for login in (value, re.sub(r"[\s.-]+", "_", value), re.sub(r"[\s.-]+", "", value)):
-            if LOGIN.fullmatch(login) and login not in result:
-                result.append(login)
+        for login in (value,re.sub(r"[\s.-]+","_",value),re.sub(r"[\s.-]+","",value)):
+            if LOGIN.fullmatch(login) and login not in result:result.append(login)
     return tuple(result[:8])
 
 
 def advertises(nickname):
-    return bool(re.search(r"(?:ttv|twitch|(?:^|[\s_.:/-])tv$)", nickname, re.I))
+    name=_decorated_name(nickname)
+    return bool(TWITCH_URL.fullmatch(name) or
+                re.search(rf"^{MARKER}{SEPARATOR}|{SEPARATOR}{MARKER}$|(?:ttv|twitch)$|^ttv",name))
+
+
+def unverified_advertisement(nickname,state):
+    """An explicit Twitch hint is not proof of channel ownership or a live stream."""
+    return state in {"unsupported","no_channel","unknown","ambiguous","error","channel_unknown"} and advertises(nickname)
 
 
 class AuthRequired(Exception):

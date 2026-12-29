@@ -53,6 +53,15 @@ class PublicTwitchTests(unittest.TestCase):
         fake.streams["frosty"]=False
         self.assertEqual(r.check(["Frosty TTV"],161),{"Frosty TTV":("offline","frosty")})
 
+    def test_decorated_advertisement_is_checked_as_real_login(self):
+        name="Palych/TTV ()"
+        fake=FakeTransport({"palych":123},{"palych":True},{"palych":"Dead by Daylight"})
+        r=self.resolver(fake)
+        self.assertEqual(r.check(["ordinary",name],100),{name:("live_dbd_cached","palych")})
+        self.assertEqual(r.diagnostics[name],("live_dbd_cached","palych"))
+        self.assertFalse(any("/palychttv" in url for url,_ in fake.calls))
+        self.assertTrue(any("/id/palych" in url for url,_ in fake.calls))
+
     def test_rejoin_forgets_only_requested_candidates(self):
         fake=FakeTransport({"one":1,"two":2})
         r=self.resolver(fake)

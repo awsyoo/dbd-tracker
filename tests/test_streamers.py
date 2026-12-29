@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock
 from dbd_tracker.lobby_streamers import Characters, Line, Player, Presence, pair_labels, lobby_controls, Settings
-from dbd_tracker.twitch_api import candidates, Resolver, TwitchError, TwitchClient, AuthRequired
+from dbd_tracker.twitch_api import candidates, Resolver, TwitchError, TwitchClient, AuthRequired, advertises, unverified_advertisement
 
 CAT=Characters(json.loads((Path(__file__).resolve().parents[1]/"assets"/"characters.json").read_text(encoding="utf-8")))
 
@@ -18,6 +18,22 @@ class StreamersTests(unittest.TestCase):
         self.assertEqual(candidates("no_marker"),("no_marker",))
         self.assertEqual(candidates("кириллица"),())
         self.assertEqual(candidates("twitch.tv/frosty"),("frosty",))
+
+    def test_decorated_twitch_marker_and_original_nickname(self):
+        for name in ("Palych/TTV ()","Palych / TTV ()","Palych (TTV)","[TTV] Palych",
+                     "Palych/Twitch.TV ★","twitch.tv/Palych ()"):
+            self.assertEqual(candidates(name),("palych",),name)
+            self.assertTrue(advertises(name),name)
+        audit=[]
+        name="Palych/TTV ()"
+        result=pair_labels(lines("VITTORIO TOSCANO",name),CAT,audit=audit)
+        self.assertEqual(result[0].nickname,name)
+        self.assertEqual(audit[0].state,"candidate")
+        self.assertTrue(unverified_advertisement(name,"unknown"))
+        self.assertTrue(unverified_advertisement(name,"no_channel"))
+        self.assertFalse(unverified_advertisement(name,"live"))
+        self.assertFalse(unverified_advertisement("ordinary","unknown"))
+        self.assertFalse(unverified_advertisement(name,"anonymous"))
 
     def test_floating_positions_and_privacy(self):
         a=lines("STEVE HARRINGTON","Steve Harrington_01",.48,.38)
