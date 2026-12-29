@@ -32,7 +32,7 @@ The official website is hosted by GitHub Pages and contains a fictional interact
 
 If you choose to share a diagnostic report, screenshot or issue, you control what you send. Diagnostic text may contain recognized HUD text and nicknames. Public GitHub issues and discussions are visible to others. Redact names, keys, tokens, personal paths and history before posting. Do not publish another player's private information.
 
-Imported perk and character artwork is processed and stored in local thumbnail folders only. It is not transmitted, bundled in the installer, or included in data exports.
+Imported perk and character artwork is processed and stored in local thumbnail folders only. It is not transmitted, bundled in the installer, or included in data exports. If you choose Get default artwork, the tracker opens the NightLight page in your browser and checks only candidate ZIP names and file metadata in your Downloads folder for up to ten minutes, locally. It checks matching new archives for artwork entries; no local filenames or contents are sent to NightLight.
 
 ## Retention, correction and deletion
 

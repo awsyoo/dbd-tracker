@@ -29,7 +29,7 @@ from dbd_tracker.capture_rates import normalize_rates, interval as capture_inter
 from dbd_tracker.map_stats import canonical_map_id,map_label,map_choices
 from scripts.update_app import latest_release, validate_checkout
 
-VERSION = "0.10.1"
+VERSION = "0.10.2"
 FROZEN = bool(getattr(sys, "frozen", False))
 # Bundled assets are in PyInstaller's _internal directory, not beside the exe.
 ROOT = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parents[1]
@@ -3348,26 +3348,11 @@ def run_gui(cfg, store, *, preview_driver=None):
             busy.clear()
     def import_perk_icons():
         if busy.is_set():return
-        lang=language_of(cfg)
-        T=lambda ru,en:ru if lang=="ru" else en
-        answer=messagebox.askyesnocancel(T("Изображения перков и персонажей","Perk and character artwork"),
-            T("Выбери локальный набор, который разрешено использовать.\nДа: ZIP-архив; Нет: папка с PNG.\nИконки останутся на этом компьютере.",
-              "Choose a local pack you are permitted to use.\nYes: ZIP archive; No: PNG folder.\nIcons stay on this computer."),parent=root)
-        if answer is None:return
-        location=filedialog.askopenfilename(parent=root,filetypes=[("ZIP","*.zip")]) if answer else filedialog.askdirectory(parent=root)
-        if not location:return
-        busy.set()
-        status.set(T("Импорт изображений...","Importing artwork..."))
-        root.update_idletasks()
-        try:
-            added,skipped=artwork.import_pack(location)
-            pc,ps=portraits.import_pack(location)
-            status.set(T(f"Импортировано: перки {added}, портреты {pc}.",f"Imported: {added} perks, {pc} portraits."))
-        except (OSError,ValueError,RuntimeError) as exc:
-            status.set(T("Не удалось импортировать иконки.","Could not import icons."))
-        finally:
-            busy.clear()
+        from dbd_tracker.artwork_import import open_artwork_import
+        def imported(message):
+            status.set(message)
             refresh_perk_analysis();refresh_characters();refresh_players();refresh_overview();refresh_history();refresh_personal_stats()
+        open_artwork_import(root,language_of(cfg),artwork,portraits,busy,imported)
 
     def beep(success):
         try:

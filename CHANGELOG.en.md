@@ -2,6 +2,11 @@
 
 Recent releases and future changes. The complete historical record is available in the [Russian changelog](CHANGELOG.md). New releases require matching version sections in both files.
 
+## 0.10.2
+
+- Artwork import dialog opens Default Icons in the browser and automatically imports a new completed ZIP from Downloads. Manual ZIP and folder selection remain available.
+- Perk and portrait imports run in a background thread; F9 remains available while waiting for the archive. The tracker itself does not request downloads from NightLight.
+
 ## 0.10.1
 
 ### Desktop responsiveness
