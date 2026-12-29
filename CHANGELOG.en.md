@@ -2,6 +2,10 @@
 
 Recent releases and future changes. The complete historical record is available in the [Russian changelog](CHANGELOG.md). New releases require matching version sections in both files.
 
+## 0.10.9
+
+- Hide Twitch and encounter badges when loading or gameplay starts, independently of the timeline. Stale recognition results cannot restore the overlay.
+
 ## 0.10.8
 
 - Validate survivor state sequences and reject isolated hook, carry and terminal-status flashes. Weak matches require additional independent frames.

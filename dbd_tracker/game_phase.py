@@ -134,6 +134,12 @@ class PhaseState:
             if self.phase in ("menu","lobby","results"):self.map_id=None
     def current(self,now):
         return self.phase if 0<=now-self.at<=3 else UNKNOWN
+    def streamer_phase(self,now):
+        # Exiting a lobby is safe on the first independent positive sample.
+        # Entering still requires the regular two-sample confirmation.
+        if 0<=now-self.at<=3 and self.pending in PHASES-{"lobby"}:
+            return self.pending
+        return self.current(now)
     def allows(self,module,now):
         phase=self.current(now)
         return phase==UNKNOWN or phase in ALLOWED[module]
@@ -148,6 +154,7 @@ class PhaseController:
         self.ocr=None;self.ocr_lang=None;self.ocr_cache=None;self.control_cache=None;self.error=""
         self.map_visit=MapVisit();self.track_maps=lambda:False;self.timeline_maps=lambda:False;self.hud_hint=lambda:None
     def current(self):return self.state.current(time.monotonic())
+    def streamer_phase(self):return self.state.streamer_phase(time.monotonic())
     def allows(self,module):return self.state.allows(module,time.monotonic())
     def map_hint(self):
         return self.state.map_id if time.monotonic()-self.state.map_at<=20 else None

@@ -29,7 +29,7 @@ from dbd_tracker.capture_rates import normalize_rates, interval as capture_inter
 from dbd_tracker.map_stats import canonical_map_id,map_label,map_choices
 from scripts.update_app import latest_release, validate_checkout
 
-VERSION = "0.10.8"
+VERSION = "0.10.9"
 FROZEN = bool(getattr(sys, "frozen", False))
 # Bundled assets are in PyInstaller's _internal directory, not beside the exe.
 ROOT = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parents[1]
@@ -3198,7 +3198,8 @@ def run_gui(cfg, store, *, preview_driver=None):
                     timeline.enabled())
         phases=PhaseController(root,DATA/"overlays"/"models",lambda:find_game_window(require_foreground=True),busy.is_set,
                                lambda:any(enabled_modules()) or cfg.get("map_tracking_enabled",True),lambda:list(timers.settings.profiles.values()),lambda:overlay.settings.game_language,captures,ocr_pool)
-        overlay.phase=timers.phase=streamers.phase=timeline.phase=phases.current
+        overlay.phase=timers.phase=timeline.phase=phases.current
+        streamers.phase=phases.streamer_phase
         for module,controller in (("maps",overlay),("timers",timers),("streamers",streamers),("timeline",timeline),("phase",phases)):
             controller.capture_interval=lambda module=module:capture_interval(cfg,module)
         overlay.map_hint=timeline.map_hint=phases.map_hint

@@ -419,6 +419,7 @@ class StreamerController:
         self.suspended=False
         self.last_scan=0
         self.last_frame=0
+        self.last_lobby_frame=None
         self.retry_at=0
         self.game=None
         self.status="disabled"
@@ -459,6 +460,7 @@ class StreamerController:
         if preserve:self.members.interrupt()
         else:self.members.reset();self.roster.clear();self.gate_misses=0
         self.last_frame=0
+        self.last_lobby_frame=None
         self.lobby=False
         if self.window:self.window.hide()
 
@@ -545,6 +547,15 @@ class StreamerController:
             threading.Thread(target=revoke_local,daemon=True).start()
         self.status="connect";self.notify()
 
+    def outside_lobby(self):
+        return self.phase() not in ("unknown","lobby") or self.confirmed_gameplay()
+
+    def lobby_visible(self,now):
+        if not self.lobby or self.outside_lobby():return False
+        if self.phase()=="lobby":return True
+        return (self.gate_misses<2 and self.last_lobby_frame is not None
+                and 0<=now-self.last_lobby_frame<=max(5.,2.5*self.capture_interval()))
+
     def scan_interval(self):
         interval=self.capture_interval()
         return interval if self.lobby or self.phase()=="lobby" else max(3.,interval)
@@ -575,18 +586,20 @@ class StreamerController:
     def _scan(self,generation,game,language):
         try:
             from PIL import ImageGrab
-            def active():return not self.closed and generation==self.generation and not self.blocked() and self.find_window()==game and (self.capture_broker is None or (self.settings.enabled and not self.suspended and self.phase() in ("unknown","lobby") and (self.phase()=="lobby" or self.lobby or not self.confirmed_gameplay())))
+            def active():return not self.closed and generation==self.generation and not self.blocked() and self.find_window()==game and self.settings.enabled and not self.suspended and not self.outside_lobby()
             if not active():return
             if self.ocr is None or self.ocr_language!=language:
                 self.ocr=LobbyOCR(self.home/"models",language,self.ocr_pool) if self.ocr_pool is not None else LobbyOCR(self.home/"models",language);self.ocr_language=language
             if not active():return
-            image=(self.capture_broker.capture(game,"streamers",game.bbox,active,borrow_full=True)[0] if self.capture_broker is not None
-                   else ImageGrab.grab(bbox=game.bbox,all_screens=True))
+            captured_at=time.monotonic()
+            if self.capture_broker is not None:
+                image,_,captured_at=self.capture_broker.capture(game,"streamers",game.bbox,active,borrow_full=True,include_timestamp=True)
+            else:image=ImageGrab.grab(bbox=game.bbox,all_screens=True)
             if not active():return
             audit=[]
             with (self.ocr_pool.guard(active) if self.ocr_pool is not None else nullcontext()):
                 lobby,players=self.ocr.scan(image,self.catalog,self.my_nick(),audit)
-            if active():self.messages.put(("scan",generation,lobby,players,audit,self.ocr.gate_reason))
+            if active():self.messages.put(("scan",generation,lobby,players,audit,self.ocr.gate_reason,captured_at))
         except CaptureCancelled:return
         except Exception:self.messages.put(("scan_error",generation))
         finally:
@@ -596,8 +609,8 @@ class StreamerController:
         names=tuple(batch)
         try:
             from dbd_tracker.public_twitch import PublicResolver
-            args={"cancelled":lambda:self.closed or generation!=self.generation or self.blocked()} if isinstance(resolver,PublicResolver) else {}
-            if self.closed or generation!=self.generation or not self.lobby or self.blocked() or self.find_window()!=self.game:
+            args={"cancelled":lambda:self.closed or generation!=self.generation or self.blocked() or self.outside_lobby()} if isinstance(resolver,PublicResolver) else {}
+            if self.closed or generation!=self.generation or not self.lobby_visible(time.monotonic()) or self.blocked() or self.find_window()!=self.game:
                 self.messages.put(("aborted",generation,batch));return
             resolver.forget(names)
             result=resolver.check(names,time.monotonic(),**args)
@@ -612,6 +625,11 @@ class StreamerController:
         if self.closed:return
         now=time.monotonic()
         try:
+            # Invalidate queued scans and network results before applying them.
+            if self.outside_lobby() and (self.game is not None or self.lobby or self.roster.rows or self.positions or self.journal.active):
+                self.clear("paused");self.game=None
+                self.status="waiting" if self.settings.enabled else "disabled"
+                self.notify()
             while True:
                 try:msg=self.messages.get_nowait()
                 except queue.Empty:break
@@ -623,10 +641,13 @@ class StreamerController:
                     continue
                 if args[0]!=self.generation:continue
                 if kind=="scan":
-                    _,lobby,players,audit,reason=args
+                    _,lobby,players,audit,reason,captured_at=args
+                    if self.outside_lobby():continue
+                    if not 0<=now-captured_at<=max(5.,2.5*self.capture_interval()):continue
                     self.last_frame=now
                     if lobby:
                         self.lobby=True
+                        self.last_lobby_frame=captured_at
                         self.presence.update(True,players)
                         before=set(self.roster.rows)
                         audit=self.roster.update(audit,players,now)
@@ -646,13 +667,16 @@ class StreamerController:
                         # A first, isolated visual match must not issue network calls.
                         if self.status in ("waiting","ocr_error","disabled"):self.status="lobby"
                     else:
-                        self.gate_misses+=1
-                        if reason=="main_menu" or (self.gate_misses>=3 and (not self.lobby or (self.phase()=="unknown" and self.confirmed_gameplay()))):
+                        if reason=="survivor_identity":
+                            # Lobby controls are still present; only the identity is unreadable.
+                            if self.lobby:self.last_lobby_frame=captured_at
+                            self.gate_misses=0
+                        else:self.gate_misses+=1
+                        if reason=="main_menu" or (self.gate_misses>=3 and self.phase()!="lobby"):
                             self.clear(reason)
                             self.last_frame=now
                             self.journal.freeze(reason,observed=True);self.status="waiting"
-                        # An unreadable control is not proof of departure.
-                        # Confirmed non-lobby phase independently hides badges.
+                        # Tolerate a transient miss, but never keep stale badges indefinitely.
                 elif kind=="scan_error":
                     if not self.lobby:
                         self.journal.freeze("ocr_error",observed=True)
@@ -676,14 +700,14 @@ class StreamerController:
                     self.members.finished(batch,{n:("error","") for n in batch})
                     if self.journal.active:self.members.apply(self.journal)
                 self.notify()
-            active=self.settings.enabled and not self.suspended and not self.blocked() and sys.platform=="win32" and self.phase() in ("unknown","lobby") and (self.phase()=="lobby" or self.lobby or not self.confirmed_gameplay())
+            active=self.settings.enabled and not self.suspended and not self.blocked() and sys.platform=="win32" and not self.outside_lobby()
             if not self.settings.enabled and (self.scan_worker is None or not self.scan_worker.is_alive()):
                 self.ocr=None;self.ocr_language=None
             game=self.find_window() if active else None
             if game!=self.game:
                 # Foreground loss is not departure. A confirmed change of
                 # phase is, so discard the visit cache before the next lobby.
-                confirmed_exit=self.phase() not in ("unknown","lobby")
+                confirmed_exit=self.outside_lobby()
                 self.clear("paused" if not game else "waiting",preserve=not confirmed_exit);self.game=game
                 if game and self.phase()=="lobby" and self.roster.rows:
                     self.lobby=True
@@ -698,7 +722,8 @@ class StreamerController:
                     self.last_scan=now
                     self.scan_worker=threading.Thread(target=self._scan,args=(self.generation,game,self.settings.language),daemon=True)
                     self.scan_worker.start()
-                batch=self.members.pending(self.presence.visible) if self.lobby else {}
+                visible=self.lobby_visible(now)
+                batch=self.members.pending(self.presence.visible) if visible else {}
                 auth_busy=self.auth_worker and self.auth_worker.is_alive()
                 if batch and not auth_busy and now>=self.retry_at and (self.network_worker is None or not self.network_worker.is_alive()):
                     self.members.started(batch)
@@ -712,7 +737,7 @@ class StreamerController:
                         self.status="client_id";self.retry_at=now+30
                         self.members.finished(batch,{n:("error","") for n in batch})
                         self.members.apply(self.journal);self.notify()
-                if self.journal.active and self.positions:
+                if visible and self.journal.active and self.positions:
                     from dbd_tracker.streamer_window import StreamerWindow
                     if self.window is None:self.window=StreamerWindow(self.root)
                     indicators={row.nickname:(row.state,row.channel) for row in self.journal.rows}
@@ -725,7 +750,10 @@ class StreamerController:
                         self.window.hide()
                         if not self.journal.overlay_error:
                             self.journal.overlay_error=True;self.journal.overlay_count=0;self.notify()
-                elif self.window:self.window.hide()
+                else:
+                    if self.window:self.window.hide()
+                    if self.journal.overlay_count:
+                        self.journal.overlay_count=0;self.notify()
             elif self.window:self.window.hide()
         except Exception:
             self.status="ocr_error";self.clear();self.notify()

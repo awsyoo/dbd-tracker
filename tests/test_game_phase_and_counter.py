@@ -35,6 +35,17 @@ class PhaseTests(unittest.TestCase):
         s.observe(Evidence(),9)
         self.assertTrue(s.allows("streamers",9))
 
+    def test_streamers_exit_on_first_independent_non_lobby_sample(self):
+        s=PhaseState()
+        s.observe(Evidence("lobby"),1)
+        self.assertEqual(s.streamer_phase(1),"unknown")
+        s.observe(Evidence("lobby"),2)
+        self.assertEqual(s.streamer_phase(2),"lobby")
+        s.observe(Evidence("loading"),3)
+        self.assertEqual(s.current(3),"unknown")
+        self.assertEqual(s.streamer_phase(3),"loading")
+        self.assertEqual(s.streamer_phase(7),"unknown")
+
     def test_loading_phase_does_not_confirm_conflicting_map_names(self):
         s=PhaseState()
         s.observe(Evidence("loading","a"),1)

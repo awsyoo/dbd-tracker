@@ -257,3 +257,95 @@ class StableRosterTests(unittest.TestCase):
         self.assertEqual(choose_name("Mr.o6poe cepAue",.94,[("Mгr.Добpоe сepдце",.85)])[0],"Mr.Доброе сердце")
         self.assertEqual(choose_name("Kissmyass",.95,[("Kiss my ass",.91)])[0],"Kiss my ass")
         self.assertEqual(choose_name("Hacker",.99,[("Хакер",.5)])[0],"Hacker")
+
+
+class LobbyExitTests(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        from types import SimpleNamespace
+        from dbd_tracker.lobby_streamers import StreamerController, Player
+        folder=tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        game=SimpleNamespace(bbox=(0,0,1920,1080))
+        c=self.controller=StreamerController(Mock(),folder.name,lambda:game,lambda:False,{},lambda:"")
+        c.settings.enabled=True
+        c.game=game
+        c.window=Mock()
+        c.window.show.return_value=1
+        c.scan_worker=Mock()
+        c.network_worker=Mock()
+        c.last_lobby_frame=100.
+        c.last_scan=100.
+        c.lobby=True
+        self.observation=Observation("player","YUI KIMURA","candidate",.98,(.3,.4,.35,.42))
+        self.player=Player("YUI KIMURA","player",self.observation.box)
+        c.roster.update([self.observation],[self.player],100.)
+        c.journal.scan([self.observation],{"player"})
+        c.positions={"player":self.player}
+        c.journal.overlay_count=1
+
+    def tick(self,now):
+        with patch("dbd_tracker.lobby_streamers.sys.platform","win32"),patch("dbd_tracker.lobby_streamers.time.monotonic",return_value=now):
+            self.controller.tick()
+
+    def scan(self,now,lobby=False,reason="lobby_controls"):
+        c=self.controller
+        c.messages.put(("scan",c.generation,lobby,[self.player] if lobby else [],
+                        [self.observation] if lobby else [],reason,now))
+
+    def test_gameplay_clears_and_invalidates_queued_lobby_results(self):
+        c=self.controller
+        self.scan(101.,True,"lobby")
+        c.confirmed_gameplay=lambda:True
+        self.tick(101.)
+        c.window.hide.assert_called()
+        c.window.show.assert_not_called()
+        self.assertFalse(c.lobby)
+        self.assertFalse(c.journal.active)
+        self.assertFalse(c.roster.rows)
+        self.assertEqual(c.journal.rows[0].nickname,"player")
+        self.assertEqual(c.journal.overlay_count,0)
+
+    def test_loading_clears_even_when_timeline_disabled(self):
+        c=self.controller
+        c.phase=lambda:"loading"
+        self.tick(101.)
+        self.assertFalse(c.journal.active)
+        c.window.hide.assert_called()
+        c.window.show.assert_not_called()
+
+    def test_unknown_phase_tolerates_one_miss_then_hides_and_clears(self):
+        c=self.controller
+        self.scan(101.)
+        self.tick(101.)
+        c.window.show.assert_called_once()
+        self.scan(102.)
+        self.tick(102.)
+        c.window.hide.assert_called()
+        self.assertEqual(c.journal.overlay_count,0)
+        self.scan(103.)
+        self.tick(103.)
+        self.assertFalse(c.lobby)
+        self.assertFalse(c.roster.rows)
+
+    def test_slow_ocr_cannot_restore_expired_overlay(self):
+        c=self.controller
+        self.scan(100.,True,"lobby")
+        self.tick(106.)
+        c.window.show.assert_not_called()
+        c.window.hide.assert_called()
+        self.assertEqual(c.journal.overlay_count,0)
+        self.assertEqual(c.last_lobby_frame,100.)
+        self.scan(107.,True,"lobby")
+        self.tick(107.)
+        c.window.show.assert_called_once()
+
+    def test_confirmed_lobby_retains_badges_during_ocr_gap(self):
+        c=self.controller
+        c.phase=lambda:"lobby"
+        for now in (101.,102.,110.):
+            self.scan(now)
+            self.tick(now)
+        self.assertEqual(c.window.show.call_count,3)
+        self.assertTrue(c.lobby)
+        self.assertTrue(c.roster.rows)
