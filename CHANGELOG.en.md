@@ -2,6 +2,14 @@
 
 Recent releases and future changes. The complete historical record is available in the [Russian changelog](CHANGELOG.md). New releases require matching version sections in both files.
 
+## 0.10.1
+
+### Desktop responsiveness
+
+- Replace expensive tiled Tk image backgrounds on buttons, inputs and cards with lightweight native drawing, retaining the dark palette and keyboard focus states.
+- Character portraits, perk icons, native rounded window corners and existing features remain. Recognition, overlays and saved history are unchanged.
+- Report the slowest tests in GitHub Actions.
+
 ## 0.10.0
 
 ### Character portraits and micro-interactions

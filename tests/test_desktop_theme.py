@@ -49,38 +49,41 @@ class ThemeTests(unittest.TestCase):
             theme.dark_titlebar(window,hide_caption=True)
         self.assertEqual(calls,[(100,20,1),(100,33,2)])
 
-    def test_rounded_surface_is_antialiased(self):
-        image=theme.rounded_surface(8,theme.FIELD,theme.FOCUS,2)
-        self.assertEqual(image.mode,"RGBA")
-        self.assertLess(image.getpixel((0,0))[3],10)
-        self.assertEqual(image.getpixel((10,10))[3],255)
-        self.assertTrue(any(0 < pixel[3] < 255 for pixel in image.getdata()))
-
     @unittest.skipUnless(sys.platform=="win32" or os.environ.get("DISPLAY"),"Requires a desktop display")
-    def test_rounded_controls_and_theme_reentry(self):
+    def test_native_controls_and_theme_reentry(self):
         import tkinter as tk
         from tkinter import ttk
         root=tk.Tk()
         try:
             style=theme.apply_theme(root)
-            images=root._dbd_rounded_images
-            self.assertTrue(images)
-            self.assertEqual(style.layout("TButton")[0][0],"DBD.TButton.border")
-            self.assertEqual(style.layout("Card.TFrame")[0][0],"DBD.Card.border")
+            # Tiny nine-slice photo elements tile pixel-by-pixel on Tk 8.6,
+            # causing pathological GDI load on Windows. Do not reintroduce
+            # custom image-backed surfaces for any frequently drawn control.
+            native=ttk.Style(root)
+            def names(layout):
+                for name,options in layout:
+                    yield name
+                    yield from names(options.get("children",[]))
+            for control in ("TButton","Accent.TButton","Nav.TButton","NavActive.TButton",
+                            "Tab.TButton","TabActive.TButton","TEntry","Card.TFrame"):
+                with self.subTest(control=control):
+                    self.assertFalse(any(name.startswith("DBD.") for name in names(style.layout(control))))
             card=ttk.Frame(root,style="Card.TFrame",padding=12)
-            card.pack()
+            card.pack(fill="both",expand=True)
             clicks=[]
             button=ttk.Button(card,text="Save",command=lambda:clicks.append(1))
             button.pack()
             entry=ttk.Entry(card)
             entry.pack()
+            root.geometry("1000x600")
             root.update()
             button.invoke()
             entry.insert(0,"Test")
             self.assertEqual(clicks,[1])
             self.assertEqual(entry.get(),"Test")
             theme.apply_theme(root)
-            self.assertIs(root._dbd_rounded_images,images)
+            self.assertEqual(native.theme_use(),"clam")
+            self.assertFalse(any(name.startswith("DBD.") for name in names(style.layout("Card.TFrame"))))
         finally:
             root.destroy()
 
