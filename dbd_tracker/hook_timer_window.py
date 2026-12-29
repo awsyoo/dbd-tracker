@@ -63,7 +63,7 @@ def hook_badge_geometry(x,y,d,hook,scale=100):
     scale=max(.7,min(1.3,scale/100))
     size=max(8,round(d*scale*.17))
     height=size+max(6,round(size*.46))
-    text=("‖ " if hook.paused else "")+"~"+str(math.ceil(hook.remaining))
+    text="···" if hook.remaining is None else ("‖ " if hook.paused else "")+"~"+str(math.ceil(hook.remaining))
     padding=max(3,round(size*.30))
     width=max(height+2,math.ceil(size*.78*len(text))+2*padding)
     # The sampled bar spans up to x+2.12d. Never draw inside that crop.
@@ -106,34 +106,40 @@ def draw_slot(canvas,x,y,d,ds,endurance,scale=100,min_x=0,now=0.,hook=None,max_x
             x0=left+height/2;x1=left+width-height/2
             canvas.create_line(x0,cy,x1,cy,fill="#09090b",width=height+2,capstyle="round")
             canvas.create_line(x0,cy,x1,cy,fill="#202126",width=height,capstyle="round")
-            color=YELLOW if hook.paused else "#ed7777" if hook.remaining<=10 else "#f5f5f6"
+            color=YELLOW if hook.paused else "#ed7777" if hook.remaining is not None and hook.remaining<=10 else "#f5f5f6"
             canvas.create_text(left+width/2,cy,text=text,font=("Segoe UI",-size,"bold"),fill=color)
 
 class TimerWindow:
     def __init__(self,root):
         self.win=tk.Toplevel(root);self.win.withdraw()
-        self.win.overrideredirect(True);self.win.attributes("-topmost",True)
+        self.win.overrideredirect(True);self.win.configure(bg=KEY);self.win.attributes("-topmost",True)
         if sys.platform=="win32":self.win.attributes("-transparentcolor",KEY)
         self.canvas=tk.Canvas(self.win,bg=KEY,highlightthickness=0,bd=0)
         self.canvas.pack(fill="both",expand=True)
         self.visible=False;self.position=None;self.opacity=None
 
     def show(self,centres,values,scale,opacity,rect=None):
-        left=math.floor(min(x-d*1.4 for x,y,d in centres))
-        top=math.floor(min(y-d*.85 for x,y,d in centres))
-        right=math.ceil(max(x+d*.95 for x,y,d in centres))
+        # Keep the native window as small as the active graphics. A single
+        # hook badge should never occupy the entire survivor column.
+        bounds=[]
         for (x,y,d),row in zip(centres,values):
+            if any(_face(v) for v in row[:2]):
+                bounds.append((x-d*1.4,y-d*.85,x+d*.95,y+d*.95))
             if len(row)>2 and row[2]:
-                bx,_,bw,_,_,_=hook_badge_geometry(x,y,d,row[2],scale)
-                right=max(right,math.ceil(bx+bw+2))
-        bottom=math.ceil(max(y+d*.95 for x,y,d in centres))
+                bx,cy,bw,bh,_,_=hook_badge_geometry(x,y,d,row[2],scale)
+                bounds.append((bx-2,cy-bh/2-2,bx+bw+3,cy+bh/2+2))
+        if not bounds:self.hide();return
+        left=math.floor(min(b[0] for b in bounds));top=math.floor(min(b[1] for b in bounds))
+        right=math.ceil(max(b[2] for b in bounds));bottom=math.ceil(max(b[3] for b in bounds))
         if rect:
             left=max(left,rect[0]);top=max(top,rect[1]);right=min(right,rect[2]);bottom=min(bottom,rect[3])
         width,height=right-left,bottom-top
         if width<=0 or height<=0:self.hide();return
         position=(left,top,width,height)
+        refresh_native=not self.visible or self.position!=position or opacity!=self.opacity
         if opacity!=self.opacity:
-            self.win.attributes("-alpha",opacity/100);self.opacity=opacity
+            if sys.platform!="win32":self.win.attributes("-alpha",opacity/100)
+            self.opacity=opacity
         if not self.visible or self.position!=position:
             if sys.platform=="win32":
                 self.win.geometry(f"{width}x{height}");self.win.update_idletasks()
@@ -146,11 +152,19 @@ class TimerWindow:
                 self.win.geometry(f"{width}x{height}+{max(0,left)}+{max(0,top)}")
                 if not self.visible:self.win.deiconify()
             self.position=position;self.visible=True
+        if sys.platform=="win32" and refresh_native:
+            # Reassert both layered flags together. Tk's separate -alpha
+            # update can replace the color key and expose the entire canvas.
+            u,hwnd=native_window(self.win)
+            u.SetLayeredWindowAttributes.argtypes=[ctypes.c_void_p,ctypes.c_uint,ctypes.c_ubyte,ctypes.c_uint]
+            u.SetLayeredWindowAttributes.restype=ctypes.c_int
+            if not u.SetLayeredWindowAttributes(hwnd,0x030201,round(255*opacity/100),3):
+                self.hide();raise OSError("Could not configure timer transparency")
         self.canvas.delete("all")
         now=time.monotonic()
         for (x,y,d),row in zip(centres,values):
             ds,endurance=row[:2]
-            draw_slot(self.canvas,x-left,y-top,d,ds,endurance,scale,now=now,hook=row[2] if len(row)>2 else None,max_x=width)
+            draw_slot(self.canvas,x-left,y-top,d,ds,endurance,scale,min_x=(rect[0]-left if rect else -left),now=now,hook=row[2] if len(row)>2 else None,max_x=width)
 
     def hide(self):
         if self.visible:self.win.withdraw();self.visible=False

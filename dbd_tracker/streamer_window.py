@@ -33,12 +33,15 @@ class Badge:
         self.label=tk.Label(self.win,font=("Segoe UI",9,"bold"),fg="white",padx=5,pady=1,bd=0)
         self.label.pack(fill="both",expand=True)
         self.visible=False
-        self.position=None
+        self.position=None;self.render_key=None;self.size=None
 
     def show(self,text,color,x,y,right,*,left=None,top=None,bottom=None,scale=100):
-        self.label.configure(text=text,bg=color,font=("Segoe UI",max(6,round(9*scale/100)),"bold"),padx=max(2,round(5*scale/100)))
-        self.win.update_idletasks()
-        w,h=self.label.winfo_reqwidth(),self.label.winfo_reqheight()
+        key=(text,color,scale)
+        if key!=self.render_key:
+            self.label.configure(text=text,bg=color,font=("Segoe UI",max(6,round(9*scale/100)),"bold"),padx=max(2,round(5*scale/100)))
+            self.win.update_idletasks()
+            self.size=(self.label.winfo_reqwidth(),self.label.winfo_reqheight());self.render_key=key
+        w,h=self.size
         x=min(x,right-w);y-=h//2
         if left is not None:x=max(left,x)
         if top is not None:y=max(top,y)
@@ -85,7 +88,7 @@ class StreamerWindow:
         used=set()
         for nick,(kind,login) in statuses.items():
             if nick not in players:continue
-            if kind=="offline" and not offline and not meetings.get(nick):continue
+            if kind=="offline" and not offline and meetings.get(nick) is None:continue
             if kind not in LABELS and kind not in PENDING:continue
             used.add(nick)
             if nick not in self.badges:self.badges[nick]=Badge(self.root)

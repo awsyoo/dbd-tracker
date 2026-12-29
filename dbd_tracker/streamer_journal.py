@@ -101,6 +101,11 @@ class LobbyMembership:
     def interrupt(self):
         self.inflight.clear()
 
+    def departed(self,names):
+        for name in names:
+            self.visits.pop(name,None);self.misses.pop(name,None)
+            self.results.pop(name,None);self.inflight.pop(name,None);self.meetings.pop(name,None)
+
     def update(self, current, confirmed):
         current=set(current)
         for name in list(self.visits):

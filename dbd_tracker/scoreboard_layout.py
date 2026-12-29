@@ -78,7 +78,7 @@ def _response(colour,radius):
         return a[pad+y:pad+y+h,pad+x:pad+x+w]
     inside=sum(shifted(x,y) for x,y in ((0,0),(.45,0),(-.45,0),(0,.45),(0,-.45),
                                      (.36,.36),(.36,-.36),(-.36,.36),(-.36,-.36)))/9
-    outside=sum(shifted(x,y) for x,y in ((.85,.85),(.85,-.85),(-.85,.85),(-.85,-.85)))/4
+    outside=sum(shifted(x,y) for x,y in ((.68,.68),(.68,-.68),(-.68,.68),(-.68,-.68)))/4
     return np.maximum(0,inside-outside)
 
 
@@ -101,7 +101,7 @@ def _search(colour,div,scales,bounds=None):
         support=np.zeros_like(total);rows=np.zeros_like(total)
         previous=np.zeros_like(total);previous_count=np.zeros_like(total)
         pad=round(step_x)
-        padded=np.pad(resp,((0,0),(pad,0)))
+        padded=np.pad(resp,((0,0),(2*pad,0)))
         for i in range(5):
             dy=round(i*step_y);count=np.zeros_like(total)
             for j in range(4):
@@ -111,14 +111,15 @@ def _search(colour,div,scales,bounds=None):
                 count+=(v>=3.)
             support+=count
             rows+=(count>=2)
-            preceding=padded[ya+dy:yb+dy,xa:xb]
-            previous+=np.minimum(preceding,100)
-            previous_count+=(preceding>=3.)
+            preceding=padded[ya+dy:yb+dy,xa+pad:xb+pad]
+            earlier=padded[ya+dy:yb+dy,xa:xb]
+            previous+=np.minimum(preceding,100)+.65*np.minimum(earlier,100)
+            previous_count+=(preceding>=3.)|(earlier>=3.)
         # Genuine repeated layout, not a single colourful banner or row.
         score=(total/20)*(.5+.5*support/20)
         # A fifth apparent perk to the left indicates a one-column shift.
         # Prestige is farther left, while real perks repeat in every row.
-        score-=np.where(previous_count>=3,previous/5*.65,0)
+        score-=np.where(previous_count>=3,previous/5*.95,0)
         score[(rows<4)|(support<11)]=-1.
         if not bounds:
             # Weak prior, never enough to defeat a convincing translated grid.
@@ -153,3 +154,45 @@ def locate(image):
     if dx+180*scale<0 or dx+900*scale>image.width or dy+270*scale<0 or dy+860*scale>image.height:
         return ScoreboardLayout()
     return ScoreboardLayout(float(scale),float(dx),float(dy),True)
+
+
+def non_perk_shape(image):
+    """Reject strong square/hexagonal coloured frames before glyph matching.
+
+    Dim or neutral perk frames stay eligible; only structural counter-evidence
+    is a rejection. Coordinates are relative to a normalized 52px slot.
+    """
+    a=np.asarray(image.convert("RGB").resize((52,52)),dtype=np.float32)
+    r,g,b=a.transpose(2,0,1)
+    yy,xx=np.indices((52,52));x=np.abs(xx-25.5);y=np.abs(yy-25.5)
+    # Chroma of yellow/green/purple frames, not white foreground glyphs.
+    chroma=np.maximum.reduce([np.minimum(r-g,b-g),np.minimum(r-b,g-b),g-np.maximum(r,b)])
+    core=(x+y>=10)&(x+y<=20)
+    corners=(x>=9)&(y>=9)&(x+y>=25)&(x+y<=32)
+    # Square/hexagon has substantial colour outside the diamond in several
+    # quadrants. One stray coloured scenery patch is insufficient.
+    c=float(np.percentile(chroma[core],65))
+    if c<4:return False
+    count=0
+    for qx,qy in ((1,1),(1,-1),(-1,1),(-1,-1)):
+        region=corners&((xx-25.5)*qx>0)&((yy-25.5)*qy>0)
+        if (chroma[region]>=max(4,c*.55)).mean()>=.43:count+=1
+    if count>=3:return True
+    # Rescaled crops from a misaligned row can contain a smaller hexagon
+    # entirely inside the fixed sampling ring. Inspect the dominant frame's
+    # contour, scale independently of its absolute size.
+    import cv2
+    mask=np.uint8(chroma>=max(4,c*.45))*255
+    mask=cv2.morphologyEx(mask,cv2.MORPH_CLOSE,np.ones((3,3),np.uint8))
+    contours,_=cv2.findContours(mask,cv2.RETR_EXTERNAL,cv2.CHAIN_APPROX_SIMPLE)
+    # Yellow/green frames may be perks, but only if they have diamond geometry.
+    colored=np.maximum(np.minimum(r-b,g-b),g-np.maximum(r,b))
+    nongold=np.minimum(r-g,b-g)
+    lower=float(np.percentile(colored[core],65))>max(10,float(np.percentile(nongold[core],65))*1.35)
+    for contour in contours:
+        bx,by,w,h=cv2.boundingRect(contour)
+        if not (bx<=26<=bx+w and by<=26<=by+h and min(w,h)>=16):continue
+        fill=cv2.contourArea(contour)/(w*h)
+        hull=cv2.contourArea(cv2.convexHull(contour))/(w*h)
+        if (lower and fill>=.58 and hull>=.69) or (fill>=.76 and hull>=.84):return True
+    return False

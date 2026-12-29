@@ -171,3 +171,8 @@ class DimHookBarTests(unittest.TestCase):
         clock.observe(None,10.3)
         self.assertIsNotNone(clock.face(10.3))
         self.assertIsNone(clock.face(12))
+
+    def test_confirmed_hook_without_bar_has_placeholder(self):
+        canvas=Mock()
+        draw_slot(canvas,100,100,76,None,None,hook=HookFace(0,None))
+        self.assertEqual(canvas.create_text.call_args.kwargs["text"],"···")

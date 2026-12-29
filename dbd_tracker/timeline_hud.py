@@ -31,12 +31,40 @@ def hook_skull_shape(image):
     if left>.12 and centre>.32:return "sacrificed"
     return None
 
+# Directional evidence of the game's red injury slashes. The projection
+# needs a long, thin diagonal across the portrait, not simply red pixels.
+_SLASH_Y,_SLASH_X=np.indices((42,42))
+_SLASH_BINS=tuple(np.rint(_SLASH_Y+slope*_SLASH_X).astype(np.int16) for slope in (.55,.7,.85,1.))
+
+def injury_slash(image):
+    a=np.asarray(image.convert("RGB").resize((48,48),Image.Resampling.BILINEAR),dtype=np.int16)
+    r,g,b=a.transpose(2,0,1)
+    red=r-np.maximum(g,b)
+    centre=red[3:-3,3:-3]
+    contrast=centre-(red[:-6,3:-3]+red[6:,3:-3])*.5
+    mask=(centre>=10)&(r[3:-3,3:-3]>=24)&(contrast>=5)
+    if mask.sum()<48:return False
+    for bins in _SLASH_BINS:
+        hist=np.bincount(bins[mask],minlength=86)
+        counts=hist+np.roll(hist,1)+np.roll(hist,-1)
+        peak=int(np.argmax(counts))
+        if counts[peak]<48:continue
+        xs=_SLASH_X[mask & (abs(bins-peak)<=1)]
+        if len(np.unique(xs))>=29 and np.ptp(xs)>=30:return True
+    return False
+
+
 def classify_state(image,obs=None):
     obs=observe_icon(image) if obs is None else obs;refs=references()
     scores={k:score_bank(obs.vector,refs.get(k,())) for k in ('free','injured','downed','carried','hooked','sacrificed','dead','escaped')}
     base,confidence=classify_observation(obs,builtin_references())
     ranked=sorted(scores,key=scores.get,reverse=True)
     best,runner=ranked[:2];s=scores[best]
+    # A slash is stronger evidence than warm-portrait similarity. Keep
+    # explicit high-confidence incapacitation/terminal symbols independent.
+    special={"hooked","downed","carried","dead","escaped","sacrificed"}
+    if not ((base in special and confidence>=.85) or (best in special and s>=.85 and s-scores[runner]>=.035)) and injury_slash(image):
+        return "injured",.94
     # Terminal observations cannot be undone by the recorder. Check the actual
     # silhouette when a hook or skull is the strongest reference candidate.
     if best in ("hooked","sacrificed") and s>=.75:
@@ -54,15 +82,30 @@ def classify_state(image,obs=None):
 def crop(capture,box):return capture(tuple(round(v) for v in box))
 
 def deep_wound(image):
-    a=np.asarray(image.convert('RGB').resize((112,18)),dtype=np.int16)
+    """Tri-state reading of the yellow progress bar, independent of exposure."""
+    a=np.asarray(image.convert("RGB").resize((112,24),Image.Resampling.BILINEAR),dtype=np.int16)
     r,g,b=a.transpose(2,0,1)
-    mask=(r>=55)&(g>=45)&(r>=g*.95)&(r<g*1.70)&(g>b*1.5)&(r-b>24)
-    # Horizontal bars need repeated adjacent rows, not scattered yellow pixels.
+    yellow=np.minimum(r,g)-b
+    # The native band can be nearly olive on a dark HUD. Measure chroma
+    # against the rows outside the bar rather than absolute brightness.
+    background=np.median(np.concatenate((yellow[:4],yellow[-4:])),axis=0)
+    contrast=yellow-background
+    mask=(r>=20)&(g>=20)&(r>=g*.82)&(r<=g*1.75)&(yellow>=9)&(contrast>=6)
     coverage=mask.mean(1)
-    row=coverage>.60
-    # The yellow strip is thin and bounded above/below, unlike yellow scenery.
-    return any(row[i] and row[i+1] and min(coverage[:i])<.32 and min(coverage[i+2:])<.32
-               for i in range(1,len(row)-2))
+    weak=False
+    for i in range(1,len(coverage)-2):
+        both=mask[i]&mask[i+1]
+        xs=np.flatnonzero(both)
+        if len(xs)<12:continue
+        span=xs[-1]-xs[0]+1
+        if len(xs)<span*.78:continue
+        # Thin, bounded horizontal fill. Partial survivor-side bars begin
+        # at the left edge; short unanchored yellow scenery is not a bar.
+        if min(coverage[:i])>=.25 or min(coverage[i+2:])>=.25:continue
+        if len(xs)>=60 or (len(xs)>=20 and xs[0]<=12 and np.median(contrast[i:i+2, xs])>=12):
+            return True
+        if xs[0]<=15 or len(xs)>=30:weak=True
+    return None if weak else False
 
 def chase_marker(image,history=None):
     """Require paired side arms; static obsession brackets are not a chase."""

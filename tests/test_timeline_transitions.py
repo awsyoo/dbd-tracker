@@ -111,7 +111,8 @@ class StateTransitions(unittest.TestCase):
         self.two(2.2,"downed")
         self.two(3,"injured")
         self.assertFalse(self.events("carried"))
-        self.edge("downed","recovered")
+        self.assertEqual(self.r.stable[0],"injured")
+        self.assertFalse(self.events("recovered"))
 
     def test_long_portrait_loss_preserves_visible_gap_and_does_not_infer_release(self):
         self.two(1,"carried")
@@ -160,3 +161,60 @@ class StateTransitions(unittest.TestCase):
 
 if __name__=="__main__":
     unittest.main()
+
+class InjuryStabilityTests(unittest.TestCase):
+    def setup_recorder(self):
+        self.r=Recorder();self.r.begin(0,"map")
+        self.feed(0.1,"free",False);self.feed(.2,"free",False)
+        self.feed(.5,"injured",False);self.feed(.6,"injured",False)
+    def feed(self,t,state,bar):
+        self.r.observe(Observation(t,True,(state,"free","free","free"),confidence=(.95,)*4,deep_wounds=(bar,False,False,False)))
+    def events(self,kind):
+        return [e for e in self.r.events if e.type==kind and e.participant_id==0]
+    def test_false_heals_over_many_frames_are_not_logged(self):
+        self.setup_recorder()
+        for base in (1.,2.6,4.2):
+            for i in range(12):self.feed(base+i*.1,"free",False)
+            self.feed(base+1.3,"injured",False)
+        self.assertEqual(len(self.events("injured")),1)
+        self.assertFalse(self.events("healed"))
+        for i in range(23):self.feed(6+i*.1,"free",False)
+        self.assertEqual(len(self.events("healed")),1)
+        self.assertEqual(self.events("healed")[0].timestamp_ms,6000)
+    def test_deep_wound_survives_flicker_and_mend_requires_injured(self):
+        self.setup_recorder()
+        self.feed(1,"injured",True);self.feed(1.3,"injured",True)
+        for base in (2.,3.5,5.):
+            for i in range(4):self.feed(base+i*.3,"injured",False)
+            self.feed(base+1.1,"free",False)
+            self.feed(base+1.2,"injured",True)
+        self.assertEqual(len(self.events("deep_wound")),1)
+        self.assertFalse(self.events("deep_wound_end"))
+        for t in (7,7.4,7.8,8.2,8.6,9.1):self.feed(t,"injured",False)
+        self.assertEqual(len(self.events("deep_wound_end")),1)
+        self.assertEqual(self.events("deep_wound_end")[0].timestamp_ms,7000)
+        self.assertEqual(self.r.stable[0],"injured")
+    def test_occlusion_is_not_mending(self):
+        self.setup_recorder()
+        self.feed(1,"injured",True);self.feed(1.3,"injured",True)
+        for t in (2,2.5,3):self.feed(t,"injured",False)
+        self.feed(3.3,"injured",None)
+        for t in (3.6,4,4.5):self.feed(t,"injured",False)
+        self.assertFalse(self.events("deep_wound_end"))
+        self.feed(4.8,"injured",True)
+        self.assertEqual(len(self.events("deep_wound")),1)
+
+    def test_dim_slash_and_bar_are_distinguished_from_red_portrait(self):
+        from PIL import Image,ImageDraw,ImageEnhance
+        from dbd_tracker.timeline_hud import injury_slash,deep_wound
+        portrait=Image.new("RGB",(60,60),(29,40,33));draw=ImageDraw.Draw(portrait)
+        draw.ellipse((12,5,48,55),fill=(112,56,48))
+        self.assertFalse(injury_slash(portrait))
+        for offset in (-4,2,8):draw.line((0,48+offset,59,7+offset),fill=(220,55,42),width=2)
+        for gain in (.45,.7,1,1.4):
+            self.assertTrue(injury_slash(ImageEnhance.Brightness(portrait).enhance(gain)))
+        bar=Image.new("RGB",(128,32),(22,35,28));draw=ImageDraw.Draw(bar)
+        draw.rectangle((5,11,119,18),fill=(70,74,34))
+        for gain in (.5,.7,1,1.4):
+            self.assertTrue(deep_wound(ImageEnhance.Brightness(bar).enhance(gain)))
+        self.assertFalse(deep_wound(Image.new("RGB",(128,32),(75,79,32))))

@@ -31,7 +31,6 @@ for key,ru,eng in [
     ("cleanse_totem","Очищение тотема","Cleansing totem"),
     ("killer_interaction","Взаимодействие со способностью убийцы","Killer power interaction"),
     ("open_exit","Открытие ворот","Opening exit gate"),
-    ("recover_dying","Восстановление в предсмертном состоянии","Recovering while downed"),
     ("invocation","Ритуал","Invocation"),
     ("open_chest","Открытие сундука","Unlocking chest"),
     ("mend_self","Подлатывание","Mending"),
@@ -44,6 +43,15 @@ COLORS={"repair_interval":theme.OK,"self_heal_interval":theme.OK,"heal_other_int
         "generator":theme.OK,"downed":theme.KILLER,"downed_interval":theme.KILLER,
         "dead":"#E16A70","carried":"#D9A34B","carried_interval":"#D9A34B","score":"#E3BC78",
         "gap":"#E3BC78","recovered":theme.OK,"released":theme.OK,"dropped":theme.KILLER}
+
+KEY_MARKERS={"injured":("✦","#F4B15D"),"hooked":("↪","#C9A4FF"),
+             "generator":("⚙","#76D9BD"),"generators_complete":("⚙","#76D9BD"),
+             "sacrificed":("×","#FF8994")}
+COLORS.update({k:v[1] for k,v in KEY_MARKERS.items()})
+
+def marked_label(event,label):
+    marker=KEY_MARKERS.get(event["type"])
+    return f"{marker[0]}  {label}" if marker else label
 
 def clock(ms):
     seconds=max(0,int(ms))//1000
@@ -66,7 +74,6 @@ def display_label(e,data,ru,details=True):
         n=e["payload"].get("count",1);remaining=e["payload"].get("remaining","?")
         label=(f"Починено генераторов: {n} · осталось {remaining}" if ru else f"Generators completed: {n} · {remaining} left")
     if details and e.get("participant_id") is not None:label+=f" ({player_label(data,e['participant_id'],ru)})"
-    if details and e["payload"].get("initial"):label+=" · "+("уже наблюдалось" if ru else "already observed")
     return label
 
 def normalize_chase_gap(value):
@@ -78,35 +85,35 @@ def merge_chases(events,gap_seconds=5):
     gap=normalize_chase_gap(gap_seconds)*1000
     if not gap:return list(events)
     ordered=sorted(events,key=lambda e:(e["timestamp_ms"],e["id"]))
-    merged={};hidden=set();boundaries={}
+    merged={};hidden=set();boundaries={};spans=[]
     intervals={}
-    barriers={"gap","downed","carried","hooked","dead","sacrificed","escaped"}
+    barriers={"downed","carried","hooked","dead","sacrificed","escaped"}
     for e in ordered:
         slot=e.get("participant_id");kind=e["type"];at=e["timestamp_ms"]
-        if kind=="gap":intervals.clear()
-        elif kind in barriers:boundaries.pop(slot,None);intervals.pop(slot,None)
+        if kind in barriers:boundaries.pop(slot,None);intervals.pop(slot,None)
         elif kind=="chase_interval" and e["duration_ms"] is not None:
             old=intervals.get(slot)
-            if old and old["payload"].get("complete") and 0<=at-(old["timestamp_ms"]+old["duration_ms"])<gap:
+            if old and at-(old["timestamp_ms"]+old["duration_ms"])<gap:
                 old_end=old["timestamp_ms"]+old["duration_ms"]
                 hidden.add(e["id"])
                 boundaries[(slot,old_end,"chase_end")]=True
                 boundaries[(slot,at,"chase_start")]=True
-                old={**old,"duration_ms":at+e["duration_ms"]-old["timestamp_ms"],
-                     "payload":{**old["payload"],"complete":bool(e["payload"].get("complete")),"merged":True}}
+                spans.append((slot,old_end,at))
+                old={**old,"duration_ms":max(old_end,at+e["duration_ms"])-old["timestamp_ms"],
+                     "payload":{**old["payload"],"complete":bool(old["payload"].get("complete") and e["payload"].get("complete")),"merged":True}}
                 merged[old["id"]]=old;intervals[slot]=old
             else:intervals[slot]=e
         elif kind=="chase_start":
             # A new ongoing chase can already remove an intermediate end
             # in the live journal, before its interval has been completed.
             old=intervals.get(slot)
-            if old and old["payload"].get("complete"):
+            if old:
                 old_end=old["timestamp_ms"]+old["duration_ms"]
-                if 0<=at-old_end<gap:
+                if at-old_end<gap:
                     boundaries[(slot,old_end,"chase_end")]=True
                     boundaries[(slot,at,"chase_start")]=True
     return [merged.get(e["id"],e) for e in events if e["id"] not in hidden and
-            not boundaries.get((e.get("participant_id"),e["timestamp_ms"],e["type"]))]
+            not boundaries.get((e.get("participant_id"),e["timestamp_ms"],e["type"])) and not (e["type"] in ("chase_start","chase_end") and any(e.get("participant_id")==s and lo<=e["timestamp_ms"]<=hi for s,lo,hi in spans))]
 
 
 def multiselect(parent,items,caption,on_change,initial=None,ru=True):
@@ -206,7 +213,12 @@ def open_timeline(parent,match_id,data,language,embedded=False,on_back=None,back
             else:buckets.setdefault((lane_index(e),round(x/15)),[]).append(e)
         for (i,_),bucket in buckets.items():
             x=max(left,pos(bucket[0]["timestamp_ms"]));y=ys[i];color=COLORS.get(bucket[0]["type"],"#9AA8BD")
-            canvas.create_polygon(x,y-7,x+7,y,x,y+7,x-7,y,fill=color,outline=theme.SURFACE,width=1)
+            important=next((e for e in bucket if e["type"] in KEY_MARKERS),None)
+            if important:
+                glyph,color=KEY_MARKERS[important["type"]]
+                canvas.create_oval(x-11,y-11,x+11,y+11,fill=color,outline=theme.SURFACE,width=2)
+                canvas.create_text(x,y,text=glyph,fill="#151519",font=("Segoe UI Symbol",13,"bold"))
+            else:canvas.create_polygon(x,y-7,x+7,y,x,y+7,x-7,y,fill=color,outline=theme.SURFACE,width=1)
             if len(bucket)>1:canvas.create_text(x,y-13,text=str(len(bucket)),fill=theme.TEXT,font=("Segoe UI",8))
             state["marks"].append((x-10,x+10,y,bucket))
         # Draw selection last, at its exact timestamp even inside a cluster.
@@ -219,7 +231,11 @@ def open_timeline(parent,match_id,data,language,embedded=False,on_back=None,back
                 canvas.create_rectangle(x-2,y-12,max(x+6,end+2),y+12,outline="#FFF4CA",width=3)
             else:
                 canvas.create_oval(x-12,y-12,x+12,y+12,outline="#FFF4CA",width=3)
-                canvas.create_polygon(x,y-7,x+7,y,x,y+7,x-7,y,fill="#FFF4CA",outline=theme.BG,width=1)
+                if e["type"] in KEY_MARKERS:
+                    glyph,color=KEY_MARKERS[e["type"]]
+                    canvas.create_oval(x-10,y-10,x+10,y+10,fill=color,outline=theme.BG,width=1)
+                    canvas.create_text(x,y,text=glyph,fill="#151519",font=("Segoe UI Symbol",13,"bold"))
+                else:canvas.create_polygon(x,y-7,x+7,y,x,y+7,x-7,y,fill="#FFF4CA",outline=theme.BG,width=1)
             tx=min(left+w-24,max(left+24,x))
             canvas.create_rectangle(tx-31,22,tx+31,38,fill="#FFF4CA",outline="")
             canvas.create_text(tx,30,text=clock(e["timestamp_ms"]),fill="#191919",font=("Segoe UI",8,"bold"))
@@ -229,7 +245,7 @@ def open_timeline(parent,match_id,data,language,embedded=False,on_back=None,back
         count.set(L(f"Событий: {n} из {len(events)}",f"Events: {n} of {len(events)}")+
                   (L(" · Нет событий по фильтрам"," · No matching events") if not n else ""))
         for e in state["visible"]:
-            tree.insert("","end",iid=str(e["id"]),values=(clock(e["timestamp_ms"]),lanes[lane_index(e)],groups[event_group(e)],label(e),clock(e["duration_ms"]) if e["duration_ms"] is not None else ""),tags=(e["type"],))
+            tree.insert("","end",iid=str(e["id"]),values=(clock(e["timestamp_ms"]),lanes[lane_index(e)],groups[event_group(e)],marked_label(e,label(e)),clock(e["duration_ms"]) if e["duration_ms"] is not None else ""),tags=(e["type"],))
         if selected():tree.selection_set(str(state["selected"]))
         else:state["selected"]=None;info.set(L("Выбери событие","Select an event"))
         fit_button.configure(state="normal" if selected() else "disabled")

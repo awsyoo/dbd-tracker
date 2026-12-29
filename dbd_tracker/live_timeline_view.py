@@ -4,7 +4,7 @@ import sqlite3
 import tkinter as tk
 from tkinter import ttk
 from dbd_tracker import desktop_theme as theme
-from dbd_tracker.timeline_view import LABELS,COLORS,clock,multiselect,visible_event,display_label,player_label,merge_chases
+from dbd_tracker.timeline_view import LABELS,COLORS,clock,multiselect,visible_event,display_label,player_label,merge_chases,marked_label
 from dbd_tracker.timeline_catalog import GROUPS,event_group,event_label
 
 def update_event_rows(tree,previous,rows):
@@ -92,7 +92,7 @@ def open_live_timeline(parent,controller,language,embedded=False,set_enabled=Non
     def label_event(e):
         text=display_label(e,state["data"] or {},ru,details=False)
         if e["duration_ms"] is not None:text+=f" · {clock(e['duration_ms'])}"
-        return text
+        return marked_label(e,text)
     def selected():
         sel=tree.selection()
         return next((e for e in (state["data"] or {}).get("events",[]) if sel and str(e["id"])==sel[0]),None)

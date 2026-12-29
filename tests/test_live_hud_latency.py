@@ -196,3 +196,20 @@ class ChasePresentationTests(unittest.TestCase):
         events=[dict(id=i,type=kind,timestamp_ms=at,participant_id=0,duration_ms=duration,payload={"complete":True})
                 for i,kind,at,duration in [(1,"chase_interval",1000,1000),(2,"hooked",2500,None),(3,"chase_interval",4000,1000)]]
         self.assertEqual(merge_chases(events,5),events)
+
+    def test_incomplete_chases_merge_across_short_hud_gap(self):
+        from dbd_tracker.timeline_view import merge_chases
+        def e(i,kind,at,duration=None,complete=False):
+            return dict(id=i,type=kind,timestamp_ms=at,participant_id=0,duration_ms=duration,payload={"complete":complete})
+        events=[e(1,"chase_interval",1000,1500),e(2,"gap",3000),e(3,"chase_interval",4000,1500),e(4,"chase_interval",8000,1000)]
+        result=merge_chases(events,5)
+        self.assertEqual([x["id"] for x in result],[1,2])
+        self.assertEqual(result[0]["duration_ms"],8000)
+        self.assertFalse(result[0]["payload"]["complete"])
+
+    def test_recovery_hidden_and_markers_distinct(self):
+        from dbd_tracker.timeline_view import visible_event,KEY_MARKERS,marked_label
+        for name in ("recovered","recover_dying_start","recover_dying_end","recover_dying_interval"):
+            self.assertFalse(visible_event({"type":name,"payload":{}}))
+        self.assertEqual(len({v[1] for k,v in KEY_MARKERS.items() if k!="generators_complete"}),4)
+        self.assertIn("⚙",marked_label({"type":"generator"},"Generator"))

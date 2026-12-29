@@ -18,7 +18,7 @@ class BarReading:
 @dataclass(frozen=True)
 class HookFace:
     stage:int
-    remaining:float
+    remaining:float|None
     paused:bool=False
     measured:bool=False
     fraction:float=1.

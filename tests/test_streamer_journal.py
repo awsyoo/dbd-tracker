@@ -238,3 +238,22 @@ class NativeShutdownTest(unittest.TestCase):
             self.assertTrue(stop.is_set())
             self.assertTrue(controller.closed)
             self.assertIsNone(controller.window)
+
+class StableRosterTests(unittest.TestCase):
+    def test_partial_and_empty_scan_keeps_positions(self):
+        from dbd_tracker.lobby_streamers import LobbyRoster
+        roster=LobbyRoster()
+        a=Observation("one","YUI KIMURA","candidate",.95,(.3,.4,.35,.42))
+        b=Observation("two","ADA WONG","candidate",.95,(.5,.4,.55,.42))
+        roster.update([a,b],[],0)
+        self.assertEqual(set(roster.update([],[],1)),{a,b})
+        self.assertEqual(set(roster.update([a],[],2)),{a,b})
+        self.assertEqual(set(roster.update([a],[],3)),{a,b})
+        self.assertEqual(roster.update([a],[],6),[a])
+        roster.clear();self.assertEqual(roster.update([],[]),[])
+
+    def test_nickname_cyrillic_and_spaces(self):
+        from dbd_tracker.nickname_ocr import choose_name
+        self.assertEqual(choose_name("Mr.o6poe cepAue",.94,[("Mгr.Добpоe сepдце",.85)])[0],"Mr.Доброе сердце")
+        self.assertEqual(choose_name("Kissmyass",.95,[("Kiss my ass",.91)])[0],"Kiss my ass")
+        self.assertEqual(choose_name("Hacker",.99,[("Хакер",.5)])[0],"Hacker")

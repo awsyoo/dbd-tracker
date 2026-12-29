@@ -180,8 +180,9 @@ class Ocr:
         kwargs={"intra_op_num_threads":1,"inter_op_num_threads":1}
         if language=="ru":
             model=Path(model_folder)/"cyrillic.onnx";keys=Path(model_folder)/"cyrillic.txt"
-            if not model.is_file() or not keys.is_file():raise RuntimeError("Russian OCR requires a local Cyrillic model and dictionary")
-            kwargs.update(rec_model_path=str(model),rec_keys_path=str(keys))
+            if not model.is_file():raise RuntimeError("Russian OCR requires a local Cyrillic model")
+            kwargs.update(rec_model_path=str(model))
+            if keys.is_file():kwargs.update(rec_keys_path=str(keys))
         self.engine=(pool.get((str(Path(model_folder).resolve()),language),lambda:RapidOCR(**kwargs))
                      if pool is not None else RapidOCR(**kwargs))
     def read(self,image):

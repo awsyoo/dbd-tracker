@@ -29,7 +29,7 @@ from dbd_tracker.capture_rates import normalize_rates, interval as capture_inter
 from dbd_tracker.map_stats import canonical_map_id,map_label,map_choices
 from scripts.update_app import latest_release, validate_checkout
 
-VERSION = "0.10.5"
+VERSION = "0.10.6"
 FROZEN = bool(getattr(sys, "frozen", False))
 # Bundled assets are in PyInstaller's _internal directory, not beside the exe.
 ROOT = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parents[1]
@@ -1756,10 +1756,10 @@ class Reader:
             self._cyrillic_attempted=True
             model=DATA/"overlays"/"models"/"cyrillic.onnx"
             keys=model.with_suffix(".txt")
-            if model.is_file() and keys.is_file():
+            if model.is_file():
                 try:
                     from rapidocr_onnxruntime import RapidOCR
-                    self._cyrillic=RapidOCR(intra_op_num_threads=2,inter_op_num_threads=1,rec_model_path=str(model),rec_keys_path=str(keys))
+                    self._cyrillic=RapidOCR(intra_op_num_threads=2,inter_op_num_threads=1,rec_model_path=str(model),**({"rec_keys_path":str(keys)} if keys.is_file() else {}))
                 except Exception:
                     pass
         return self._cyrillic
@@ -1836,7 +1836,7 @@ class Reader:
 
     def read(self, image):
         from dbd_tracker.ocr_filters import filtered_bgr
-        from dbd_tracker.scoreboard_layout import height_normalized, locate
+        from dbd_tracker.scoreboard_layout import height_normalized, locate, non_perk_shape
         self.review_image=None
         source=height_normalized(image)
         original=cv2.cvtColor(np.asarray(source),cv2.COLOR_RGB2BGR)
@@ -1893,7 +1893,7 @@ class Reader:
                 reasons.append("проверь очки")
             outcome=detect_outcome(normalized_image.crop((220,y-20,260,y+23))) if role=="survivor" else "unknown"
             if role=="survivor" and outcome=="unknown": reasons.append("проверь исход")
-            perks=tuple(self.references.suggest(c,role)[0] for c in perk_crops(normalized_image,idx+1))
+            perks=tuple(None if non_perk_shape(c) else self.references.suggest(c,role)[0] for c in perk_crops(normalized_image,idx+1))
             rows.append(Row(idx+1,name,nick,role,score,status,conf,bool(reasons),"; ".join(reasons),outcome,normalize_perks(perks,role)))
         if sum(r.status=="self" for r in rows)!=1:
             # The match needs one manual correction, but don't flag every row.

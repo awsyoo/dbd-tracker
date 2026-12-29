@@ -104,7 +104,7 @@ def notification_details(key):
 IGNORED_NOTIFICATIONS={"bleeding","gate open","chase","chased","escaped","hooked","caught!","entity summoned","sacrifice","hatch closed"}
 
 def ignored_event(event):
-    return event["type"]=="score" and canonical_notification(event["payload"].get("event","")) in IGNORED_NOTIFICATIONS
+    return event["type"]=="recovered" or event["type"].startswith("recover_dying") or (event["type"]=="score" and canonical_notification(event["payload"].get("event","")) in IGNORED_NOTIFICATIONS)
 
 def event_group(event):
     if event["type"]=="score":

@@ -2,6 +2,17 @@
 
 Recent releases and future changes. The complete historical record is available in the [Russian changelog](CHANGELOG.md). New releases require matching version sections in both files.
 
+## 0.10.6
+
+- Suppress false injury/healing cycles by detecting diagonal injury slashes independently of portrait similarity; healing requires two seconds of continuous evidence.
+- More robust deep-wound bar recognition in dark scenes. Mending requires confirmed bar disappearance on an injured survivor; missed frames do not count as mending.
+
+- Twitch and encounter badges retain the last confirmed lobby roster during short OCR failures, without repeating completed checks.
+- Bilingual nickname OCR with small-region rereads, word spacing and a verified background Cyrillic model download.
+- Perk diamond geometry rejects square items and hexagonal offerings.
+- Correct Windows timer transparency; a confirmed hook with an unreadable bar shows a waiting indicator.
+- Merge short interrupted chases, omit recovery-from-dying events, and highlight key timeline events with colors and icons.
+
 ## 0.10.5
 
 - Hook timer tolerates dimmer and slightly shifted sacrifice bars; isolated unreadable frames no longer reset its measurement.

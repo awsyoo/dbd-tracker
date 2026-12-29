@@ -223,7 +223,7 @@ def classify_live_icon(observation,refs,baseline=()):
     if isinstance(observation,HudObservation) and observation.state_hint:
         hint,certainty=observation.state_hint
         if hint is not None and ((name is None and certainty>=.77) or
-                (name=="free" and hint=="injured" and certainty>=.82) or
+                (name in ("free","injured") and hint=="injured" and certainty>=.82) or
                 (hint in ("hooked","sacrificed") and name in ("hooked","sacrificed") and certainty>=.77)):
             return hint,certainty
     return name,confidence
@@ -349,7 +349,7 @@ class Slot:
             self.pending=name;self.hits=min(3,self.hits+1);self.strong_pending=self.strong_pending and strong
         fast_release=(self.strong_pending and not self.transition_uncertain and
                       (self.armed and name in ("free","injured") or self.revive_armed and name=="injured"))
-        if self.hits<(2 if fast_release else 3):return False
+        if self.hits<(2 if fast_release or (name=="hooked" and strong) else 3):return False
         if name=="free" and vec is not None and len(self.baseline)<3 and not any(similarity(vec,b)>.98 for b in self.baseline):
             self.baseline.append(vec)
         if name==self.stable and not (name=="hooked" and not self.armed) and not (
@@ -512,12 +512,12 @@ class TimerController:
                 vec=observation.vector if isinstance(observation,HudObservation) else observation
                 released=slot.observe(name if coherent else None,now,self.settings.delay,vec,
                              revive_endurance=self.settings.endurance and self.settings.revive_endurance,
-                             strong=isinstance(observation,HudObservation) and observation.state_hint is not None and confidence>=.90 and observation.state_hint[0]==name)
+                             strong=(isinstance(observation,HudObservation) and observation.state_hint is not None and confidence>=.90 and observation.state_hint[0]==name) or (name=="hooked" and bars[i] is not None and confidence>=.75))
                 if released:
                     releases.append((role,i,slot.end_source,slot.pending_since,name,confidence))
-                if self.settings.hook_stage and coherent and name=="hooked" and slot.stable=="hooked":
+                if self.settings.hook_stage and coherent and slot.stable=="hooked" and (name=="hooked" or bars[i] is not None):
                     slot.hook_clock.observe(bars[i],now)
-                elif self.settings.hook_stage and slot.stable=="hooked" and (not coherent or name is None):
+                elif self.settings.hook_stage and slot.stable=="hooked" and (not coherent or name is None or name=="hooked"):
                     slot.hook_clock.observe(None,now)
                 else:slot.hook_clock.reset()
                 if coherent and ((name=="hooked" and slot.stable=="hooked") or
@@ -609,7 +609,7 @@ class TimerController:
                     render=(profile.centres(rect),vals,rect)
             elif game and not self.suspended and self.active in profiles:
                 vals=[(*s.visual_values(now,self.settings),
-                       s.hook_clock.face(now,max(1.5,2*self.capture_interval())) if self.settings.hook_stage else None)
+                       (s.hook_clock.face(now,max(1.5,2*self.capture_interval())) or HookFace(0,None)) if self.settings.hook_stage and s.stable=="hooked" else None)
                       for s in self.slots[self.active]]
                 if any(any(value is not None for value in row) for row in vals):
                     render=(profiles[self.active].centres(game.bbox),vals,game.bbox)

@@ -93,6 +93,8 @@ SURVIVOR_STATES=frozenset(("free","injured","hooked","downed","carried","dead","
 TERMINAL_STATES=frozenset(("dead","escaped","sacrificed"))
 STATE_INTERVALS=frozenset(("hooked","downed","carried","injured"))
 STATE_TIMEOUT=3.
+HEAL_CONFIRM_SECONDS=2.
+MEND_CONFIRM_SECONDS=2.
 # A single strong intermediate may be confirmed by a subsequent stable state.
 # These sequences describe observed intermediate states, not invented ones.
 STATE_BRIDGES={
@@ -128,6 +130,7 @@ class Recorder:
         return max(0,round((now-self.started)*1000))
 
     def emit(self,kind,category,now,slot=None,**kwargs):
+        if kind=="recovered" or kind.startswith("recover_dying"):return
         self.events.append(Event(kind,category,self.ms(now),slot,**kwargs))
 
     def begin(self,now,intro=None):
@@ -208,6 +211,10 @@ class Recorder:
         self.stable[slot]=state;self.state_seen[slot]=at
         self.hook_pending.pop(slot,None)
         self.stop_incompatible_actions(slot,state,at)
+        if state=="free":
+            # A healthy portrait cannot prove a separate mending action.
+            key=("deep_wound",slot)
+            self.flags[key]=False;self.flag_pending.pop(key,None);self.flag_seen[key]=at
         if state in TERMINAL_STATES:self.terminal[slot]=state
         kind=state
         if old=="hooked" and state in ("free","injured"):kind="unhook"
@@ -260,6 +267,8 @@ class Recorder:
         if not known:
             # A brief missed glyph does not erase positive evidence immediately.
             self.state_unknown[slot]=True
+            if self.stable[slot]=="injured" and self.pending[slot] and self.pending[slot].state=="free":
+                self.pending[slot]=None
             return
         self.slot_seen[slot]=now
         old=self.stable[slot]
@@ -284,6 +293,11 @@ class Recorder:
             if not terminal_now:
                 self.pending[slot]=candidate
                 return
+        # Healing only after continuous healthy evidence, regardless of
+        # capture FPS. Backdate to the first agreeing frame. Injuries and
+        # hook transitions remain fast.
+        if old=="injured" and state=="free" and now-candidate.at<HEAL_CONFIRM_SECONDS:return
+        if old=="free" and state=="injured" and min(candidate.confidence,confidence)<.90 and now-candidate.at<.40:return
         self.pending[slot]=None
         if candidate.bridge is not None and confidence>=.85:
             bridge=candidate.bridge
@@ -300,8 +314,33 @@ class Recorder:
             self.emit("chase_interval","state",start,slot,duration_ms=max(0,self.ms(now)-self.ms(start)),
                       confidence=.80,payload={"complete":complete and known})
 
+    def observe_deep_wounds(self,o):
+        for slot,value in enumerate(o.deep_wounds):
+            key=("deep_wound",slot);old=self.flags.get(key)
+            if self.stable[slot] in BLOCKED_CHASE_STATES:continue
+            if value is None or o.states[slot] not in ("free","injured"):
+                self.flag_pending.pop(key,None)
+                continue
+            # Only an injured, visible portrait with a missing bar can
+            # establish mending. Healthy misreads cannot end a deep wound.
+            if value is False and (self.stable[slot]!="injured" or o.states[slot]!="injured"):
+                self.flag_pending.pop(key,None)
+                if old is None and self.stable[slot]=="free":self.flags[key]=False
+                continue
+            self.flag_seen[key]=o.now
+            if value==old:self.flag_pending.pop(key,None);continue
+            prev=self.flag_pending.get(key)
+            count=prev[2]+1 if prev and prev[0]==value and 0<=o.now-prev[3]<=STATE_TIMEOUT else 1
+            at=prev[1] if count>1 else o.now
+            self.flag_pending[key]=(value,at,count,o.now)
+            if count<2 or (value is False and old is True and (count<3 or o.now-at<MEND_CONFIRM_SECONDS)):continue
+            self.flags[key]=value;self.flag_pending.pop(key,None)
+            if value or old is True:
+                self.emit("deep_wound" if value else "deep_wound_end","state",at,slot,confidence=.85,payload={"initial":old is None})
+
     def flags_observe(self,o):
-        for kind,values in (("deep_wound",o.deep_wounds),("chase",o.chases)):
+        if o.sampled_group("activity"):self.observe_deep_wounds(o)
+        for kind,values in (("chase",o.chases),):
             if not o.sampled_group("activity" if kind=="deep_wound" else "chase"):continue
             for slot,value in enumerate(values):
                 key=(kind,slot);old=self.flags.get(key)
@@ -355,9 +394,9 @@ class Recorder:
         for slot,value in enumerate(o.activities if o.sampled_group("activity") else ()):
             state=self.stable[slot]
             if state in BLOCKED_ACTION_STATES:continue
-            if state=="downed" and value not in ("recover_dying","idle",None):continue
-            if state!="downed" and value=="recover_dying":continue
-            if value not in ("repair","self_heal","heal_other","mend_self","bless_totem","cleanse_totem","killer_interaction","open_exit","recover_dying","invocation","open_chest","idle"):
+            if value=="recover_dying":value="idle"
+            if state=="downed" and value not in ("idle",None):continue
+            if value not in ("repair","self_heal","heal_other","mend_self","bless_totem","cleanse_totem","killer_interaction","open_exit","invocation","open_chest","idle"):
                 self.activity_pending.pop(slot,None)
                 last=self.activity_seen.get(slot)
                 if last is not None and o.now-last>=2:

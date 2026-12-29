@@ -135,7 +135,7 @@ class TimelineTests(unittest.TestCase):
         r=self.started()
         self.sample(r,13,("injured","free","free","free"),bot_slots=(2,))
         self.sample(r,14,("injured","free","free","free"),bot_slots=(2,))
-        self.sample(r,15);self.sample(r,16,bot_slots=(2,))
+        self.sample(r,15);self.sample(r,16,bot_slots=(2,));self.sample(r,17)
         self.assertEqual(sum(e.type=="bot_present" for e in r.events),1)
         self.assertIn("healed",[e.type for e in r.events])
         self.assertNotIn("disconnect",[e.type for e in r.events])
@@ -152,9 +152,9 @@ class TimelineTests(unittest.TestCase):
         for t in (15,16):self.sample(r,t,states=("free","injured","free","free"),
                                       chases=(False,True,False,False),deep_wounds=(False,True,False,False))
         # One disappearing arc does not end the chase.
-        self.sample(r,17,chases=f,deep_wounds=f)
-        self.sample(r,18,chases=(False,True,False,False),deep_wounds=(False,True,False,False))
-        for t in (19,20,21):self.sample(r,t,chases=f,deep_wounds=f)
+        self.sample(r,17,states=("free","injured","free","free"),chases=f,deep_wounds=f)
+        self.sample(r,18,states=("free","injured","free","free"),chases=(False,True,False,False),deep_wounds=(False,True,False,False))
+        for t in (19,20,21):self.sample(r,t,states=("free","injured","free","free"),chases=f,deep_wounds=f)
         self.assertEqual([(e.type,e.participant_id) for e in r.events if e.type in
                           ("chase_start","chase_end","deep_wound","deep_wound_end")],
                          [("deep_wound",1),("chase_start",1),("deep_wound_end",1),("chase_end",1)])

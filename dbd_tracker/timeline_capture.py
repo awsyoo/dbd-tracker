@@ -126,8 +126,12 @@ def read_observation(now,rect,capture,ocr,profiles,recording=False,read_names=Fa
                     gen=next(iter(digits)) if len(digits)==1 else None
                     if gen is not None:diagnostic["generator_source"]="ocr"
         if "activity" in groups:
-            deep=tuple(feature(deep_wound,local((x+d*.76,y+d*.22,x+d*1.95,y+d*.47))) if state=="injured"
-                       else False if state is not None else None for (x,y,d),(state,_) in zip(centers,states))
+            deep=tuple(feature(deep_wound,local((x+d*.70,y+d*.18,x+d*2.04,y+d*.53))) if state in ("free","injured")
+                       else None for (x,y,d),(state,_) in zip(centers,states))
+            # A visible deep-wound bar rules out a healthy portrait even
+            # when the slash blends into a dark background.
+            states=[("injured",max(.92,confidence)) if wound is True and state=="free" else (state,confidence)
+                    for (state,confidence),wound in zip(states,deep)]
         if "chase" in groups:
             values=[]
             for i,((x,y,d),(state,_)) in enumerate(zip(centers,states)):
@@ -152,9 +156,9 @@ def read_observation(now,rect,capture,ocr,profiles,recording=False,read_names=Fa
         # Activity HUD is visible to survivors only. A killer's adjacent
         # power/intent/badge is never interpreted as a teammate action.
         if "activity" in groups and role=="survivor":
-            activities=tuple(feature(activity,local((x+d*.78,y-d*.46,x+d*1.19,y-d*.04))) if state in ("free","injured","downed") else "idle" if state is not None else None for (x,y,d),(state,_) in zip(centers,states))
+            activities=tuple(feature(activity,local((x+d*.78,y-d*.46,x+d*1.19,y-d*.04))) if state in ("free","injured") else "idle" if state is not None else None for (x,y,d),(state,_) in zip(centers,states))
             activities=tuple("mend_self" if a=="self_heal" and deep[i] is True else
-                             None if (a=="recover_dying" and states[i][0]!="downed") or (states[i][0]=="downed" and a not in ("recover_dying","idle",None)) else a
+                             "idle" if a=="recover_dying" else a
                              for i,a in enumerate(activities))
         diagnostic["hud_role"]=role
         if "hooks" in groups:ticks=tuple(feature(hook_ticks,local((x+d*1.20,y-d*.34,x+d*1.53,y-d*.01))) if state is not None else None for (x,y,d),(state,_) in zip(centers,states))

@@ -72,3 +72,15 @@ class ScoreboardLayoutTests(unittest.TestCase):
         self.assertEqual(refine_perk_candidate(None,shape,frame,detail),"Bond")
         self.assertIsNone(refine_perk_candidate("Lithe",shape,frame,detail))
         self.assertIsNone(refine_perk_candidate(None,shape,frame,[("Bond",.92),("Lithe",.91)]))
+
+    def test_non_perk_frames_rejected_without_rejecting_lower_tier_diamonds(self):
+        from dbd_tracker.scoreboard_layout import non_perk_shape
+        for color in ("#c4a123","#43884c","#9b51b0"):
+            for shape in ("diamond","hex","square"):
+                im=Image.new("RGB",(52,52),"#19212b");draw=ImageDraw.Draw(im)
+                if shape=="diamond":draw.polygon([(26,2),(49,26),(26,49),(2,26)],fill=color)
+                elif shape=="hex":draw.polygon([(26,7),(42,16),(42,36),(26,45),(10,36),(10,16)],fill=color)
+                else:draw.rectangle((4,4,48,48),fill=color)
+                draw.rectangle((20,20,30,30),fill="white")
+                if shape=="diamond" or shape=="square" or color!="#9b51b0":
+                    self.assertEqual(non_perk_shape(im),shape!="diamond",(color,shape))
