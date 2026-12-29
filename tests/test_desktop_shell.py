@@ -66,6 +66,9 @@ class WorkspaceSearchTests(unittest.TestCase):
             tree = next(w for child in frame.winfo_children() for w in child.winfo_children() if isinstance(w, ttk.Treeview))
             self.assertEqual(len(tree.get_children()), 1)
             self.assertEqual(tree.item("0", "values")[0], "History")
+            # Opening the palette must not put the native window into a
+            # partially transparent/layered state, even with animations enabled.
+            self.assertEqual(float(pop.attributes("-alpha")), 1.0)
             entry.focus_force()
             root.update()
             entry.event_generate("<Return>")

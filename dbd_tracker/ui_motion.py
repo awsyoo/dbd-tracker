@@ -65,12 +65,3 @@ class Motion:
         draw(0.0)
         self.jobs[key]=self.owner.after(20,tick)
 
-
-def fade_palette(window,enabled):
-    motion=Motion(window,enabled)
-    def draw(p):
-        try:window.attributes("-alpha",.90+.10*p)
-        except tk.TclError:pass
-    motion.animate("open",draw,.12)
-    # Keep the owner referenced until its destruction and cancel the callback.
-    window._opening_motion=motion

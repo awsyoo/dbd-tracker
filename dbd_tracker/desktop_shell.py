@@ -11,7 +11,7 @@ from dbd_tracker.statistics_view import number,percent
 from dbd_tracker.localization import translate
 from dbd_tracker.personal_stats import summarize,filter_matches
 from datetime import datetime
-from dbd_tracker.ui_motion import Motion,fade_palette
+from dbd_tracker.ui_motion import Motion
 from dbd_tracker.portrait_view import PortraitRows
 
 
@@ -325,7 +325,8 @@ class Workspace:
             except tk.TclError:return
             opened=True
             entry.focus_set()
-            fade_palette(pop,self.animations)
+            # Keep native popup opacity unchanged. Layered Tk windows can
+            # interact badly with Windows focus and grab processing.
         # A hidden/minimized parent can prevent Visibility events indefinitely.
         # Never enter a nested Tk event loop waiting for the OS to show a window.
         pop.bind("<Map>",finish_open,add="+")
