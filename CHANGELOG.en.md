@@ -2,6 +2,13 @@
 
 Recent releases and future changes. The complete historical record is available in the [Russian changelog](CHANGELOG.md). New releases require matching version sections in both files.
 
+## 0.10.3
+
+- Fast HUD processing is independent of OCR. Injuries, carrying, hooks, chases, activities and visual objectives no longer wait for text. One background text worker processes fresh samples without a screenshot backlog.
+- Short partial HUD losses are tolerated. Late OCR cannot rewind state or leak into another match. The journal sorts by observation time and updates changed native rows only.
+- Hook and recovery timers share additional HUD classification evidence and accept two strong consistent release frames; uncertain transitions still require three frames.
+- Separate HUD and background OCR performance metrics; confirmed gameplay suppresses redundant lobby checks.
+
 ## 0.10.2
 
 - Artwork import dialog opens Default Icons in the browser and automatically imports a new completed ZIP from Downloads. Manual ZIP and folder selection remain available.

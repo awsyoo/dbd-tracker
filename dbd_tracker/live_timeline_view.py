@@ -7,6 +7,24 @@ from dbd_tracker import desktop_theme as theme
 from dbd_tracker.timeline_view import LABELS,COLORS,clock,multiselect,visible_event,display_label,player_label
 from dbd_tracker.timeline_catalog import GROUPS,event_group,event_label
 
+def update_event_rows(tree,previous,rows):
+    """Keep existing native rows; fast HUD updates must not rebuild 500 widgets."""
+    wanted={iid:(values,tags) for iid,values,tags in rows}
+    obsolete=set(previous)-wanted.keys()
+    if obsolete:tree.delete(*obsolete)
+    current=[iid for iid in tree.get_children() if iid in wanted]
+    for index,(iid,values,tags) in enumerate(rows):
+        if iid not in previous:
+            tree.insert("",index,iid=iid,values=values,tags=tags)
+            current.insert(index,iid)
+        else:
+            if previous[iid]!=(values,tags):tree.item(iid,values=values,tags=tags)
+            if current[index]!=iid:
+                tree.move(iid,"",index)
+                current.remove(iid);current.insert(index,iid)
+    return wanted
+
+
 def open_live_timeline(parent,controller,language,embedded=False,set_enabled=None):
     ru=language=="ru"
     L=lambda a,b:a if ru else b
@@ -50,7 +68,7 @@ def open_live_timeline(parent,controller,language,embedded=False,set_enabled=Non
     note=tk.StringVar(master=win);ttk.Entry(foot,textvariable=note).pack(side="left",fill="x",expand=True,padx=(0,6))
     detail=tk.StringVar(master=win,value=L("Выбери событие или запиши пропуск.","Select an event or report a missed event."))
     ttk.Label(body,textvariable=detail,style="Muted.TLabel",wraplength=820).pack(anchor="w",pady=(6,0))
-    state={"key":None,"data":None,"snap":None,"timer":None}
+    state={"key":None,"data":None,"snap":None,"timer":None,"rows":{}}
     verdicts={"correct":L("Верно","Correct"),"incorrect":L("Ошибка","Incorrect"),"missing":L("Пропуск","Missing")}
     labels={"disabled":L("Отключено","Disabled"),"busy":L("Пауза: обработка матча","Paused: processing match"),
         "unfocused":L("Ожидание активного окна DBD","Waiting for DBD foreground"),"phase_wait":L("Ожидание матча","Waiting for match"),"error":L("Ошибка распознавания","Recognition error"),
@@ -84,7 +102,7 @@ def open_live_timeline(parent,controller,language,embedded=False,set_enabled=Non
         snap=state["snap"] or {};data=state["data"] or {}
         # No screenshots or network transmission; copy only on request.
         export={"status":snap.get("status"),"session":snap.get("session_id"),"error":snap.get("error"),
-                "phase":snap.get("phase"),"objectives":snap.get("objectives"),"diagnostics":snap.get("diagnostic"),"performance":snap.get("performance"),"capture_totals":snap.get("capture_totals"),"states":snap.get("states"),"scans":snap.get("scan_count"),**data}
+                "phase":snap.get("phase"),"objectives":snap.get("objectives"),"diagnostics":snap.get("diagnostic"),"performance":snap.get("performance"),"text_performance":snap.get("text_performance"),"text_error":snap.get("text_error"),"hud_fps":snap.get("hud_fps"),"capture_totals":snap.get("capture_totals"),"states":snap.get("states"),"scans":snap.get("scan_count"),**data}
         win.clipboard_clear();win.clipboard_append(json.dumps(export,ensure_ascii=False,indent=2,default=str))
         detail.set(L("Диагностика скопирована (может содержать ники).","Diagnostics copied (may contain names)."))
     ttk.Button(header,text=L("Копировать диагностику","Copy diagnostics"),command=copy).pack(side="right",padx=10)
@@ -100,12 +118,13 @@ def open_live_timeline(parent,controller,language,embedded=False,set_enabled=Non
             snap=controller.live_status();state["snap"]=snap;obs=snap["observation"];mode=snap["status"]
             enabled.set(controller.enabled())
             p=snap.get("performance") or {}
-            perf.set((L("Последние проверки: ","Recent scans: ")+str(p["samples"])+
+            tp=snap.get("text_performance") or {}
+            perf.set((L("HUD: ","HUD: ")+f"{snap.get('hud_fps',0):.1f} "+L("кадр/с","fps")+
                       f" · {p['mean_ms']:.0f} "+L("мс в среднем","ms average")+
                       f" · P95 {p['p95_ms']:.0f} "+L("мс","ms")+
                       f" · "+L("Захват","Capture")+f" {p['capture_ms']:.1f} "+L("мс","ms")+
-                      f" · OCR {p['ocr_ms']:.1f} "+L("мс","ms")+
-                      f" · "+L("Повторы OCR из кэша","OCR cache hits")+f": {p['ocr_cache_hits']} · "+L("Общие кадры","Shared frames")+f": {p.get('shared_grabs',0)}") if p else "")
+                      f" · "+L("Фоновый OCR","Background OCR")+f" {tp.get('mean_ms',0):.0f} "+L("мс","ms")+
+                      f" · "+L("Повторы OCR из кэша","OCR cache hits")+f": {tp.get('ocr_cache_hits',0)} · "+L("Общие кадры","Shared frames")+f": {p.get('shared_grabs',0)}") if p else "")
             elapsed.set(clock(snap.get("elapsed_ms") or snap.get("duration_ms") or 0).split(".")[0])
             current.configure(text=labels.get(mode,mode),fg=theme.OK if mode in ("recording","intro") else theme.MISSING_TEXT if mode=="error" else theme.UNCERTAIN_TEXT)
             age=f"{snap['age']:.1f}s" if snap["age"] is not None else "—"
@@ -137,7 +156,7 @@ def open_live_timeline(parent,controller,language,embedded=False,set_enabled=Non
             key=(snap["session_id"],snap["revision"])
             if key!=state["key"]:
                 data=controller.store.live(snap["session_id"]);state["data"]=data;state["key"]=key
-                sel=tree.selection();y=tree.yview()[0];tree.delete(*tree.get_children())
+                sel=tree.selection();y=tree.yview()[0];rows=[]
                 if data:
                     marks={f["event_id"]:verdicts[f["verdict"]] for f in data["feedback"] if f["event_id"] is not None}
                     for e in data["events"]:
@@ -145,9 +164,10 @@ def open_live_timeline(parent,controller,language,embedded=False,set_enabled=Non
                         if not visible_event(e) or kind not in group_filter:continue
                         group=groups[kind]
                         slot=e["participant_id"];player=player_label(data,slot,ru) if slot is not None else L("Мои действия","My actions") if e["type"]=="score" else L("Матч","Match")
-                        tree.insert("","end",iid=str(e["id"]),values=(clock(e["timestamp_ms"]),player,group,label_event(e),f"{e['confidence']:.0%}",marks.get(e["id"],"")),tags=(e["type"],))
-                    if sel and tree.exists(sel[0]):tree.selection_set(sel[0])
-                    tree.yview_moveto(y)
+                        rows.append((str(e["id"]),(clock(e["timestamp_ms"]),player,group,label_event(e),f"{e['confidence']:.0%}",marks.get(e["id"],"")),(e["type"],)))
+                state["rows"]=update_event_rows(tree,state["rows"],rows)
+                if sel and tree.exists(sel[0]) and tree.selection()!=sel:tree.selection_set(sel[0])
+                tree.yview_moveto(y)
                 total=sum(visible_event(e) for e in data["events"]) if data else 0
                 n=len(tree.get_children())
                 count.set(L(f"Событий: {n} из {total}",f"Events: {n} of {total}"))

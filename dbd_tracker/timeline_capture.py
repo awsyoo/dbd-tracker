@@ -11,6 +11,7 @@ from dbd_tracker.capture_rates import poll_delay
 from PIL import ImageOps
 from dbd_tracker.capture_broker import CaptureCancelled
 from contextlib import nullcontext
+from dataclasses import replace
 from dbd_tracker.recognition_cache import ExactFeatures
 
 from dbd_tracker.hook_timers import core_box, suggested_profiles
@@ -39,7 +40,7 @@ class HudSchedule:
         for group in groups:self.last[group]=now
 
 
-def read_observation(now,rect,capture,ocr,profiles,recording=False,read_names=False,read_end=True,read_banner=True,read_scores=True,read_counter=True,chase_history=None,features=None,sampled=None):
+def read_observation(now,rect,capture,ocr,profiles,recording=False,read_names=False,read_end=True,read_banner=True,read_scores=True,read_counter=True,chase_history=None,features=None,sampled=None,name_slot=None):
     """Shared screen-region recognition; capture() can read a saved frame."""
     l,t,r,b=rect;w=r-l;h=b-t
     def feature(fn,image):return features.read(fn,image) if features is not None else fn(image)
@@ -168,15 +169,22 @@ def read_observation(now,rect,capture,ocr,profiles,recording=False,read_names=Fa
             end=scoreboard_heading(heading) and not in_match_overlay_heading(heading)
     # A verified objective glyph is independent HUD evidence even if its
     # adjacent digit is unreadable or intentionally not sampled.
-    valid=((count>=3 and (objective_verified or gen is not None or ready is True or recording)) or (recording and count>=2 and (objective_verified or gen is not None or ready is True))) and not end
+    hud_key=("hud_recent",profile)
+    recent=chase_history.get(hud_key,-1e9) if chase_history is not None else -1e9
+    strong_hud=count>=3 and (objective_verified or gen is not None or ready is True or recording)
+    if strong_hud and chase_history is not None:chase_history[hud_key]=now
+    partial_hud=recording and count>=2 and (objective_verified or gen is not None or ready is True or
+        (0<=now-recent<=1.5 and sum(state is not None and confidence>=.77 for state,confidence in states)>=2))
+    valid=(strong_hud or partial_hud) and not end
     diagnostic["objective_verified"]=objective_verified
     if not valid and chase_history is not None:
         for key in list(chase_history):
             if isinstance(key,tuple) and len(key)==2 and (isinstance(key[1],int) or not recording):
                 chase_history.pop(key,None)
     if valid and read_names:
-        result=[];bots=[]
+        result=[None]*4;bots=[]
         for index,(x,y,d) in enumerate(centers):
+            if name_slot is not None and index!=name_slot:continue
             im=capture((x+d*.6,y-d*.12,x+d*3.8,y+d*.43))
             lines=ocr.read(im)
             candidates=[text for text,c in lines if c>=.88 and len(text.strip())>=2 and text.upper()!="BOT"]
@@ -184,7 +192,7 @@ def read_observation(now,rect,capture,ocr,profiles,recording=False,read_names=Fa
                 retry=ocr.read(local_text_contrast(im))
                 candidates=[text for text,c in retry if c>=.92 and len(text.strip())>=2 and text.upper()!="BOT"]
                 lines+=retry
-            result.append(candidates[0] if len(candidates)==1 else None)
+            result[index]=candidates[0] if len(candidates)==1 else None
             if candidates and any(text.strip().upper()=="BOT" and c>=.88 for text,c in lines):bots.append(index)
         names=tuple(result);bot_slots=tuple(bots)
     if valid and recording and read_scores:
@@ -205,15 +213,17 @@ class ScanFrame:
     """One visible game snapshot per scan, never retained beyond that scan."""
     def __init__(self,rect,grab,check,active_check=lambda:None,shared_capture=None):
         self.rect=rect;self.grab=grab;self.check=check;self.active_check=active_check;self.image=None;self.shared_capture=shared_capture
-        self.grabs=0;self.shared_grabs=0;self.crops=0;self.capture_ms=0.
+        self.grabs=0;self.shared_grabs=0;self.crops=0;self.capture_ms=0.;self.captured_at=None
     def capture(self,box):
         self.active_check()
         if self.image is None:
             self.check()
             start=time.perf_counter()
             if self.shared_capture is not None:
-                self.image,native=self.shared_capture();self.grabs+=int(native);self.shared_grabs+=int(not native)
+                result=self.shared_capture();self.image,native=result[:2];self.grabs+=int(native);self.shared_grabs+=int(not native)
+                if len(result)==3:self.captured_at=result[2]
             else:self.image=self.grab(bbox=self.rect,all_screens=True);self.grabs+=1
+            if self.captured_at is None:self.captured_at=time.monotonic()
             self.capture_ms+=(time.perf_counter()-start)*1000
             self.check()
         l,t,_,_=self.rect
@@ -225,20 +235,20 @@ class ScanFrame:
 
 class ExactOCR:
     """Tiny exact-image cache; never approximate or reuse a changed frame."""
-    def __init__(self,factory,check,cache):
-        self.factory=factory;self.check=check;self.cache=cache
+    def __init__(self,factory,check,cache,mode="read"):
+        self.factory=factory;self.check=check;self.cache=cache;self.mode=mode
         self.calls=0;self.hits=0;self.ms=0.
     def read(self,image):
         self.check()
         start=time.perf_counter()
-        key=(image.size,image.mode,hashlib.blake2b(image.tobytes(),digest_size=16).digest())
+        key=(image.size,image.mode,hashlib.blake2b(image.tobytes(),digest_size=16).digest(),self.mode)
         if key in self.cache:
             self.hits+=1;self.cache.move_to_end(key)
             return list(self.cache[key])
         self.calls+=1
         engine=self.factory()
         self.check()
-        result=tuple(engine.read(image))
+        result=tuple(getattr(engine,self.mode)(image))
         self.ms+=(time.perf_counter()-start)*1000
         self.check()
         self.cache[key]=result
@@ -270,6 +280,7 @@ class TimelineController:
         self.models=models;self.find_window=find_window;self.blocked=blocked;self.capture_broker=capture_broker;self.ocr_pool=ocr_pool
         self.enabled=enabled;self.profiles=profiles;self.language=language;self.phase=lambda:"unknown";self.capture_interval=lambda:.20;self.map_hint=lambda:None;self.last_phase="unknown"
         self.recorder=Recorder();self.results=queue.Queue();self.worker=None
+        self.text_worker=None;self.text_results=queue.Queue();self.text_performance=deque(maxlen=60);self.text_last={};self.text_error="";self.text_epoch=0;self.last_shape_counter=-1e9;self.text_session=None;self.hud_times=deque(maxlen=120);self.ocr_counter_pending=None;self.text_diagnostic={}
         self.timer=None;self.closed=False;self.paused=False;self.generation=0;self.last_scan=0.;self.last_flush=0.
         self.ocr=None;self.ocr_key=None;self.error="";self.last_names=0.;self.cooldown=0.
         self.last_observation=None;self.last_observation_at=0.;self.last_objectives=None;self.latest_session_id=None;self.diagnostic={};self.scan_count=0;self.revision=0
@@ -308,6 +319,8 @@ class TimelineController:
         elif not obs.valid:status="hud_paused" if r.status=="recording" else "hud_missing"
         elif r.status=="recording":status="recording"
         else:status="confirming"
+        recent=[at for at in self.hud_times if 0<=now-at<=5]
+        hud_fps=round((len(recent)-1)/(recent[-1]-recent[0]),1) if len(recent)>1 and recent[-1]>recent[0] and now-recent[-1]<=2.5 else 0.
         objectives=self.last_objectives
         if objectives is not None and (status not in ("recording","confirming") or now-objectives["at"]>max(3.,self.capture_interval()*2)):
             objectives=None
@@ -315,7 +328,8 @@ class TimelineController:
                     phase=self.phase(),observation=obs,age=max(0,now-self.last_observation_at) if obs else None,
                     states=tuple(r.stable),pending=tuple(r.pending),names=dict(r.names),generators=r.gen,
                     objectives=dict(objectives) if objectives else None,
-                    error=self.error,scan_count=self.scan_count,diagnostic=dict(self.diagnostic),performance=performance_summary(self.performance),
+                    error=self.error,scan_count=self.scan_count,diagnostic={**self.diagnostic,"background_text":dict(self.text_diagnostic)},performance=performance_summary(self.performance),
+                    text_performance=performance_summary(self.text_performance),text_error=self.text_error,hud_fps=hud_fps,
                     capture_totals=self.capture_broker.stats() if self.capture_broker is not None else {},
                     duration_ms=r.ms(r.last) if r.id else None, elapsed_ms=r.ms(now if r.status=="recording" else r.last) if r.id else None)
 
@@ -341,7 +355,7 @@ class TimelineController:
         # Invalidate work before discarding results. A running native OCR
         # call can finish, but it cannot do another capture or publish results.
         if self.paused:return
-        self.paused=True;self.generation+=1
+        self.paused=True;self.generation+=1;self.text_epoch+=1;self.text_last.clear();self.text_performance.clear();self.text_error="";self.hud_times.clear();self.text_diagnostic.clear()
         if self.timer is not None:self.root.after_cancel(self.timer);self.timer=None
         if self.recorder.status=="recording":
             self.recorder.finish(time.monotonic())
@@ -353,6 +367,9 @@ class TimelineController:
         self.ocr=None;self.ocr_key=None;self.ocr_cache=OrderedDict();self.cooldown=0.;self.last_scan=0.
         while True:
             try:self.results.get_nowait()
+            except queue.Empty:break
+        while True:
+            try:self.text_results.get_nowait()
             except queue.Empty:break
 
     def close(self):
@@ -381,7 +398,7 @@ class TimelineController:
         try:
             if self.closed or generation!=self.generation or not self.enabled() or self.blocked() or self.find_window()!=game:return
             rect=game.bbox
-            started=time.perf_counter();cpu=time.thread_time();init_ms=0.
+            started=time.perf_counter();cpu=time.thread_time()
             def active():
                 return not self.closed and generation==self.generation and self.enabled() and not self.blocked() and self.accepts_phase(self.phase())
             def check():
@@ -389,41 +406,133 @@ class TimelineController:
             def foreground_check():
                 check()
                 if self.find_window()!=game:raise CaptureCancelled("Foreground changed")
-            if self.ocr_key!=language:
-                self.ocr_cache=OrderedDict()
             # Read the entire *game client* once. Pillow on Windows captures
             # the desktop before cropping; extra bbox grabs repeat that work.
-            def shared():return self.capture_broker.capture(game,"timeline",rect,lambda:active() and self.find_window()==game)
+            def shared():return self.capture_broker.capture(game,"timeline",rect,lambda:active() and self.find_window()==game,include_timestamp=True)
             frame=ScanFrame(rect,ImageGrab.grab,foreground_check,check,shared if self.capture_broker is not None else None)
-            if self.ocr_key!=language:self.ocr=None;self.ocr_key=language
-            def engine():
-                nonlocal init_ms
-                check()
-                if self.ocr is None:
-                    t=time.perf_counter();created=Ocr(self.models,language,self.ocr_pool) if self.ocr_pool is not None else Ocr(self.models,language)
-                    init_ms+=(time.perf_counter()-t)*1000
-                    check();self.ocr=created
-                return self.ocr
-            reader=ExactOCR(engine,check,self.ocr_cache)
             features=self.features;old_hits=features.hits;old_calls=features.calls
             schedule=self.hud_schedule;groups=schedule.due(now,recording)
-            with (self.ocr_pool.guard(lambda:active() and self.find_window()==game) if self.ocr_pool is not None else nullcontext()):
-                observation,profile,diagnostic=read_observation(now,rect,frame.capture,reader,profiles,recording,read_names,read_end,read_banner,read_scores,read_counter,self.chase_history,features,groups)
+            # HUD states, objectives and chase are always evaluated without OCR.
+            # Text uses the same captured image but runs in an independent worker.
+            observation,profile,diagnostic=read_observation(now,rect,frame.capture,None,profiles,recording,False,False,False,False,False,self.chase_history,features,groups)
+            observation=replace(observation,now=frame.captured_at or now)
             foreground_check()
             schedule.mark(now,observation.sampled or groups)
             diagnostic["sampled_groups"]=sorted(observation.sampled or groups)
             diagnostic["performance"]={"total_ms":round((time.perf_counter()-started)*1000,3),
                 "cpu_ms":round((time.thread_time()-cpu)*1000,3),"capture_ms":round(frame.capture_ms,3),
-                "ocr_ms":round(reader.ms,3),"ocr_init_ms":round(init_ms,3),"ocr_calls":reader.calls,
-                "ocr_cache_hits":reader.hits,"native_grabs":frame.grabs,"shared_grabs":frame.shared_grabs,"crops":frame.crops,
+                "ocr_ms":0.,"ocr_init_ms":0.,"ocr_calls":0,
+                "ocr_cache_hits":0,"native_grabs":frame.grabs,"shared_grabs":frame.shared_grabs,"crops":frame.crops,
                 "feature_hits":features.hits-old_hits,"feature_calls":features.calls-old_calls}
-            if active():self.results.put((generation,observation,"",profile,diagnostic))
+            if active():
+                self.results.put((generation,observation,"",profile,diagnostic))
+                self.launch_text(generation,game,language,observation,profile,frame.image,recording,read_names,read_end,read_banner,read_scores,read_counter)
+
         except CaptureCancelled:return
         except Exception as exc:
             if not self.closed and generation==self.generation and self.enabled():
                 self.results.put((generation,Observation(now),str(exc)[:160],None,{}))
+
+    def launch_text(self,generation,game,language,o,profile,image,recording,read_names,read_end,read_banner,read_scores,read_counter):
+        if self.text_worker is not None and self.text_worker.is_alive():return
+        if image is None:return
+        session=self.recorder
+        if self.text_session is not session:
+            self.text_session=session;self.text_last.clear();self.text_diagnostic.clear()
+        # At most one inference job, no queue of stale screenshots. Rotate due
+        # tasks by their last attempt so names cannot monopolize notifications.
+        due=[]
+        intervals={"scores":.7,"counter":1.,"end":2.,"banner":2.,**{f"name{i}":12. for i in range(4)}}
+        for kind,wanted in (("scores",read_scores and o.valid and recording),
+                            *((f"name{i}",read_names and o.valid and recording) for i in range(4)),
+                            ("counter",read_counter and o.valid and o.generators is None and o.exit_ready is False),
+                            ("end",read_end and session.status=="recording" and (not o.valid or all(x in ("dead","escaped","sacrificed") for x in o.states))),
+                            ("banner",read_banner and not recording)):
+            if wanted and o.now-self.text_last.get(kind,-1e9)>=intervals[kind]:due.append(kind)
+        if not due:return
+        # Prioritize short-lived notifications, without starving remaining tasks.
+        last_kind=max(self.text_last,key=self.text_last.get) if self.text_last else None
+        kind="scores" if "scores" in due and last_kind!="scores" else min(due,key=lambda k:self.text_last.get(k,-1e9))
+        self.text_last[kind]=o.now
+        self.text_worker=threading.Thread(target=self.scan_text,args=(generation,self.text_epoch,session,game,language,o,profile,image,kind),daemon=True)
+        self.text_worker.start()
+
+    def scan_text(self,generation,epoch,session,game,language,o,profile,image,kind):
+        # No capture, no mutation of HUD history, no calls into Tk.
+        started=time.perf_counter();cpu=time.thread_time();init_ms=0.
+        def active():
+            return not self.closed and generation==self.generation and epoch==self.text_epoch and session is self.recorder and self.enabled() and not self.blocked() and self.find_window()==game
+        def check():
+            if not active():raise CaptureCancelled("Text recognition cancelled")
+        try:
+            check()
+            if self.ocr_key!=language:
+                self.ocr_cache=OrderedDict();self.ocr=None;self.ocr_key=language
+            def engine():
+                nonlocal init_ms
+                check()
+                if self.ocr is None:
+                    t=time.perf_counter()
+                    self.ocr=Ocr(self.models,language,self.ocr_pool) if self.ocr_pool is not None else Ocr(self.models,language)
+                    init_ms+=(time.perf_counter()-t)*1000
+                return self.ocr
+            reader=ExactOCR(engine,check,self.ocr_cache,"read_control" if kind=="counter" else "read")
+            rect=game.bbox
+            frame=ScanFrame(rect,None,check,check);frame.image=image
+            with (self.ocr_pool.guard(active) if self.ocr_pool is not None else nullcontext()):
+                result,_,diagnostic=read_observation(o.now,rect,frame.capture,reader,[profile],kind!="banner",
+                    kind.startswith("name"),kind=="end",kind=="banner",kind=="scores",kind=="counter",None,None,
+                    {"objectives"} if kind=="counter" else set(),name_slot=int(kind[-1]) if kind.startswith("name") else None)
+            check()
+            metrics={"total_ms":(time.perf_counter()-started)*1000,"cpu_ms":(time.thread_time()-cpu)*1000,
+                     "capture_ms":0.,"ocr_ms":reader.ms,"ocr_init_ms":init_ms,"ocr_calls":reader.calls,
+                     "ocr_cache_hits":reader.hits,"native_grabs":0}
+            self.text_results.put((generation,epoch,session,kind,result,diagnostic,metrics,""))
+        except CaptureCancelled:return
+        except Exception as exc:
+            if active():self.text_results.put((generation,epoch,session,kind,o,{},None,str(exc)[:160]))
         finally:
             if self.closed or not self.enabled():self.ocr=None;self.ocr_key=None
+
+    def apply_text_results(self,now):
+        while True:
+            try:g,epoch,session,kind,o,diagnostic,metrics,error=self.text_results.get_nowait()
+            except queue.Empty:return
+            if g!=self.generation or epoch!=self.text_epoch or session is not self.recorder:continue
+            self.text_error=error
+            if metrics:self.text_performance.append(metrics)
+            self.text_diagnostic[kind]={"age_ms":round(max(0,now-o.now)*1000),"error":error,
+                "generator_ocr":diagnostic.get("generator_ocr"),"score_ocr":diagnostic.get("score_ocr")}
+            if error:continue
+            r=self.recorder
+            # Late OCR must never replay old states, reset the HUD clock, or
+            # attach a previous match's text to a new session.
+            age=now-o.now
+            if not 0<=age<=20:continue
+            if kind=="banner" and o.intro and not r.id:
+                r.intro=(o.intro,o.now)
+            elif kind=="end" and r.status=="recording" and age<=3 and o.end is not None and r.last<=o.now:
+                r.observe(replace(o,valid=False))
+                if r.events:self.flush(r)
+            elif r.status=="recording" and o.now>=r.started and not r.gap:
+                if kind.startswith("name"):
+                    r.observe_names(o,slots={int(kind[-1])})
+                    self.flush(r)
+                elif kind=="scores" and o.valid:r.observe_scores(o)
+                elif kind=="counter" and o.valid and age<=3 and o.now>self.last_shape_counter:
+                    n=o.generators
+                    pending=self.ocr_counter_pending
+                    if n is not None:
+                        # Text jobs are sparse; two independent readings may be
+                        # separated by several fast shape samples with no digit.
+                        # Never override a newer shape reading or a matched exit.
+                        if pending and pending[0]==epoch and pending[1] is r and pending[2]==n and 0<o.now-pending[3]<=8:
+                            r.confirm_counter(n,pending[3]);self.ocr_counter_pending=None
+                        else:self.ocr_counter_pending=(epoch,r,n,o.now)
+                        if self.last_objectives is not None and self.last_objectives["generators"] is None:
+                            self.last_objectives.update(generators=n,source="ocr")
+                    else:self.ocr_counter_pending=None
+                if r.events:self.flush(r)
 
     def begin_from_map(self,map_id,now):
         """Called only for an automatically confirmed map, never manual selection."""
@@ -449,7 +558,7 @@ class TimelineController:
 
     def scan_interval(self):
         if self.error:return max(2.,self.capture_interval())
-        if self.recorder.status=="recording" and not self.recorder.awaiting_hud and not self.recorder.gap:return self.capture_interval()
+        if self.recorder.status=="recording":return max(.25,self.capture_interval()) if self.recorder.gap or self.recorder.awaiting_hud else self.capture_interval()
         return max(1.5 if self.idle_misses>=3 else 1.,self.capture_interval())
 
     def tick(self):
@@ -466,20 +575,26 @@ class TimelineController:
                 self.error=error
                 reacquiring=self.recorder.gap or self.idle_misses>0
                 self.idle_misses=0 if o.valid or (o.intro and not self.recorder.id) or o.end else min(3,self.idle_misses+1)
-                self.last_observation=o;self.last_observation_at=now;self.scan_count+=1;self.diagnostic=diagnostic
-                if "performance" in diagnostic:self.performance.append(diagnostic["performance"])
+                self.last_observation=o;self.last_observation_at=o.now;self.scan_count+=1;self.diagnostic=diagnostic
+                if "performance" in diagnostic:
+                    self.performance.append(diagnostic["performance"]);self.hud_times.append(o.now)
                 if self.recorder.status in ("finished","interrupted"):
                     # A new confirmed map intro or new gameplay after the end
                     # can start its own draft, never overwrite the previous one.
                     if o.valid and any(s in ("free","injured","hooked","downed","carried") for s in o.states) and (o.intro or now-self.recorder.last>15):
                         self.recorder=Recorder();self.session_window=None;self.active_profile=None;self.chase_history={};self.hud_schedule=HudSchedule()
                     else:continue
+                was_gap=self.recorder.gap
                 self.recorder.observe(o)
+                if self.recorder.gap!=was_gap:self.text_epoch+=1
+                if o.generators is not None or o.exit_ready is True:
+                    self.last_shape_counter=o.now;self.ocr_counter_pending=None
                 self.remember_objectives(o,diagnostic)
                 if self.recorder.id:
                     self.reserved=None
                     if o.valid and (self.active_profile is None or reacquiring):self.active_profile=profile
                 if self.recorder.events:self.flush(self.recorder)
+            self.apply_text_results(now)
             phase=self.phase()
             # Map detection is independent of the visible map overlay.
             # A confirmed banner is sufficient to open a draft, not to
@@ -526,23 +641,19 @@ class TimelineController:
                     self.recorder=Recorder();self.session_window=None;self.active_profile=None;self.chase_history={};self.hud_schedule=HudSchedule()
                     self.generation+=1
                 self.session_window=hwnd
-            if game!=self.last_game:self.idle_misses=0
+            if game!=self.last_game:
+                self.idle_misses=0;self.text_epoch+=1
             self.last_game=game
             if not game or now<self.cooldown or (self.worker and self.worker.is_alive()):return
-            recording=self.recorder.status=="recording" and not self.recorder.awaiting_hud and not self.recorder.gap and self.idle_misses==0
+            recording=self.recorder.status=="recording" and not self.recorder.awaiting_hud and self.idle_misses<3
             if now-self.last_scan < self.scan_interval():return
             self.last_scan=now
             profiles=[self.active_profile] if recording and self.active_profile else list(dict.fromkeys(self.profiles()))
-            read_names=recording and now-self.last_names>=(12 if sum(bool(v) for v in self.recorder.names.values())<4 else 20)
-            if read_names:self.last_names=now
-            read_end=now-self.last_end_scan>=2
-            if read_end:self.last_end_scan=now
-            read_banner=not self.recorder.id and now-self.last_banner>=3
-            if read_banner:self.last_banner=now
-            read_scores=recording and now-self.last_score_scan>=1.0
-            if read_scores:self.last_score_scan=now
-            read_counter="objectives" in self.hud_schedule.due(now,recording) and now-self.last_counter_scan>=.80
-            if read_counter:self.last_counter_scan=now
+            read_names=recording
+            read_end=True
+            read_banner=not self.recorder.id
+            read_scores=recording
+            read_counter=True
             self.worker=threading.Thread(target=self.scan,args=(self.generation,game,profiles,self.language(),recording,read_names,read_end,read_banner,read_scores,read_counter),daemon=True)
             self.worker.start()
             if recording and now-self.last_flush>=5:

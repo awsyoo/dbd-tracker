@@ -165,6 +165,7 @@ class HudObservation:
     vector:object
     portrait:bool=False
     symbol:bool=False
+    state_hint:tuple|None=None
 
 def observe_icon(image):
     vec=descriptor(image)
@@ -178,6 +179,14 @@ def observe_icon(image):
     # glyph is not a positive portrait observation, even when the hook vanished.
     portrait=white<.045 and warm>.09 and light.std()>12
     return HudObservation(vec,bool(portrait),bool(white>=.055))
+
+def timer_icon(image):
+    # The timeline has a second reference bank and checks the hook/skull
+    # silhouette. Reuse that evidence instead of running a weaker classifier.
+    from dbd_tracker.timeline_hud import classify_state
+    obs=observe_icon(image)
+    return HudObservation(obs.vector,obs.portrait,obs.symbol,classify_state(image,obs))
+
 
 def score_bank(vec,rows):
     if vec is None or len(rows)==0:return -1.
@@ -293,13 +302,14 @@ class Slot:
     pending_since:float=0.
     last_sample:float|None=None
     transition_uncertain:bool=False
+    strong_pending:bool=False
 
     def reset(self):
         self.stable=self.pending=None;self.hits=0;self.armed=False;self.last_hook=0
         self.revive_armed=False;self.last_downed=0.;self.end_source=None;self.hook_clock.reset()
-        self.ds_start=self.end_start=0;self.baseline.clear();self.pending_since=0.;self.last_sample=None;self.transition_uncertain=False
+        self.ds_start=self.end_start=0;self.baseline.clear();self.pending_since=0.;self.last_sample=None;self.transition_uncertain=False;self.strong_pending=False
 
-    def observe(self,name,now,delay,vec=None,*,revive_endurance=False):
+    def observe(self,name,now,delay,vec=None,*,revive_endurance=False,strong=False):
         if self.last_sample is not None and now<=self.last_sample:return False
         self.last_sample=now
         if name=="hooked":self.last_hook=now;self.transition_uncertain=False
@@ -311,17 +321,19 @@ class Slot:
             self.revive_armed=False
         if not revive_endurance:self.revive_armed=False
         if name is None:
-            self.pending=None;self.hits=0;self.pending_since=0.;self.transition_uncertain=True
+            self.pending=None;self.hits=0;self.pending_since=0.;self.transition_uncertain=True;self.strong_pending=False
             if self.armed and now-self.last_hook>4:self.armed=False
             return False
         # Injury/healthy portraits can alternate around the animation;
         # both indicate a release from the same confirmed hook.
         compatible=self.armed and name in ("free","injured") and self.pending in ("free","injured")
         if name!=self.pending and not compatible:
-            self.pending=name;self.hits=1;self.pending_since=now
+            self.pending=name;self.hits=1;self.pending_since=now;self.strong_pending=strong
         else:
-            self.pending=name;self.hits=min(3,self.hits+1)
-        if self.hits<3:return False
+            self.pending=name;self.hits=min(3,self.hits+1);self.strong_pending=self.strong_pending and strong
+        fast_release=(self.strong_pending and not self.transition_uncertain and
+                      (self.armed and name in ("free","injured") or self.revive_armed and name=="injured"))
+        if self.hits<(2 if fast_release else 3):return False
         if name=="free" and vec is not None and len(self.baseline)<3 and not any(similarity(vec,b)>.98 for b in self.baseline):
             self.baseline.append(vec)
         if name==self.stable and not (name=="hooked" and not self.armed) and not (
@@ -452,7 +464,7 @@ class TimerController:
             # Identical calibrated layouts share features, but slots retain their own state.
             features=self.features
             def cropped(box):return shot.crop((box[0]-region[0],box[1]-region[1],box[2]-region[0],box[3]-region[1]))
-            unique={bbox:features.read(observe_icon,cropped(bbox))
+            unique={bbox:features.read(timer_icon,cropped(bbox))
                     for bbox in dict.fromkeys(box for group in boxes.values() for box in group)}
             result={role:[unique[bbox] for bbox in group] for role,group in boxes.items()}
             if bar_boxes:
@@ -484,13 +496,22 @@ class TimerController:
             slots=self.slots[role];score=0.
             bars=[v[1] if isinstance(v,tuple) and len(v)==2 else None for v in vecs]
             vecs=[v[0] if isinstance(v,tuple) and len(v)==2 else v for v in vecs]
-            classified=[classify_observation(observation,refs,slot.baseline) for slot,observation in zip(slots,vecs)]
+            classified=[]
+            for slot,observation in zip(slots,vecs):
+                name,confidence=classify_observation(observation,refs,slot.baseline)
+                if isinstance(observation,HudObservation) and observation.state_hint:
+                    hint,certainty=observation.state_hint
+                    if hint is not None and ((name is None and certainty>=.77) or
+                            (name=="free" and hint=="injured" and certainty>=.82)):
+                        name,confidence=hint,certainty
+                classified.append((name,confidence))
             coherent=sum(name is not None for name,_ in classified)>=2
             for i,(slot,observation,(name,confidence)) in enumerate(zip(slots,vecs,classified)):
                 self.last_states[role][i]=name
                 vec=observation.vector if isinstance(observation,HudObservation) else observation
                 slot.observe(name if coherent else None,now,self.settings.delay,vec,
-                             revive_endurance=self.settings.endurance and self.settings.revive_endurance)
+                             revive_endurance=self.settings.endurance and self.settings.revive_endurance,
+                             strong=isinstance(observation,HudObservation) and observation.state_hint is not None and confidence>=.90 and observation.state_hint[0]==name)
                 if self.settings.hook_stage and coherent and name=="hooked" and slot.stable=="hooked":
                     slot.hook_clock.observe(bars[i],now)
                 else:slot.hook_clock.reset()

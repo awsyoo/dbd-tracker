@@ -96,6 +96,8 @@ The optional perk reference button (`Эталоны перков`) can import a 
 
 Use Settings → Performance to adjust each module's maximum capture rate with a slider or numeric input. F9 is independent of these settings. Choose the lower-CPU setup profile or lower rates and leave the timeline off on slower computers. Lower rates can miss short HUD events. The Diagnostics page shows actual capture frequency, memory, CPU and processing times, not a game FPS benchmark. Copied diagnostics include the active Python thread count; the page stops refreshing when hidden.
 
+The live match log measures fast HUD scans separately from background OCR. Raising capture limits does not speed up text inference; injuries, hooks and chase indicators are confirmed independently. Late text results retain their capture time. The game HUD must be visible and calibrated for reliable state detection.
+
 **Timeline:** recording HUD events is experimental and off by default. Enable it in Settings or Live match log (Ctrl+8). Recording starts when the map name is confirmed, even if its overlay is disabled, or when the gameplay HUD is verified. After saving with F9, open Timeline in match history. Filter multiple event categories using checkboxes, zoom the timeline and select events. Main statistics, sessions, player cards and heatmap do not require timeline data. See [timeline setup and limitations](timeline.md).
 
 Optional overlays are independent of match recording. They use visible screen data only; their use is not approved by Behaviour Interactive. Read each module's limitations before enabling it.

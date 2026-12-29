@@ -9,7 +9,7 @@ from contextlib import nullcontext
 
 from dbd_tracker.capture_broker import CaptureCancelled
 from dbd_tracker.capture_rates import poll_delay
-from dbd_tracker.hook_timers import core_box,suggested_profile
+from dbd_tracker.hook_timers import core_box,suggested_profiles
 from dbd_tracker.map_overlay import Ocr,detect_end,read_map_banner,region
 from dbd_tracker.timeline_hud import classify_state,hud_objectives,fractional_crop
 from dbd_tracker.recognition_cache import ExactFeatures
@@ -65,7 +65,7 @@ def probe(rect,capture,read,profiles,features,read_map=True,read_control=None,ma
     def zone(x,y,u,v):return (round(l+w*x),round(t+h*y),round(l+w*u),round(t+h*v))
     # One snapshot, distinct visible portrait and objective evidence. A dark
     # loading screen or a random portrait-like background is not a phase.
-    for profile in dict.fromkeys([*profiles,suggested_profile()]):
+    for profile in dict.fromkeys([*profiles,*suggested_profiles(rect)]):
         centres=profile.centres(rect)
         x,y,d=centres[-1]
         box=(max(l,round(x-d*.68)),max(t,round(centres[0][1]-d*.52)),
@@ -146,7 +146,7 @@ class PhaseController:
         self.capture_interval=lambda:.85;self.state=PhaseState();self.game=None;self.generation=0;self.timer=None;self.worker=None;self.closed=False
         self.results=queue.Queue();self.last_scan=-1e9;self.last_map=-1e9;self.features=ExactFeatures()
         self.ocr=None;self.ocr_lang=None;self.ocr_cache=None;self.control_cache=None;self.error=""
-        self.map_visit=MapVisit();self.track_maps=lambda:False;self.timeline_maps=lambda:False
+        self.map_visit=MapVisit();self.track_maps=lambda:False;self.timeline_maps=lambda:False;self.hud_hint=lambda:None
     def current(self):return self.state.current(time.monotonic())
     def allows(self,module):return self.state.allows(module,time.monotonic())
     def map_hint(self):
@@ -207,13 +207,22 @@ class PhaseController:
             while True:
                 try:g,at,evidence,error=self.results.get_nowait()
                 except queue.Empty:break
-                if g==self.generation and game is not None and now-at<=3:
+                if g==self.generation and game is not None and 0<=now-at<=3 and at>=self.state.at:
                     self.state.observe(evidence,at);self.error=error
                     if self.track_maps() or self.timeline_maps():
                         verified=self.state.map_id if at-self.state.map_at<=3 else None
                         self.map_visit.observe(self.state.current(at),verified,at)
                     else:self.map_visit.reset()
-            if not game or (self.worker and self.worker.is_alive()):return
+            if not game:return
+            # An already confirmed, fresh timeline HUD is independent fast
+            # gameplay evidence. Do not spam menu/lobby OCR while fighting.
+            hud_at=self.hud_hint()
+            if hud_at is not None and 0<=now-hud_at<=1.0 and hud_at>self.state.at:
+                self.state.observe(Evidence("match"),hud_at)
+                if self.track_maps() or self.timeline_maps():
+                    verified=self.state.map_id if hud_at-self.state.map_at<=3 else None
+                    self.map_visit.observe(self.state.current(hud_at),verified,hud_at)
+            if self.worker and self.worker.is_alive():return
             interval=self.scan_interval()
             if now-self.last_scan<interval:return
             self.last_scan=now
@@ -227,6 +236,7 @@ class PhaseController:
                 entered=self.map_visit.entered_at
                 if entered is None or now-entered<=15:
                     read_map=read_map or now-self.last_map>=2.5
+            if hud_at is not None and 0<=now-hud_at<=1.0 and not read_map:return
             if read_map:self.last_map=now
             self.worker=threading.Thread(target=self.scan,args=(self.generation,game,list(self.profiles()),self.language(),read_map),daemon=True)
             self.worker.start()

@@ -393,6 +393,58 @@ class Recorder:
         self.ended_at=now
         self.status="finished" if confirmed else "interrupted"
 
+    def observe_names(self,o,slots=None):
+        for i,nick in enumerate(o.names):
+            if nick and (slots is None or i in slots):
+                prev=self.names.get(str(i))
+                if prev is None:self.names[str(i)]=nick
+                elif prev and name_key(prev)!=name_key(nick):
+                    if self.name_pending.get(i)==name_key(nick):self.names[str(i)]=""  # confirmed ambiguity, never remap
+                    else:self.name_pending[i]=name_key(nick)
+                else:self.name_pending.pop(i,None)
+        if o.bot_slots is not None:
+            visible=set(o.bot_slots)
+            for slot in visible & self.bot_pending - self.bot_seen:
+                self.emit("bot_present","state",o.now,slot,source="nickname_badge",confidence=.88)
+                self.bot_seen.add(slot)
+            self.bot_pending=visible if slots is None else (self.bot_pending-slots)|visible
+
+    def confirm_counter(self,n,at):
+        if self.gen is not None and n<self.gen:
+            self.emit("generator","global",at,payload={"remaining":n,"count":self.gen-n},source="counter",confidence=.85)
+            if n==0:self.emit("generators_complete","global",at,source="counter",confidence=.85)
+        if self.gen is None or n<self.gen:self.gen=n
+
+    def observe_counter(self,o):
+        n=0 if o.exit_ready is True and o.hatch_open is not True and "hatch_open" not in self.endgame_seen and o.collapse is False else o.generators
+        if not o.sampled_group("objectives"):pass
+        elif isinstance(n,int) and 0<=n<=5:
+            if n==self.gen:self.gen_pending=None
+            elif self.gen_pending and self.gen_pending[0]==n and o.now-self.gen_pending[1]<=3:
+                _,at=self.gen_pending
+                self.confirm_counter(n,at)
+                self.gen_pending=None
+            else:self.gen_pending=(n,o.now)
+        elif self.gen_pending and o.now-self.gen_pending[1]>3:self.gen_pending=None
+
+    def observe_scores(self,o):
+        if o.scores is not None:
+            current={}
+            # Occurrence index preserves simultaneous identical messages.
+            for key,raw,points,maxed,confidence in o.scores:
+                if canonical_notification(key) in IGNORED_NOTIFICATIONS:continue
+                token=(canonical_notification(key),points,maxed)
+                index=current.get(token,0);current[token]=index+1
+                identity=(*token,index)
+                if identity not in self.score_visible:
+                    self.emit("score","score",o.now,source="notification",confidence=confidence,
+                              raw_text=raw,payload={**notification_details(key),"points":points,"max":maxed})
+                self.score_visible[identity]=0
+            for identity in list(self.score_visible):
+                if identity[-1]>=current.get(identity[:-1],0):
+                    self.score_visible[identity]+=1
+                    if self.score_visible[identity]>=2:del self.score_visible[identity]
+
     def observe(self,o):
         if self.status in ("finished","interrupted"):return
         if o.intro:self.intro=(o.intro,o.now)
@@ -420,52 +472,12 @@ class Recorder:
         if self.gap:
             self.emit("resume","match",o.now);self.gap=False
         self.last=o.now
-        for i,nick in enumerate(o.names):
-            if nick:
-                prev=self.names.get(str(i))
-                if prev is None:self.names[str(i)]=nick
-                elif prev and name_key(prev)!=name_key(nick):
-                    if self.name_pending.get(i)==name_key(nick):self.names[str(i)]=""  # confirmed ambiguity, never remap
-                    else:self.name_pending[i]=name_key(nick)
-                else:self.name_pending.pop(i,None)
-        if o.bot_slots is not None:
-            visible=set(o.bot_slots)
-            for slot in visible & self.bot_pending - self.bot_seen:
-                self.emit("bot_present","state",o.now,slot,source="nickname_badge",confidence=.88)
-                self.bot_seen.add(slot)
-            self.bot_pending=visible
+        self.observe_names(o)
         for i,state in enumerate(o.states):self.observe_state(o,i,state)
         self.flags_observe(o)
         self.survivor_observe(o)
-        n=0 if o.exit_ready is True and o.hatch_open is not True and "hatch_open" not in self.endgame_seen and o.collapse is False else o.generators
-        if not o.sampled_group("objectives"):pass
-        elif isinstance(n,int) and 0<=n<=5:
-            if n==self.gen:self.gen_pending=None
-            elif self.gen_pending and self.gen_pending[0]==n and o.now-self.gen_pending[1]<=3:
-                _,at=self.gen_pending
-                if self.gen is not None and n<self.gen:
-                    self.emit("generator","global",at,payload={"remaining":n,"count":self.gen-n},source="counter",confidence=.85)
-                    if n==0:self.emit("generators_complete","global",at,source="counter",confidence=.85)
-                if self.gen is None or n<self.gen:self.gen=n
-                self.gen_pending=None
-            else:self.gen_pending=(n,o.now)
-        elif self.gen_pending and o.now-self.gen_pending[1]>3:self.gen_pending=None
-        if o.scores is not None:
-            current={}
-            # Occurrence index preserves simultaneous identical messages.
-            for key,raw,points,maxed,confidence in o.scores:
-                if canonical_notification(key) in IGNORED_NOTIFICATIONS:continue
-                token=(canonical_notification(key),points,maxed)
-                index=current.get(token,0);current[token]=index+1
-                identity=(*token,index)
-                if identity not in self.score_visible:
-                    self.emit("score","score",o.now,source="notification",confidence=confidence,
-                              raw_text=raw,payload={**notification_details(key),"points":points,"max":maxed})
-                self.score_visible[identity]=0
-            for identity in list(self.score_visible):
-                if identity[-1]>=current.get(identity[:-1],0):
-                    self.score_visible[identity]+=1
-                    if self.score_visible[identity]>=2:del self.score_visible[identity]
+        self.observe_counter(o)
+        self.observe_scores(o)
         if len(self.terminal)==4:self.finish(o.now,True)
 
 class TimelineStore:
@@ -541,7 +553,7 @@ class TimelineStore:
                          payload=json.loads(e[5]),raw_text=e[6],source=e[7],detected_at=e[8],duration_ms=e[9])
                     for e in db.execute("""SELECT id,participant_id,type,timestamp_ms,confidence,payload,
                          raw_text,source,detected_at,duration_ms FROM timeline_events
-                         WHERE session_id=? ORDER BY id DESC LIMIT 500""",(session_id,))]
+                         WHERE session_id=? ORDER BY timestamp_ms DESC,id DESC LIMIT 500""",(session_id,))]
             feedback=[dict(event_id=e[0],timestamp_ms=e[1],verdict=e[2],note=e[3])
                       for e in db.execute("SELECT event_id,timestamp_ms,verdict,note FROM timeline_feedback WHERE session_id=? ORDER BY id",(session_id,))]
             return dict(duration_ms=duration,status=status,partial=bool(partial),names=names,events=[e for e in events if not ignored_event(e)],feedback=feedback)

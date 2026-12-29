@@ -29,7 +29,7 @@ from dbd_tracker.capture_rates import normalize_rates, interval as capture_inter
 from dbd_tracker.map_stats import canonical_map_id,map_label,map_choices
 from scripts.update_app import latest_release, validate_checkout
 
-VERSION = "0.10.2"
+VERSION = "0.10.3"
 FROZEN = bool(getattr(sys, "frozen", False))
 # Bundled assets are in PyInstaller's _internal directory, not beside the exe.
 ROOT = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parents[1]
@@ -3198,6 +3198,8 @@ def run_gui(cfg, store, *, preview_driver=None):
         overlay.on_map_detected=confirmed_map
         phases.track_maps=lambda:cfg.get("map_tracking_enabled",True)
         phases.timeline_maps=timeline.enabled
+        streamers.confirmed_gameplay=timeline.confirmed_gameplay
+        phases.hud_hint=lambda:timeline.last_observation.now if timeline.confirmed_gameplay() and not timeline.recorder.gap and sum(s is not None for s in timeline.recorder.stable)>=3 else None
         timeline.window_alive=lambda hwnd:bool(ctypes.windll.user32.IsWindow(ctypes.c_void_p(hwnd)))
         # A confirmed independent phase now gates lobby checks; timeline is not required.
         captures.can_share=lambda:sum(on and phases.allows(module) for on,module in zip(enabled_modules(),("maps","timers","streamers","timeline")))>=1

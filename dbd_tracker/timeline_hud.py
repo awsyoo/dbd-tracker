@@ -31,8 +31,8 @@ def hook_skull_shape(image):
     if left>.12 and centre>.32:return "sacrificed"
     return None
 
-def classify_state(image):
-    obs=observe_icon(image);refs=references()
+def classify_state(image,obs=None):
+    obs=observe_icon(image) if obs is None else obs;refs=references()
     scores={k:score_bank(obs.vector,refs.get(k,())) for k in ('free','injured','downed','carried','hooked','sacrificed','dead','escaped')}
     base,confidence=classify_observation(obs,builtin_references())
     ranked=sorted(scores,key=scores.get,reverse=True)
