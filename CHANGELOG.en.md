@@ -8,7 +8,7 @@ Recent releases and future changes. The complete historical record is available 
 
 - Character portraits in history, statistics, player and character profiles, sessions and killer matchups. Most-played characters respect the selected period.
 - Import perk and portrait artwork from one local pack; initials appear without artwork. Legendary outfits resolve to the base character.
-- Short transitions for navigation, command palette and new notifications, with an option to disable them and respect for the Windows animation setting. Recognition and overlays are unchanged.
+- Short transitions for the active navigation icon, command palette and new notifications, with an option to disable them and respect for the Windows animation setting. The command palette opens without blocking the event loop. Recognition and overlays are unchanged.
 
 ## 0.9.41
 

@@ -37,7 +37,7 @@ def search_commands(commands,query):
     return [c for c in commands if matches(c)]
 
 
-def navigation_icon(key,color,master,*,unread=False):
+def navigation_icon(key,color,master,*,unread=False,marker=None):
     """Original, restrained 18px monochrome navigation glyphs."""
     scale=3
     im=Image.new("RGBA",(18*scale,18*scale))
@@ -85,7 +85,15 @@ def navigation_icon(key,color,master,*,unread=False):
     if unread:
         d.ellipse((36,0,53,17),fill=theme.BG)
         d.ellipse((40,4,50,14),fill=theme.MISSING_TEXT)
-    return ImageTk.PhotoImage(im.resize((18,18),Image.Resampling.LANCZOS),master=master)
+    im=im.resize((18,18),Image.Resampling.LANCZOS)
+    if marker is not None:
+        # Keep the same dimensions in every frame; no child window or geometry
+        # operation is needed to draw the active navigation indicator.
+        tile=Image.new("RGBA",(24,18))
+        tile.alpha_composite(im,(6,0))
+        if marker:ImageDraw.Draw(tile).rounded_rectangle((0,2,2,15),radius=1,fill=marker)
+        im=tile
+    return ImageTk.PhotoImage(im,master=master)
 
 
 def palette_bounds(owner,workarea):
@@ -101,7 +109,7 @@ class Workspace:
     def __init__(self,root,L,logo,version,status,ref_status,can_open_commands,*,animations=lambda:True):
         self.root=root;self.L=L;self.pages={};self.nav={};self.commands=[];self.icons={}
         self.active=None;self.palette=None;self.can_open_commands=can_open_commands
-        self.animations=animations;self.motion=Motion(root,animations);self.indicator_y=None
+        self.animations=animations;self.motion=Motion(root,animations);self.nav_frames={}
         self.frame=ttk.Frame(root);self.frame.pack(fill="both",expand=True)
         self.sidebar=ttk.Frame(self.frame,style="Sidebar.TFrame",padding=(12,16,12,10),width=218)
         self.sidebar.pack(side="left",fill="y");self.sidebar.pack_propagate(False)
@@ -110,8 +118,6 @@ class Workspace:
         ttk.Label(brand,image=logo,style="Sidebar.TLabel").pack(side="left",padx=(0,8))
         ttk.Label(brand,text="DBD Tracker",style="Brand.TLabel").pack(side="left")
         self.navigation=ttk.Frame(self.sidebar,style="Sidebar.TFrame");self.navigation.pack(fill="x")
-        self.nav_indicator=tk.Frame(self.sidebar,bg=theme.KILLER,width=3,height=18,highlightthickness=0,bd=0)
-        self.sidebar.bind("<Configure>",lambda _:self.position_indicator(False),add="+")
         self.tools=ttk.Frame(self.sidebar,style="Sidebar.TFrame");self.tools.pack(side="bottom",fill="x",before=self.navigation)
         self.version=ttk.Label(self.tools,text=f"v{version}",style="SidebarMuted.TLabel")
         self.version.pack(side="bottom",anchor="w",padx=10,pady=(12,1))
@@ -180,7 +186,7 @@ class Workspace:
             self.changelog_tip.text=label + (" · "+self.L("Доступны новые изменения") if unread else "")
 
     def add_nav(self,key,title,action,aliases=(),shortcut=""):
-        self.icons[key]=(navigation_icon(key,theme.MUTED,self.root),navigation_icon(key,"#F1B6BB",self.root))
+        self.icons[key]=(navigation_icon(key,theme.MUTED,self.root,marker=""),navigation_icon(key,"#F1B6BB",self.root,marker=theme.KILLER))
         b=ttk.Button(self.navigation,text=self.L(title),image=self.icons[key][0],compound="left",command=action,style="Nav.TButton",takefocus=True)
         b.pack(fill="x",pady=2)
         self.nav[key]=(b,title)
@@ -191,7 +197,7 @@ class Workspace:
 
     def add_tool(self,key,title,action,aliases=(),visible=True):
         if visible:
-            self.icons[key]=(navigation_icon(key,theme.MUTED,self.root),navigation_icon(key,"#F1B6BB",self.root))
+            self.icons[key]=(navigation_icon(key,theme.MUTED,self.root,marker=""),navigation_icon(key,"#F1B6BB",self.root,marker=theme.KILLER))
             b=ttk.Button(self.tools,text=self.L(title),image=self.icons[key][0],compound="left",command=action,style="Nav.TButton",takefocus=True)
             b.pack(fill="x",pady=2)
             self.nav[key]=(b,title)
@@ -201,24 +207,23 @@ class Workspace:
         if self.can_open_commands():action()
         return "break"
 
-    def position_indicator(self,animate=True):
-        if not self.active:return
-        key="history" if self.active=="timeline" else "statistics" if self.active in ("heatmap","map_stats","sessions","matchups") else self.active
-        item=self.nav.get(key)
+    def animate_navigation(self,key):
+        """Animate only fixed-size image pixels, never Tk geometry or stacking."""
         self.motion.cancel("navigation")
-        if not item or not item[0].winfo_ismapped():
-            self.nav_indicator.place_forget();self.indicator_y=None
-            return
+        item=self.nav.get(key)
+        if item is None:return
         button=item[0]
-        height=max(12,button.winfo_height()-14)
-        target=button.winfo_rooty()-self.sidebar.winfo_rooty()+7
-        start=self.indicator_y if self.indicator_y is not None else target
+        if not self.motion.allowed():return
+        if key not in self.nav_frames:
+            self.nav_frames[key]=(self.icons[key][0],
+                navigation_icon(key,"#C7A6AB",self.root,marker="#69434A"),
+                navigation_icon(key,"#DBA1AA",self.root,marker="#A46169"),
+                self.icons[key][1])
+        frames=self.nav_frames[key]
         def draw(p):
-            self.indicator_y=round(start+(target-start)*p)
-            self.nav_indicator.place(x=5,y=self.indicator_y,width=3,height=height)
-            self.nav_indicator.lift()
-        if animate and start!=target:self.motion.animate("navigation",draw,.14)
-        else:draw(1)
+            if button.winfo_exists():
+                button.configure(image=frames[min(len(frames)-1,round(p*(len(frames)-1)))])
+        self.motion.animate("navigation",draw,.14)
 
     def show(self,key,page):
         if page is None or not page.winfo_exists():return
@@ -239,8 +244,10 @@ class Workspace:
             active_nav=k==key or (key=="timeline" and k=="history") or (key in ("heatmap","map_stats","sessions","matchups") and k=="statistics")
             b.configure(style="NavActive.TButton" if active_nav else "Nav.TButton",image=self.icons[k][int(active_nav)])
         page.lift()
-        self.root.update_idletasks()
-        self.position_indicator(changed)
+        self.motion.cancel("navigation")
+        if changed:
+            active_key="history" if key=="timeline" else "statistics" if key in ("heatmap","map_stats","sessions","matchups") else key
+            self.animate_navigation(active_key)
 
     def relocalize(self):
         for b,title in self.nav.values():b.configure(text=self.L(title))
@@ -283,7 +290,11 @@ class Workspace:
                 i=max(0,min(len(visible)-1,i+delta));tree.selection_set(str(i));tree.see(str(i))
             return "break"
         def dismiss():
-            pop.destroy();self.palette=None
+            self.palette=None
+            pop.destroy()
+        def destroyed(event):
+            if event.widget is pop and self.palette is pop:self.palette=None
+        pop.bind("<Destroy>",destroyed,add="+")
         def invoke(*_):
             sel=tree.selection()
             if not sel:return "break"
@@ -296,17 +307,30 @@ class Workspace:
         pop.bind("<Return>",invoke);pop.bind("<Escape>",lambda _:(dismiss(),"break")[1])
         tree.bind("<Double-1>",invoke);pop.protocol("WM_DELETE_WINDOW",dismiss)
         refresh()
-        if not pop.winfo_viewable():pop.wait_visibility()
-        if sys.platform=="win32":
-            from ctypes import wintypes as w
-            u=ctypes.windll.user32
-            u.GetAncestor.argtypes=[w.HWND,w.UINT];u.GetAncestor.restype=w.HWND
-            u.SetWindowPos.argtypes=[w.HWND,w.HWND,ctypes.c_int,ctypes.c_int,ctypes.c_int,ctypes.c_int,w.UINT]
-            u.SetWindowPos.restype=w.BOOL
-            hwnd=u.GetAncestor(pop.winfo_id(),2) or pop.winfo_id()
-            u.SetWindowPos(hwnd,None,x,y,0,0,0x0001|0x0004|0x0010)
-        pop.grab_set();entry.focus_set()
-        fade_palette(pop,self.animations)
+        opened=False
+        def finish_open(event=None):
+            nonlocal opened
+            if opened or self.palette is not pop or not pop.winfo_exists():return
+            if event is not None and event.widget is not pop:return
+            if not pop.winfo_viewable():return
+            if sys.platform=="win32":
+                from ctypes import wintypes as w
+                u=ctypes.windll.user32
+                u.GetAncestor.argtypes=[w.HWND,w.UINT];u.GetAncestor.restype=w.HWND
+                u.SetWindowPos.argtypes=[w.HWND,w.HWND,ctypes.c_int,ctypes.c_int,ctypes.c_int,ctypes.c_int,w.UINT]
+                u.SetWindowPos.restype=w.BOOL
+                hwnd=u.GetAncestor(pop.winfo_id(),2) or pop.winfo_id()
+                u.SetWindowPos(hwnd,None,x,y,0,0,0x0001|0x0004|0x0010)
+            try:pop.grab_set()
+            except tk.TclError:return
+            opened=True
+            entry.focus_set()
+            fade_palette(pop,self.animations)
+        # A hidden/minimized parent can prevent Visibility events indefinitely.
+        # Never enter a nested Tk event loop waiting for the OS to show a window.
+        pop.bind("<Map>",finish_open,add="+")
+        pop.bind("<Visibility>",finish_open,add="+")
+        finish_open()
         return "break"
 
 

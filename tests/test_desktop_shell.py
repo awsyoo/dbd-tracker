@@ -1,8 +1,9 @@
 """Command discovery and native single-window workspace regressions."""
 import os
+import faulthandler
 import sys
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from dbd_tracker.desktop_shell import Command, search_commands, Workspace, palette_bounds
 from dbd_tracker import desktop_theme as theme
 
@@ -29,6 +30,8 @@ class WorkspaceSearchTests(unittest.TestCase):
     def test_sidebar_switch_and_command_palette(self):
         import tkinter as tk
         from tkinter import ttk
+        faulthandler.dump_traceback_later(45, exit=True)
+        self.addCleanup(faulthandler.cancel_dump_traceback_later)
         root = tk.Tk()
         try:
             theme.apply_theme(root)
@@ -52,7 +55,8 @@ class WorkspaceSearchTests(unittest.TestCase):
             ws.nav["overview"][0].invoke()
             root.update()
             self.assertEqual(value.get(), "persistent")
-            ws.open_palette()
+            with patch.object(tk.Toplevel, "wait_visibility", side_effect=AssertionError("Blocking visibility wait")):
+                ws.open_palette()
             pop = ws.palette
             root.update()
             frame = pop.winfo_children()[0]
@@ -69,6 +73,14 @@ class WorkspaceSearchTests(unittest.TestCase):
             self.assertEqual(ws.active, "history")
             self.assertIsNone(ws.palette)
             self.assertEqual(len([w for w in ws.pages.values() if w.winfo_ismapped()]), 1)
+            # A hidden parent must not cause an indefinite visibility wait.
+            root.withdraw()
+            root.update()
+            with patch.object(tk.Toplevel, "wait_visibility", side_effect=AssertionError("Blocking visibility wait")):
+                ws.open_palette()
+            self.assertIsNotNone(ws.palette)
+            ws.palette.destroy()
+            self.assertIsNone(ws.palette)
             allowed[0] = False
             ws.open_palette()
             self.assertIsNone(ws.palette)
