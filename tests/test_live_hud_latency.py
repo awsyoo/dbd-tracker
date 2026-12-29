@@ -142,3 +142,36 @@ class LiveHudLatencyTests(unittest.TestCase):
             p.tick();worker.assert_not_called();self.assertEqual(p.current(),"match")
             self.assertEqual(p.state.at,9.9)
         p.close()
+
+class SharedTimerJournalTests(unittest.TestCase):
+    def test_timer_release_survives_missing_hook_and_is_deduplicated(self):
+        from dbd_tracker.timeline import Recorder
+        r=Recorder();r.begin(10)
+        self.assertTrue(r.record_timer_release(1,"unhook",12,12.2,"injured",.91))
+        self.assertFalse(r.record_timer_release(1,"unhook",12.1,12.3,"injured",.92))
+        event=[e for e in r.events if e.type=="unhook"][0]
+        self.assertEqual((event.participant_id,event.timestamp_ms,event.source),(1,2000,"hook_timer"))
+        self.assertFalse(any(e.type=="hooked" for e in r.events))
+    def test_timer_release_closes_hook_and_rejects_old_frame(self):
+        from dbd_tracker.timeline import Recorder
+        r=Recorder();r.begin(10)
+        for t in (11,11.1):r.observe(Observation(t,True,("hooked","free","free","free"),confidence=(.95,)*4))
+        self.assertTrue(r.record_timer_release(0,"unhook",12,12.2,"injured",.92))
+        r.observe(Observation(12.1,True,("hooked","free","free","free"),confidence=(.95,)*4))
+        self.assertEqual(r.stable[0],"injured")
+        self.assertEqual(sum(e.type=="unhook" for e in r.events),1)
+        self.assertTrue(any(e.type=="hooked_interval" for e in r.events))
+    def test_journal_excludes_initial_and_technical_events(self):
+        from dbd_tracker.live_timeline_view import live_event_visible
+        from dbd_tracker.timeline_view import display_label
+        for kind,payload in (("gap",{}),("resume",{}),("chase_interval",{}),("injured",{"initial":True})):
+            self.assertFalse(live_event_visible({"type":kind,"payload":payload}))
+        event={"type":"unhook","participant_id":0,"payload":{}}
+        self.assertTrue(live_event_visible(event))
+        self.assertEqual(display_label(event,{},True,details=False),"Снятие с крюка")
+    def test_counter_weak_glyph_needs_consistent_digit_and_layout(self):
+        from dbd_tracker.timeline_hud import hud_objectives
+        crop=Mock(return_value=Image.new("RGB",(20,20)))
+        for digit,wanted in ((4,("generator",4,"killer")),(None,(None,None,None))):
+            with patch("dbd_tracker.timeline_hud.score_bank",side_effect=[.32,.74,.30,.40]),patch("dbd_tracker.timeline_hud.recognize_counter_robust",return_value=digit):
+                self.assertEqual(hud_objectives(crop,100,100,55,True,role_hint="killer"),wanted)

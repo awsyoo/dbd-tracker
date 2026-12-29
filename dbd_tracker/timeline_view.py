@@ -59,14 +59,14 @@ def player_label(data,slot,ru):
     p=data.get("participants",{}).get(str(slot),{})
     return p.get("nickname") or p.get("character") or data.get("names",{}).get(str(slot)) or (f"Выживший {slot+1}" if ru else f"Survivor {slot+1}")
 
-def display_label(e,data,ru):
+def display_label(e,data,ru,details=True):
     label=event_label(e,ru) or LABELS.get(e["type"],(e["type"],e["type"]))[not ru]
     if e["type"]=="hook_stage":label+=f" {e['payload'].get('stage','?')}"
     if e["type"]=="generator":
         n=e["payload"].get("count",1);remaining=e["payload"].get("remaining","?")
         label=(f"Починено генераторов: {n} · осталось {remaining}" if ru else f"Generators completed: {n} · {remaining} left")
-    if e.get("participant_id") is not None:label+=f" ({player_label(data,e['participant_id'],ru)})"
-    if e["payload"].get("initial"):label+=" · "+("уже наблюдалось" if ru else "already observed")
+    if details and e.get("participant_id") is not None:label+=f" ({player_label(data,e['participant_id'],ru)})"
+    if details and e["payload"].get("initial"):label+=" · "+("уже наблюдалось" if ru else "already observed")
     return label
 
 def multiselect(parent,items,caption,on_change,initial=None,ru=True):

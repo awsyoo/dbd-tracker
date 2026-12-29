@@ -25,6 +25,17 @@ def update_event_rows(tree,previous,rows):
     return wanted
 
 
+LIVE_STATES={"free":("Здоров","Healthy"),"injured":("Ранен","Injured"),
+    "downed":("При смерти","Dying"),"carried":("На плече","Carried"),
+    "hooked":("На крюке","Hooked"),"escaped":("Сбежал","Escaped"),
+    "dead":("Погиб","Dead"),"sacrificed":("Принесён в жертву","Sacrificed")}
+
+def live_event_visible(event):
+    # Initial observations describe an existing condition, not a transition.
+    # Intervals are useful in saved chronology, but repeat point events here.
+    return visible_event(event) and not event["type"].endswith("_interval") and not event["payload"].get("initial") and event["type"] not in {"gap","resume","hook_stage","interrupted"}
+
+
 def open_live_timeline(parent,controller,language,embedded=False,set_enabled=None):
     ru=language=="ru"
     L=lambda a,b:a if ru else b
@@ -48,8 +59,6 @@ def open_live_timeline(parent,controller,language,embedded=False,set_enabled=Non
         label=tk.Label(slots,bg=theme.SURFACE,fg=theme.MUTED,anchor="w",justify="left",wraplength=180)
         label.grid(row=0,column=i,sticky="ew",padx=5);portrait.append(label)
     info=tk.StringVar(master=win);ttk.Label(body,textvariable=info,style="Muted.TLabel",wraplength=820).pack(anchor="w",pady=(7,2))
-    perf=tk.StringVar(master=win)
-    ttk.Label(body,textvariable=perf,style="Muted.TLabel",wraplength=820).pack(anchor="w",pady=(0,5))
     groups={k:v[not ru] for k,v in GROUPS.items()}
     filter_row=ttk.Frame(body);filter_row.pack(fill="x",pady=(0,7))
     group_combo,group_filter=multiselect(filter_row,groups,L("Группы","Groups"),lambda:filters_changed(),set(groups)-{"technical","unknown"},ru=ru)
@@ -57,8 +66,8 @@ def open_live_timeline(parent,controller,language,embedded=False,set_enabled=Non
     ttk.Button(filter_row,text=L("Сбросить фильтры","Reset filters"),style="Toolbar.TButton",command=lambda:group_combo.set_selection(set(groups)-{"technical","unknown"})).pack(side="left",padx=8)
     count=tk.StringVar(master=win);ttk.Label(filter_row,textvariable=count,style="Muted.TLabel").pack(side="right")
     table=ttk.Frame(body);table.pack(fill="both",expand=True)
-    tree=ttk.Treeview(table,columns=("time","player","group","event","confidence","mark"),show="headings",selectmode="browse")
-    for key,title,width in (("time",L("Время","Time"),75),("player",L("Игрок","Player"),110),("group",L("Группа","Group"),175),("event",L("Событие","Event"),290),("confidence",L("Совпадение","Confidence"),85),("mark",L("Оценка","Feedback"),95)):
+    tree=ttk.Treeview(table,columns=("time","player","event"),show="headings",selectmode="browse")
+    for key,title,width in (("time",L("Время","Time"),85),("player",L("Игрок","Player"),170),("event",L("Событие","Event"),320)):
         tree.heading(key,text=title);tree.column(key,width=width,stretch=key=="event")
     for name,color in COLORS.items():tree.tag_configure(name,foreground=color)
     bar=ttk.Scrollbar(table,orient="vertical",command=tree.yview);horizontal=ttk.Scrollbar(table,orient="horizontal",command=tree.xview)
@@ -77,7 +86,7 @@ def open_live_timeline(parent,controller,language,embedded=False,set_enabled=Non
         "scanning":L("Поиск HUD","Looking for HUD"),"hud_paused":L("HUD скрыт: хронология продолжается","HUD hidden: timeline remains active"),"hud_missing":L("HUD не подтверждён","HUD not confirmed"),
         "confirming":L("Подтверждение начала матча","Confirming match start"),"recording":L("Запись идёт","Recording")}
     def label_event(e):
-        text=display_label(e,state["data"] or {},ru)
+        text=display_label(e,state["data"] or {},ru,details=False)
         if e["duration_ms"] is not None:text+=f" · {clock(e['duration_ms'])}"
         return text
     def selected():
@@ -108,7 +117,7 @@ def open_live_timeline(parent,controller,language,embedded=False,set_enabled=Non
     ttk.Button(header,text=L("Копировать диагностику","Copy diagnostics"),command=copy).pack(side="right",padx=10)
     def selection(_):
         e=selected()
-        if e:detail.set(f"{clock(e['timestamp_ms'])} · {label_event(e)} · {e['confidence']:.0%}")
+        if e:detail.set(f"{clock(e['timestamp_ms'])} · {label_event(e)}")
         enable_feedback()
     tree.bind("<<TreeviewSelect>>",selection)
     def refresh():
@@ -117,38 +126,21 @@ def open_live_timeline(parent,controller,language,embedded=False,set_enabled=Non
         try:
             snap=controller.live_status();state["snap"]=snap;obs=snap["observation"];mode=snap["status"]
             enabled.set(controller.enabled())
-            p=snap.get("performance") or {}
-            tp=snap.get("text_performance") or {}
-            perf.set((L("HUD: ","HUD: ")+f"{snap.get('hud_fps',0):.1f} "+L("кадр/с","fps")+
-                      f" · {p['mean_ms']:.0f} "+L("мс в среднем","ms average")+
-                      f" · P95 {p['p95_ms']:.0f} "+L("мс","ms")+
-                      f" · "+L("Захват","Capture")+f" {p['capture_ms']:.1f} "+L("мс","ms")+
-                      f" · "+L("Фоновый OCR","Background OCR")+f" {tp.get('mean_ms',0):.0f} "+L("мс","ms")+
-                      f" · "+L("Повторы OCR из кэша","OCR cache hits")+f": {tp.get('ocr_cache_hits',0)} · "+L("Общие кадры","Shared frames")+f": {p.get('shared_grabs',0)}") if p else "")
             elapsed.set(clock(snap.get("elapsed_ms") or snap.get("duration_ms") or 0).split(".")[0])
             current.configure(text=labels.get(mode,mode),fg=theme.OK if mode in ("recording","intro") else theme.MISSING_TEXT if mode=="error" else theme.UNCERTAIN_TEXT)
-            age=f"{snap['age']:.1f}s" if snap["age"] is not None else "—"
-            phase_labels={"menu":L("Меню","Menu"),"lobby":L("Лобби","Lobby"),"loading":L("Загрузка","Loading"),"match":L("Матч","Match"),"results":L("Результаты","Results"),"unknown":L("Не определён","Unknown")}
-            phase_label=phase_labels.get(snap.get("phase"),phase_labels["unknown"])
-            status.set(L("Захват и распознавание остановлены. Сохранённая история доступна.","Capture and recognition stopped. Saved history remains available.") if mode=="disabled" else L("Последняя проверка: ","Last scan: ")+age+f" · {snap['scan_count']} "+L("проверок","scans")+f" · "+L("Этап: ","Phase: ")+phase_label+(f" · {snap['error']}" if snap["error"] else ""))
+            status.set(L("Запись отключена.","Recording disabled.") if mode=="disabled" else L("HUD временно скрыт.","HUD temporarily hidden.") if mode=="hud_paused" else "")
             for i,widget in enumerate(portrait):
-                raw=obs.states[i] if obs else None;stable=snap["states"][i]
-                rawname=LABELS.get(raw,(L("Не распознано","Unknown"),L("Не распознано","Unknown")))[not ru]
+                stable=snap["states"][i]
+                rawname=LIVE_STATES.get(stable,(L("Ожидание","Waiting"),L("Ожидание","Waiting")))[not ru]
                 name=snap["names"].get(str(i)) or L(f"Выживший {i+1}",f"Survivor {i+1}")
-                confidence=f" {obs.confidence[i]:.0%}" if obs and raw else ""
-                suffix=L(" · подтверждено"," · confirmed") if raw and raw==stable else L(" · не подтверждено"," · unconfirmed") if raw else ""
                 extra=[]
-                if obs:
+                if obs and stable and mode=="recording":
                     if obs.activities[i] and obs.activities[i]+"_start" in LABELS:extra.append(LABELS[obs.activities[i]+"_start"][not ru])
-                    if obs.hook_counts[i]:extra.append(L("Крюков: ","Hooks: ")+str(obs.hook_counts[i]))
                     if obs.chases[i]:extra.append(L("Погоня","Chase"))
-                widget.configure(text=f"{name}\n{rawname}{confidence}{suffix}"+("\n"+" · ".join(extra) if extra else ""),fg=theme.OK if raw and raw==stable and mode=="recording" else theme.UNCERTAIN_TEXT if raw else theme.MUTED)
+                widget.configure(text=f"{name}\n{rawname}"+("\n"+" · ".join(extra) if extra else ""),fg=theme.OK if stable=="free" else COLORS.get(stable,theme.MUTED))
             objective=snap.get("objectives") or {}
-            gen=objective.get("generators")
-            confirmed=snap["generators"]
-            items=[L("Генераторы: ","Generators: ")+str(gen if gen is not None else "—"),
-                   L("Подтверждено: ","Confirmed: ")+str(confirmed if confirmed is not None else "—")]
-            if objective.get("source"):items.append(L("Форма","Shape") if objective["source"]=="shape" else "OCR")
+            gen=snap["generators"]
+            items=[L("Осталось генераторов: ","Generators remaining: ")+str(gen if gen is not None else L("не определено","unknown"))]
             if objective.get("exit_ready"):items.append(L("Выходы доступны","Exits available"))
             if objective.get("hatch_open"):items.append(L("Люк открыт","Hatch open"))
             if objective.get("collapse"):items.append(L("Коллапс","Endgame collapse"))
@@ -158,17 +150,15 @@ def open_live_timeline(parent,controller,language,embedded=False,set_enabled=Non
                 data=controller.store.live(snap["session_id"]);state["data"]=data;state["key"]=key
                 sel=tree.selection();y=tree.yview()[0];rows=[]
                 if data:
-                    marks={f["event_id"]:verdicts[f["verdict"]] for f in data["feedback"] if f["event_id"] is not None}
                     for e in data["events"]:
                         kind=event_group(e)
-                        if not visible_event(e) or kind not in group_filter:continue
-                        group=groups[kind]
+                        if not live_event_visible(e) or kind not in group_filter:continue
                         slot=e["participant_id"];player=player_label(data,slot,ru) if slot is not None else L("Мои действия","My actions") if e["type"]=="score" else L("Матч","Match")
-                        rows.append((str(e["id"]),(clock(e["timestamp_ms"]),player,group,label_event(e),f"{e['confidence']:.0%}",marks.get(e["id"],"")),(e["type"],)))
+                        rows.append((str(e["id"]),(clock(e["timestamp_ms"]),player,label_event(e)),(e["type"],)))
                 state["rows"]=update_event_rows(tree,state["rows"],rows)
                 if sel and tree.exists(sel[0]) and tree.selection()!=sel:tree.selection_set(sel[0])
                 tree.yview_moveto(y)
-                total=sum(visible_event(e) for e in data["events"]) if data else 0
+                total=sum(live_event_visible(e) for e in data["events"]) if data else 0
                 n=len(tree.get_children())
                 count.set(L(f"Событий: {n} из {total}",f"Events: {n} of {total}"))
                 if not n:detail.set(L("Нет событий по выбранным фильтрам.","No events match the selected filters."))

@@ -29,7 +29,7 @@ from dbd_tracker.capture_rates import normalize_rates, interval as capture_inter
 from dbd_tracker.map_stats import canonical_map_id,map_label,map_choices
 from scripts.update_app import latest_release, validate_checkout
 
-VERSION = "0.10.3"
+VERSION = "0.10.4"
 FROZEN = bool(getattr(sys, "frozen", False))
 # Bundled assets are in PyInstaller's _internal directory, not beside the exe.
 ROOT = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parents[1]
@@ -3178,6 +3178,10 @@ def run_gui(cfg, store, *, preview_driver=None):
     from dbd_tracker.timeline_capture import TimelineController
     try:
         timeline=TimelineController(root,store.path,DATA/"overlays"/"models",lambda:find_game_window(require_foreground=True),busy.is_set,lambda:cfg.get("timeline_enabled",False),lambda:list(timers.settings.profiles.values()),lambda:overlay.settings.game_language,captures,ocr_pool)
+        from dbd_tracker.hook_timers import timer_icon, merged_hud_references, classify_live_icon
+        hud_refs=merged_hud_references()
+        timeline.state_reader=lambda image:classify_live_icon(timer_icon(image),hud_refs)
+        timers.on_release=timeline.timer_release
         from dbd_tracker.game_phase import PhaseController
         def enabled_modules():
             return (overlay.settings.enabled and overlay.settings.automatic and not overlay.suspended,

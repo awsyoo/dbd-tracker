@@ -237,7 +237,7 @@ def fractional_crop(image,box):
                            Image.Transform.EXTENT,box,Image.Resampling.BILINEAR)
 
 
-def hud_objectives(crop,x,y,d,with_role=False,features=None,read_digit=True,alternate_crop=None):
+def hud_objectives(crop,x,y,d,with_role=False,features=None,read_digit=True,alternate_crop=None,role_hint=None):
     """Isolated door, hatch, generator glyphs for both HUD layouts."""
     def score(im,label):
         vector=features.read(objective_descriptor,im) if features is not None else objective_descriptor(im)
@@ -268,7 +268,8 @@ def hud_objectives(crop,x,y,d,with_role=False,features=None,read_digit=True,alte
             return max(candidates,key=lambda q:q[0]),(None,None),True
         best=max(eligible or candidates,key=lambda q:q[0])
         return best,identify(best),False
-    primary,(obj,role),ambiguous=select(sample(crop))
+    candidates=sample(crop)
+    primary,(obj,role),ambiguous=select(candidates)
     # Rounding pixel edges has a disproportionately large effect on small
     # icons. Retry only an almost-matching objective, never a blank region.
     if obj is None and not ambiguous and alternate_crop is not None and d<85 and primary[0]>=.70:
@@ -286,4 +287,14 @@ def hud_objectives(crop,x,y,d,with_role=False,features=None,read_digit=True,alte
         digit=features.read(recognize_counter_robust,im) if features is not None else recognize_counter_robust(im)
         if digit is None and alternate_crop is not None and d<85:
             digit=recognize_counter_resampled(im,alternate_crop(box))
+    # A faint glyph may fail its own threshold despite a readable number.
+    # Require independent agreement and a previously verified HUD layout.
+    if obj is None and not ambiguous and read_digit and role_hint in ("killer","survivor"):
+        candidate=next(q for q in candidates if q[-1]==role_hint)
+        _,ex,ge,_,_=candidate
+        if ge>=.70 and ge-ex>=.045 and max(q[1] for q in candidates)<.78:
+            box=counter_box(x,y,d,role_hint)
+            im=crop(box)
+            digit=features.read(recognize_counter_robust,im) if features is not None else recognize_counter_robust(im)
+            if digit is not None:obj,role="generator",role_hint
     return (obj,digit,role) if with_role else (obj,digit)

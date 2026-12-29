@@ -40,7 +40,7 @@ class HudSchedule:
         for group in groups:self.last[group]=now
 
 
-def read_observation(now,rect,capture,ocr,profiles,recording=False,read_names=False,read_end=True,read_banner=True,read_scores=True,read_counter=True,chase_history=None,features=None,sampled=None,name_slot=None):
+def read_observation(now,rect,capture,ocr,profiles,recording=False,read_names=False,read_end=True,read_banner=True,read_scores=True,read_counter=True,chase_history=None,features=None,sampled=None,name_slot=None,state_reader=None):
     """Shared screen-region recognition; capture() can read a saved frame."""
     l,t,r,b=rect;w=r-l;h=b-t
     def feature(fn,image):return features.read(fn,image) if features is not None else fn(image)
@@ -56,7 +56,7 @@ def read_observation(now,rect,capture,ocr,profiles,recording=False,read_names=Fa
         shot=capture(group)
         def local(box):
             a,b,c,e=box;return shot.crop(tuple(round(v) for v in (a-group[0],b-group[1],c-group[0],e-group[1])))
-        states=[feature(classify_state,local(core_box(c))) for c in centers]
+        states=[feature(state_reader or classify_state,local(core_box(c))) for c in centers]
         choices.append((sum(s is not None for s,c in states),sum(c for s,c in states if s is not None),centers,states,p,shot,group))
         if not recording and choices[-1][0]>=3:
             obj,_,_=hud_objectives(local,x,y,d,with_role=True,features=features,read_digit=False,
@@ -81,7 +81,7 @@ def read_observation(now,rect,capture,ocr,profiles,recording=False,read_names=Fa
         # objective evidence. A skipped group must not invalidate a live HUD.
         if not recording or count<3 or role is None:groups.add("objectives")
         if "objectives" in groups:
-            obj,fast_digit,detected_role=hud_objectives(local,x,y,d,with_role=True,features=features,
+            obj,fast_digit,detected_role=hud_objectives(local,x,y,d,with_role=True,features=features,role_hint=role,
                 alternate_crop=lambda box:fractional_crop(shot,tuple(v-group[i%2] for i,v in enumerate(box))))
             conflict=bool(recording and role and detected_role and detected_role!=role)
             pending_key=("role_pending",profile)
@@ -285,7 +285,17 @@ class TimelineController:
         self.ocr=None;self.ocr_key=None;self.error="";self.last_names=0.;self.cooldown=0.
         self.last_observation=None;self.last_observation_at=0.;self.last_objectives=None;self.latest_session_id=None;self.diagnostic={};self.scan_count=0;self.revision=0
         self.ocr_cache=OrderedDict();self.performance=deque(maxlen=120);self.idle_misses=0;self.features=ExactFeatures();self.hud_schedule=HudSchedule()
-        self.last_game=None;self.session_window=None;self.window_alive=lambda hwnd:True;self.last_end_scan=0.;self.last_banner=0.;self.reserved=None;self.reserved_at=0.;self.active_profile=None;self.chase_history={};self.last_score_scan=0.;self.last_counter_scan=0.
+        self.last_game=None;self.session_window=None;self.window_alive=lambda hwnd:True;self.last_end_scan=0.;self.last_banner=0.;self.reserved=None;self.reserved_at=0.;self.active_profile=None;self.chase_history={};self.last_score_scan=0.;self.last_counter_scan=0.;self.state_reader=None
+
+    def timer_release(self,game,profile,slot,kind,at,seen,state,confidence):
+        # Both controllers run this callback on the Tk thread. Never join
+        # timer evidence from a different window, layout, or finished match.
+        if (self.closed or self.paused or not self.enabled() or self.blocked()
+                or not self.accepts_phase(self.phase()) or game!=self.last_game
+                or profile!=self.active_profile or not 0<=time.monotonic()-seen<=2.5):
+            return
+        if self.recorder.record_timer_release(slot,kind,at,seen,state,confidence):
+            self.flush(self.recorder)
 
     def flush(self,recorder):
         self.store.flush(recorder)
@@ -414,7 +424,7 @@ class TimelineController:
             schedule=self.hud_schedule;groups=schedule.due(now,recording)
             # HUD states, objectives and chase are always evaluated without OCR.
             # Text uses the same captured image but runs in an independent worker.
-            observation,profile,diagnostic=read_observation(now,rect,frame.capture,None,profiles,recording,False,False,False,False,False,self.chase_history,features,groups)
+            observation,profile,diagnostic=read_observation(now,rect,frame.capture,None,profiles,recording,False,False,False,False,False,self.chase_history,features,groups,state_reader=self.state_reader)
             observation=replace(observation,now=frame.captured_at or now)
             foreground_check()
             schedule.mark(now,observation.sampled or groups)

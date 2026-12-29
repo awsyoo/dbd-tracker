@@ -121,7 +121,7 @@ class Recorder:
         self.gen=None; self.gen_pending=None; self.gap=False
         self.names={}; self.name_pending={}; self.score_visible={}; self.events=[]; self.status="idle"
         self.started_at=None; self.slot_seen=[None]*4;self.state_seen=[None]*4;self.state_unknown=[False]*4
-        self.bot_seen=set();self.bot_pending=set()
+        self.bot_seen=set();self.bot_pending=set();self.last_release={}
         self.flags={};self.flag_pending={};self.flag_seen={};self.chase_started={};self.endgame_seen=set();self.activities=[None]*4;self.activity_pending={};self.activity_started={};self.activity_seen={};self.terminal={};self.hook_counts=[0]*4;self.hook_pending={};self.hatch_pending=None;self.hatch_visible=False
 
     def ms(self,now):
@@ -196,7 +196,7 @@ class Recorder:
             self.activities[slot]=None if state=="downed" and current is None else "idle"
             self.activity_pending.pop(slot,None);self.activity_seen.pop(slot,None)
 
-    def commit_state(self,slot,candidate,confidence,sequence=False):
+    def commit_state(self,slot,candidate,confidence,sequence=False,source="hud"):
         state,at=candidate.state,candidate.at
         old=self.stable[slot]
         # A direct jump from the ground to a hook has an unobserved carrying
@@ -219,12 +219,41 @@ class Recorder:
         if approximate:payload["approximate"]=True
         if sequence:payload["sequence_confirmed"]=True
         if missing:payload["missing_intermediate"]=True
-        if state!="free" or old is not None:self.emit(kind,"state",at,slot,confidence=confidence,payload=payload)
+        duplicate=False
+        if kind in ("unhook","recovered"):
+            duplicate=self.release_duplicate(slot,kind,at)
+            if not duplicate:self.last_release[slot]=(kind,at)
+        elif state in ("hooked","downed") and old!=state:
+            self.last_release.pop(slot,None)
+        if (state!="free" or old is not None) and not duplicate:self.emit(kind,"state",at,slot,confidence=confidence,payload=payload,source=source)
         if state in STATE_INTERVALS:self.intervals[slot]=(state,at,confidence,old is not None,approximate)
+
+    def release_duplicate(self,slot,kind,at):
+        previous=self.last_release.get(slot)
+        return bool(previous and previous[0]==kind and abs(at-previous[1])<=4)
+
+    def record_timer_release(self,slot,kind,at,seen,state,confidence):
+        """A confirmed visual timer transition, independent of OCR and HUD gaps."""
+        kind={"unhook":"unhook","revive":"recovered"}.get(kind)
+        if (not kind or self.status!="recording" or not self.id or slot not in range(4)
+                or slot in self.terminal or state not in ("free","injured")
+                or not self.started<=at<=seen or seen-at>4 or self.release_duplicate(slot,kind,at)):
+            return False
+        prior="hooked" if kind=="unhook" else "downed"
+        if self.stable[slot]==prior and (self.state_seen[slot] or 0)<=at:
+            self.commit_state(slot,StateCandidate(state,at,confidence),confidence,source="hook_timer")
+            self.pending[slot]=None;self.slot_seen[slot]=seen;self.state_unknown[slot]=False
+        else:
+            # The journal may have missed the hook or already reacquired the
+            # portrait. Retain the observed release without inventing a hook.
+            self.emit(kind,"state",at,slot,confidence=confidence,source="hook_timer",payload={"previous":prior})
+            self.last_release[slot]=(kind,at)
+        return True
 
     def observe_state(self,o,slot,state):
         if slot in self.terminal:return
         now=o.now;last=self.slot_seen[slot]
+        if last is not None and now<last:return
         known=state in SURVIVOR_STATES
         if last is not None and (now-last>STATE_TIMEOUT or (not known and now-last>=STATE_TIMEOUT)):
             self.expire_slot(slot)

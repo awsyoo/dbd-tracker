@@ -213,6 +213,22 @@ def classify_observation(observation,refs,baseline=()):
         return "free",max(.72,scores["free"])
     return None,max(scores.values())
 
+def merged_hud_references(local=None):
+    from dbd_tracker.timeline_hud import references
+    stock=builtin_references();extra=references();local=local or {}
+    return {name:np.asarray([*local.get(name,()),*stock.get(name,()),*extra.get(name,())],dtype=np.float32) for name in STATES}
+
+def classify_live_icon(observation,refs,baseline=()):
+    name,confidence=classify_observation(observation,refs,baseline)
+    if isinstance(observation,HudObservation) and observation.state_hint:
+        hint,certainty=observation.state_hint
+        if hint is not None and ((name is None and certainty>=.77) or
+                (name=="free" and hint=="injured" and certainty>=.82) or
+                (hint in ("hooked","sacrificed") and name in ("hooked","sacrificed") and certainty>=.77)):
+            return hint,certainty
+    return name,confidence
+
+
 @dataclass
 class TimerSettings:
     ds:bool=False
@@ -392,6 +408,7 @@ class TimerController:
         self.preview_slot=None;self.preview_until=0.;self.preview_hook=False;self.calibrating=False
         self.status="waiting" if self.settings.enabled else "disabled"
         self.last_states={role:[None]*4 for role in ROLES}
+        self.on_release=lambda *args:None
         self._reference_cache=None;self.hud_misses=0;self.hud_last_seen=None;self.last_sample_at=None;self.features=ExactFeatures()
 
     def save(self,reset=False):
@@ -478,40 +495,26 @@ class TimerController:
 
     def _observe(self,result,now):
         if self._reference_cache is None:
-            # Reuse the timeline's numerical HUD references even when timeline recording is off.
-            from dbd_tracker.timeline_hud import references as timeline_references
-            refs={};preset=builtin_references()
-            extra=timeline_references()
-            for name in STATES:
-                local=self.settings.references.get(name,())
-                stock=preset.get(name)
-                rows=[np.asarray(v,dtype=np.float32) for v in local]
-                if stock is not None:rows.extend(stock)
-                rows.extend(extra.get(name,()))
-                refs[name]=np.asarray(rows,dtype=np.float32)
-            self._reference_cache=refs
+            self._reference_cache=merged_hud_references(self.settings.references)
         refs=self._reference_cache
-        choices=[]
+        choices=[];releases=[]
         for role,vecs in result.items():
             slots=self.slots[role];score=0.
             bars=[v[1] if isinstance(v,tuple) and len(v)==2 else None for v in vecs]
             vecs=[v[0] if isinstance(v,tuple) and len(v)==2 else v for v in vecs]
             classified=[]
             for slot,observation in zip(slots,vecs):
-                name,confidence=classify_observation(observation,refs,slot.baseline)
-                if isinstance(observation,HudObservation) and observation.state_hint:
-                    hint,certainty=observation.state_hint
-                    if hint is not None and ((name is None and certainty>=.77) or
-                            (name=="free" and hint=="injured" and certainty>=.82)):
-                        name,confidence=hint,certainty
+                name,confidence=classify_live_icon(observation,refs,slot.baseline)
                 classified.append((name,confidence))
             coherent=sum(name is not None for name,_ in classified)>=2
             for i,(slot,observation,(name,confidence)) in enumerate(zip(slots,vecs,classified)):
                 self.last_states[role][i]=name
                 vec=observation.vector if isinstance(observation,HudObservation) else observation
-                slot.observe(name if coherent else None,now,self.settings.delay,vec,
+                released=slot.observe(name if coherent else None,now,self.settings.delay,vec,
                              revive_endurance=self.settings.endurance and self.settings.revive_endurance,
                              strong=isinstance(observation,HudObservation) and observation.state_hint is not None and confidence>=.90 and observation.state_hint[0]==name)
+                if released:
+                    releases.append((role,i,slot.end_source,slot.pending_since,name,confidence))
                 if self.settings.hook_stage and coherent and name=="hooked" and slot.stable=="hooked":
                     slot.hook_clock.observe(bars[i],now)
                 else:slot.hook_clock.reset()
@@ -530,6 +533,9 @@ class TimerController:
                     self.active=choices[0][1]
         if self.active is None and self.settings.profile_mode in result:
             self.active=self.settings.profile_mode
+        for role,i,kind,at,name,confidence in releases:
+            if role==self.active and self.last_game is not None and role in self.settings.profiles:
+                self.on_release(self.last_game,self.settings.profiles[role],i,kind,at,now,name,confidence)
         # A stray portrait-like patch on a menu is not evidence of a HUD.
         # Only a coherent layout renews the lease; one missing frame is harmless.
         roles=(self.active,) if self.active in result else result

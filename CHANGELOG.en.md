@@ -2,6 +2,11 @@
 
 Recent releases and future changes. The complete historical record is available in the [Russian changelog](CHANGELOG.md). New releases require matching version sections in both files.
 
+## 0.10.4
+
+- The live journal displays gameplay events and current states only; technical details remain in the copied diagnostics. Confirmed timer releases are recorded without duplicate events.
+- Shared visual HUD classification and an additional digit check for a faint generator icon on an established HUD layout.
+
 ## 0.10.3
 
 - Fast HUD processing is independent of OCR. Injuries, carrying, hooks, chases, activities and visual objectives no longer wait for text. One background text worker processes fresh samples without a screenshot backlog.
