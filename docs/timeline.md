@@ -244,3 +244,23 @@ incompatible chase or survivor activity at the same boundary when their
 observations are still fresh; otherwise the interval ends at its last reading
 and is marked incomplete. No new captures or database schema changes are
 required. The existing database is not rewritten.
+
+
+### Cross-checking observations (0.10.8)
+
+The recorder rejects duplicate and out-of-order HUD frames. Weak state matches
+need extra independent observations; a single terminal flash cannot finish an
+active match. The final strong sacrifice may be recorded immediately only if
+the other three outcomes were independently confirmed beforehand and the
+survivor was confirmed hooked. A single observed pickup supported by a downed
+state or a subsequent hook can still be retained. Missing intermediate phases
+are marked approximate, not fabricated.
+
+Chase and activity evidence must agree with a visible, compatible survivor
+state. A confirmed deep-wound bar overrides a healthy portrait; a delayed
+timer cannot contradict a more recent incapacitating state. Generator progress
+cannot increase within the same match, even after a HUD gap. A lower confirmed
+counter after reacquisition establishes the number of completed generators,
+but not their exact completion times. Contradictory digit/powered-gate evidence
+does not confirm either transition. These are conservative visual checks, not
+game-server events; unusual mechanics and occlusion can still cause omissions.

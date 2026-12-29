@@ -189,7 +189,7 @@ class TimelineTests(unittest.TestCase):
         for t in (13,14):self.sample(r,t,activities=("repair","idle","idle","idle"))
         self.sample(r,15,activities=(None,"idle","idle","idle"))
         for t in (16,17):self.sample(r,t,activities=("repair","idle","idle","idle"))
-        for t in (18,19):self.sample(r,t,activities=("self_heal","idle","idle","idle"))
+        for t in (18,19):self.sample(r,t,states=("injured","free","free","free"),activities=("self_heal","idle","idle","idle"))
         for t in (20,21,22,23):
             self.sample(r,t,states=("free","hooked","free","free"),hook_counts=(None,2,None,None))
         kinds=[e.type for e in r.events]

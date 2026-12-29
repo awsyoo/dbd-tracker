@@ -2,6 +2,13 @@
 
 Recent releases and future changes. The complete historical record is available in the [Russian changelog](CHANGELOG.md). New releases require matching version sections in both files.
 
+## 0.10.8
+
+- Validate survivor state sequences and reject isolated hook, carry and terminal-status flashes. Weak matches require additional independent frames.
+- Duplicate or stale frames cannot confirm events; delayed timers cannot override a newer hook.
+- Check activity and chase evidence against survivor state; a visible deep wound cannot coexist with a healthy portrait.
+- Generator count cannot increase after HUD loss; changes during gaps are marked with approximate timing.
+
 ## 0.10.7
 
 - Reduce memory usage with shared read-only frames and small text crops instead of retaining whole screenshots.

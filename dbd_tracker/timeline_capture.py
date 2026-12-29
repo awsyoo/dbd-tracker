@@ -586,14 +586,14 @@ class TimelineController:
                 elif kind=="counter" and o.valid and age<=3 and o.now>self.last_shape_counter:
                     n=o.generators
                     pending=self.ocr_counter_pending
-                    if n is not None:
+                    if r.accepts_counter(n):
                         # Text jobs are sparse; two independent readings may be
                         # separated by several fast shape samples with no digit.
                         # Never override a newer shape reading or a matched exit.
                         if pending and pending[0]==epoch and pending[1] is r and pending[2]==n and 0<o.now-pending[3]<=8:
                             r.confirm_counter(n,pending[3]);self.ocr_counter_pending=None
                         else:self.ocr_counter_pending=(epoch,r,n,o.now)
-                        if self.last_objectives is not None and self.last_objectives["generators"] is None:
+                        if r.gen==n and self.last_objectives is not None and self.last_objectives["generators"] is None:
                             self.last_objectives.update(generators=n,source="ocr")
                     else:self.ocr_counter_pending=None
                 if r.events:self.flush(r)

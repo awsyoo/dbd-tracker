@@ -1,6 +1,6 @@
 """Local observation-only match timeline. No game process or memory access."""
 from contextlib import closing
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 import json
 import re
@@ -100,11 +100,18 @@ MEND_CONFIRM_SECONDS=2.
 STATE_BRIDGES={
     "downed": (frozenset(("free","injured")),frozenset(("carried","hooked"))),
     "carried": (frozenset(("free","injured","downed")),frozenset(("hooked","injured","free","downed"))),
-    "hooked": (frozenset(("carried","downed","free","injured")),frozenset(("injured","free","sacrificed"))),
-    "injured": (frozenset(("hooked","carried","downed")),frozenset(("downed","free"))),
+    "hooked": (frozenset(("carried","downed")),frozenset(("injured","free","sacrificed"))),
+    "injured": (frozenset(("hooked","carried","downed")),frozenset(("downed",))),
 }
 BLOCKED_ACTION_STATES=frozenset(("carried","hooked"))|TERMINAL_STATES
 BLOCKED_CHASE_STATES=BLOCKED_ACTION_STATES|{"downed"}
+MOBILE_STATES=frozenset(("free","injured"))
+# Retain plausible skipped transitions, but do not label them as continuous.
+SKIPPED_STATES=frozenset((("downed","hooked"),("hooked","downed"),("hooked","carried"),
+    ("free","hooked"),("injured","hooked"),("free","sacrificed"),("injured","sacrificed"),
+    ("downed","sacrificed"),("carried","sacrificed"),("hooked","escaped"),("carried","escaped")))
+WEAK_STATE_CONFIDENCE=.80
+WEAK_STATE_CONFIRM_SECONDS=.35
 
 @dataclass(frozen=True)
 class StateCandidate:
@@ -113,6 +120,8 @@ class StateCandidate:
     confidence: float
     approximate: bool=False
     bridge: "StateCandidate | None"=None
+    hits: int=1
+    last_at: float | None=None
 
 class Recorder:
     """Confirm coherent observations with shared boundaries, never invent unseen stages."""
@@ -120,9 +129,9 @@ class Recorder:
         self.id=None; self.started=0.; self.last=0.; self.partial=True
         self.start_candidate=None; self.intro=None; self.awaiting_hud=False; self.ended_at=None; self.end_hits=0; self.end_seen=None
         self.stable=[None]*4; self.pending=[None]*4; self.intervals={}
-        self.gen=None; self.gen_pending=None; self.gap=False
+        self.gen=None; self.gen_pending=None; self.gen_floor=None; self.gap=False
         self.names={}; self.name_pending={}; self.score_visible={}; self.events=[]; self.status="idle"
-        self.started_at=None; self.slot_seen=[None]*4;self.state_seen=[None]*4;self.state_unknown=[False]*4
+        self.started_at=None; self.last_frame=None; self.slot_seen=[None]*4;self.state_seen=[None]*4;self.state_since=[None]*4;self.state_unknown=[False]*4
         self.bot_seen=set();self.bot_pending=set();self.last_release={}
         self.flags={};self.flag_pending={};self.flag_seen={};self.chase_started={};self.endgame_seen=set();self.activities=[None]*4;self.activity_pending={};self.activity_started={};self.activity_seen={};self.terminal={};self.hook_counts=[0]*4;self.hook_pending={};self.hatch_pending=None;self.hatch_visible=False
 
@@ -168,7 +177,7 @@ class Recorder:
         self.activity_pending.pop(slot,None);self.activity_seen.pop(slot,None)
         self.hook_pending.pop(slot,None);self.activities[slot]=None
         self.stable[slot]=self.terminal.get(slot);self.pending[slot]=None
-        self.slot_seen[slot]=None;self.state_seen[slot]=None;self.state_unknown[slot]=False
+        self.slot_seen[slot]=None;self.state_seen[slot]=None;self.state_since[slot]=None;self.state_unknown[slot]=False
         self.partial=True
 
     def stop_incompatible_actions(self,slot,state,at):
@@ -187,7 +196,7 @@ class Recorder:
             deep=("deep_wound",slot)
             self.flags.pop(deep,None);self.flag_pending.pop(deep,None);self.flag_seen.pop(deep,None)
         current=self.activities[slot]
-        if state in BLOCKED_ACTION_STATES or (state=="downed" and current!="recover_dying") or (state!="downed" and current=="recover_dying"):
+        if state in BLOCKED_ACTION_STATES or (state=="downed" and current!="recover_dying") or (state!="downed" and current=="recover_dying") or (state=="free" and current in ("self_heal","mend_self")):
             if slot in self.activity_started:
                 kind,start,_=self.activity_started[slot]
                 end=max(start,at)
@@ -204,11 +213,11 @@ class Recorder:
         old=self.stable[slot]
         # A direct jump from the ground to a hook has an unobserved carrying
         # stage. Keep a common visual boundary, but do not claim its duration.
-        missing=(old=="downed" and state=="hooked") or (old=="hooked" and state in ("downed","carried"))
+        missing=(old,state) in SKIPPED_STATES
         approximate=candidate.approximate or sequence or missing
         self.close_interval(slot,at,complete=not missing,approximate=approximate,missing_intermediate=missing)
         if missing:self.partial=True
-        self.stable[slot]=state;self.state_seen[slot]=at
+        self.stable[slot]=state;self.state_seen[slot]=at;self.state_since[slot]=at
         self.hook_pending.pop(slot,None)
         self.stop_incompatible_actions(slot,state,at)
         if state=="free":
@@ -247,7 +256,15 @@ class Recorder:
                 or not self.started<=at<=seen or seen-at>4 or self.release_duplicate(slot,kind,at)):
             return False
         prior="hooked" if kind=="unhook" else "downed"
-        if self.stable[slot]==prior and (self.state_seen[slot] or 0)<=at:
+        # The release may have spent time in another worker. It must not
+        # cross a newer incapacitating transition or contradict a later
+        # positive observation of the same hook/downed state.
+        since=self.state_since[slot]
+        if self.stable[slot] in BLOCKED_CHASE_STATES and (
+                (since is not None and since>at) or
+                ((self.state_seen[slot] or 0)>at)):
+            return False
+        if self.stable[slot]==prior:
             self.commit_state(slot,StateCandidate(state,at,confidence),confidence,source="hook_timer")
             self.pending[slot]=None;self.slot_seen[slot]=seen;self.state_unknown[slot]=False
         else:
@@ -257,17 +274,22 @@ class Recorder:
             self.last_release[slot]=(kind,at)
         return True
 
-    def observe_state(self,o,slot,state):
+    def observe_state(self,o,slot,state,confirmed_terminal_count=0):
         if slot in self.terminal:return
         now=o.now;last=self.slot_seen[slot]
-        if last is not None and now<last:return
-        known=state in SURVIVOR_STATES
+        # Duplicate snapshots cannot provide independent confirmation.
+        if last is not None and now<=last:return
+        confidence=o.confidence[slot]
+        # A zero confidence is the legacy "not supplied" value used by
+        # callers with already classified states. Real weak matches are not
+        # allowed to replace a confirmed state or keep it alive.
+        known=state in SURVIVOR_STATES and (confidence==0 or confidence>=.65)
         if last is not None and (now-last>STATE_TIMEOUT or (not known and now-last>=STATE_TIMEOUT)):
             self.expire_slot(slot)
         if not known:
             # A brief missed glyph does not erase positive evidence immediately.
             self.state_unknown[slot]=True
-            if self.stable[slot]=="injured" and self.pending[slot] and self.pending[slot].state=="free":
+            if self.pending[slot] and (self.pending[slot].state in TERMINAL_STATES or (self.stable[slot]=="injured" and self.pending[slot].state=="free")):
                 self.pending[slot]=None
             return
         self.slot_seen[slot]=now
@@ -275,9 +297,8 @@ class Recorder:
         if state==old:
             self.pending[slot]=None;self.state_seen[slot]=now;self.state_unknown[slot]=False
             return
-        confidence=o.confidence[slot]
         candidate=self.pending[slot]
-        if candidate is not None and now-candidate.at>STATE_TIMEOUT:candidate=None
+        if candidate is not None and now-(candidate.last_at if candidate.last_at is not None else candidate.at)>STATE_TIMEOUT:candidate=None
         if candidate is None or candidate.state!=state:
             bridge=None
             if candidate is not None and old is not None and candidate.confidence>=.90 and confidence>=.85:
@@ -286,13 +307,28 @@ class Recorder:
                 # At most two single-frame stages may be retained; the whole
                 # chain must span a short window. Never recursively extend it.
                 bounded=candidate.bridge is None or (candidate.bridge.bridge is None and now-candidate.bridge.at<=STATE_TIMEOUT)
-                if preceding in before and state in after and now-candidate.at<=STATE_TIMEOUT and bounded:
+                # A single carry flash between mobile portraits is not
+                # enough to assert a pickup/release. A preceding downed
+                # state or an ensuing hook independently supports it.
+                plausible=not (candidate.state=="carried" and preceding in MOBILE_STATES and state!="hooked")
+                if preceding in before and state in after and now-candidate.at<=STATE_TIMEOUT and bounded and plausible:
                     bridge=candidate
-            candidate=StateCandidate(state,now,confidence,self.state_unknown[slot],bridge)
-            terminal_now=state in TERMINAL_STATES and old is not None and confidence>=.94 and sum(v in TERMINAL_STATES for v in o.states)>=3
-            if not terminal_now:
-                self.pending[slot]=candidate
-                return
+            candidate=StateCandidate(state,now,confidence,self.state_unknown[slot],bridge,last_at=now)
+            # Only the final, strongly identified sacrifice can be accepted
+            # from one frame: the other three outcomes must already be
+            # confirmed, not just guessed from this same image.
+            terminal_now=(state=="sacrificed" and old=="hooked" and confidence>=.94
+                          and confirmed_terminal_count==3 and all(o.states[i]==v for i,v in self.terminal.items()))
+            self.pending[slot]=candidate
+            if not terminal_now:return
+        else:
+            # Each candidate retains its earliest time and weakest evidence.
+            candidate=replace(candidate,hits=candidate.hits+1,last_at=now,
+                              confidence=min(candidate.confidence,confidence))
+            self.pending[slot]=candidate
+        threshold=.90 if state in TERMINAL_STATES else WEAK_STATE_CONFIDENCE
+        if 0<candidate.confidence<threshold and (
+                candidate.hits<3 or now-candidate.at<WEAK_STATE_CONFIRM_SECONDS):return
         # Healing only after continuous healthy evidence, regardless of
         # capture FPS. Backdate to the first agreeing frame. Injuries and
         # hook transitions remain fast.
@@ -318,6 +354,10 @@ class Recorder:
         for slot,value in enumerate(o.deep_wounds):
             key=("deep_wound",slot);old=self.flags.get(key)
             if self.stable[slot] in BLOCKED_CHASE_STATES:continue
+            if (self.slot_seen[slot] is not None and o.now<self.slot_seen[slot]) or 0<o.confidence[slot]<.65:
+                self.flag_pending.pop(key,None);continue
+            if value is True and o.states[slot]!="injured":
+                self.flag_pending.pop(key,None);continue
             if value is None or o.states[slot] not in ("free","injured"):
                 self.flag_pending.pop(key,None)
                 continue
@@ -333,7 +373,7 @@ class Recorder:
             count=prev[2]+1 if prev and prev[0]==value and 0<=o.now-prev[3]<=STATE_TIMEOUT else 1
             at=prev[1] if count>1 else o.now
             self.flag_pending[key]=(value,at,count,o.now)
-            if count<2 or (value is False and old is True and (count<3 or o.now-at<MEND_CONFIRM_SECONDS)):continue
+            if count<2 or (value is True and self.stable[slot]!="injured") or (value is False and old is True and (count<3 or o.now-at<MEND_CONFIRM_SECONDS)):continue
             self.flags[key]=value;self.flag_pending.pop(key,None)
             if value or old is True:
                 self.emit("deep_wound" if value else "deep_wound_end","state",at,slot,confidence=.85,payload={"initial":old is None})
@@ -346,6 +386,13 @@ class Recorder:
                 key=(kind,slot);old=self.flags.get(key)
                 if self.stable[slot] in BLOCKED_CHASE_STATES:
                     continue
+                if not self.mobile_evidence(o,slot):
+                    # Keep an already running interval until the confirmed
+                    # state boundary, but never start/end it on a conflicting
+                    # or missing portrait.
+                    self.flag_pending.pop(key,None)
+                    if o.states[slot] is not None:continue
+                    value=None
                 if value is None:
                     self.flag_pending.pop(key,None)
                     last=self.flag_seen.get(key)
@@ -390,12 +437,29 @@ class Recorder:
             self.emit(kind+"_interval","state",at,slot,duration_ms=max(0,self.ms(now)-self.ms(at)),
                       confidence=.80,payload={"complete":complete and known})
 
+    def mobile_evidence(self,o,slot):
+        if (self.stable[slot] not in MOBILE_STATES or o.states[slot] not in MOBILE_STATES
+                or 0<o.confidence[slot]<.65
+                or (self.slot_seen[slot] is not None and o.now<self.slot_seen[slot])):
+            return False
+        pending=self.pending[slot]
+        return not (pending and pending.bridge and pending.bridge.state in BLOCKED_CHASE_STATES)
+
     def survivor_observe(self,o):
         for slot,value in enumerate(o.activities if o.sampled_group("activity") else ()):
             state=self.stable[slot]
-            if state in BLOCKED_ACTION_STATES:continue
+            if state in BLOCKED_CHASE_STATES:continue
+            if not self.mobile_evidence(o,slot):
+                self.activity_pending.pop(slot,None)
+                if o.states[slot] is not None:continue
+                value=None
             if value=="recover_dying":value="idle"
-            if state=="downed" and value not in ("idle",None):continue
+            if value in ("self_heal","mend_self") and o.states[slot]!="injured":
+                # A healthy survivor cannot heal/mend themselves. A
+                # lingering icon is not evidence of a new treatment.
+                self.activity_pending.pop(slot,None);continue
+            if value=="repair" and (self.gen_floor==0 or "gate_open" in self.endgame_seen):
+                value="idle"
             if value not in ("repair","self_heal","heal_other","mend_self","bless_totem","cleanse_totem","killer_interaction","open_exit","invocation","open_chest","idle"):
                 self.activity_pending.pop(slot,None)
                 last=self.activity_seen.get(slot)
@@ -417,7 +481,7 @@ class Recorder:
                 self.emit(value+"_start","state",prev[1],slot,confidence=.80,payload={"initial":old is None})
                 self.activity_started[slot]=(value,prev[1],old is not None)
         for slot,value in enumerate(o.hook_counts if o.sampled_group("hooks") else ()):
-            if self.stable[slot]!="hooked" or value not in (1,2) or value<=self.hook_counts[slot]:
+            if self.stable[slot]!="hooked" or o.states[slot]!="hooked" or value not in (1,2) or value<=self.hook_counts[slot]:
                 self.hook_pending.pop(slot,None);continue
             prev=self.hook_pending.get(slot)
             if not prev or prev[0]!=value or not 0<=o.now-prev[1]<=STATE_TIMEOUT:
@@ -446,6 +510,7 @@ class Recorder:
         self.partial=True;self.gap=True
         for slot in range(4):self.expire_slot(slot)
         self.emit("gap","match",self.last,payload={"reason":"HUD unavailable"})
+        if self.gen is not None:self.gen_floor=self.gen
         self.gen=None;self.gen_pending=None;self.score_visible={};self.bot_pending.clear()
         for slot in list(self.chase_started):self.close_chase(slot,self.last,False)
         for slot in list(self.activity_started):self.close_activity(slot,self.last,False)
@@ -477,23 +542,33 @@ class Recorder:
                 self.bot_seen.add(slot)
             self.bot_pending=visible if slots is None else (self.bot_pending-slots)|visible
 
+    def accepts_counter(self,n):
+        # A HUD gap resets the display, not the progress of the match.
+        limit=self.gen if self.gen is not None else self.gen_floor
+        return isinstance(n,int) and not isinstance(n,bool) and 0<=n<=5 and (limit is None or n<=limit)
+
     def confirm_counter(self,n,at):
-        if self.gen is not None and n<self.gen:
-            self.emit("generator","global",at,payload={"remaining":n,"count":self.gen-n},source="counter",confidence=.85)
-            if n==0:self.emit("generators_complete","global",at,source="counter",confidence=.85)
+        if not self.accepts_counter(n):return False
+        previous=self.gen if self.gen is not None else self.gen_floor
+        if previous is not None and n<previous:
+            uncertain={"approximate":True,"after_gap":True} if self.gen is None else {}
+            self.emit("generator","global",at,payload={"remaining":n,"count":previous-n,**uncertain},source="counter",confidence=.85)
+            if n==0:self.emit("generators_complete","global",at,source="counter",confidence=.85,payload=uncertain)
         if self.gen is None or n<self.gen:self.gen=n
+        self.gen_floor=self.gen
+        return True
 
     def observe_counter(self,o):
         n=0 if o.exit_ready is True and o.hatch_open is not True and "hatch_open" not in self.endgame_seen and o.collapse is False else o.generators
         if not o.sampled_group("objectives"):pass
-        elif isinstance(n,int) and 0<=n<=5:
+        elif self.accepts_counter(n):
             if n==self.gen:self.gen_pending=None
             elif self.gen_pending and self.gen_pending[0]==n and o.now-self.gen_pending[1]<=3:
                 _,at=self.gen_pending
                 self.confirm_counter(n,at)
                 self.gen_pending=None
             else:self.gen_pending=(n,o.now)
-        elif self.gen_pending and o.now-self.gen_pending[1]>3:self.gen_pending=None
+        elif n is not None or (self.gen_pending and o.now-self.gen_pending[1]>3):self.gen_pending=None
 
     def observe_scores(self,o):
         if o.scores is not None:
@@ -515,8 +590,11 @@ class Recorder:
 
     def observe(self,o):
         if self.status in ("finished","interrupted"):return
-        if o.intro:self.intro=(o.intro,o.now)
+        if self.last_frame is not None and o.now<self.last_frame:return
         if o.end is True:
+            # Async text can arrive for the same snapshot as the fast HUD.
+            # It is independent evidence, but repeated reads of it are not.
+            if self.end_seen is not None and o.now<=self.end_seen:return
             if self.end_seen is None or o.now-self.end_seen>6:self.end_hits=0
             self.end_hits+=1;self.end_seen=o.now
             if self.end_hits>=2:self.finish(o.now,True)
@@ -525,6 +603,9 @@ class Recorder:
         # can be separated by several unsampled HUD frames.
         if o.end is False or (self.end_seen is not None and o.now-self.end_seen>6):
             self.end_hits=0;self.end_seen=None
+        if self.last_frame is not None and o.now==self.last_frame:return
+        self.last_frame=o.now
+        if o.intro:self.intro=(o.intro,o.now)
         if not o.valid:
             self.start_candidate=None
             if self.id and not self.awaiting_hud and o.now-self.last>=3:self.lose(o.now)
@@ -540,8 +621,22 @@ class Recorder:
         if self.gap:
             self.emit("resume","match",o.now);self.gap=False
         self.last=o.now
+        if o.sampled_group("activity") and any(s=="free" and w is True for s,w in zip(o.states,o.deep_wounds)):
+            # A visible deep-wound progress bar is incompatible with a
+            # healthy portrait. Keep both observations internally coherent.
+            o=replace(o,states=tuple("injured" if s=="free" and w is True else s
+                                     for s,w in zip(o.states,o.deep_wounds)),
+                      confidence=tuple(max(.90,c) if s=="free" and w is True else c
+                                       for s,w,c in zip(o.states,o.deep_wounds,o.confidence)))
+        if (o.sampled_group("objectives") and o.exit_ready is True and o.collapse is False
+                and o.hatch_open is not True and isinstance(o.generators,int) and o.generators>0):
+            # A positive digit and normal powered exits contradict each
+            # other. Neither may establish a generator or exit transition.
+            o=replace(o,generators=None,exit_ready=None)
+            self.gen_pending=None
         self.observe_names(o)
-        for i,state in enumerate(o.states):self.observe_state(o,i,state)
+        confirmed_terminal_count=len(self.terminal)
+        for i,state in enumerate(o.states):self.observe_state(o,i,state,confirmed_terminal_count)
         self.flags_observe(o)
         self.survivor_observe(o)
         self.observe_counter(o)

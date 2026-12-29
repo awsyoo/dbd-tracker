@@ -147,6 +147,109 @@ class StateTransitions(unittest.TestCase):
         self.assertEqual(len(self.events("repair_start")),1)
         self.assertEqual(len(self.events("chase_start")),1)
 
+    def test_single_hook_flash_between_mobile_states_is_not_a_real_hook(self):
+        self.sample(1,"hooked")
+        self.two(1.2,"injured")
+        self.assertFalse(self.events("hooked"));self.assertFalse(self.events("unhook"))
+        self.assertEqual(len(self.events("injured")),1)
+
+    def test_single_carry_flash_without_ground_or_hook_is_not_release(self):
+        self.sample(1,"carried");self.two(1.2,"injured")
+        self.assertFalse(self.events("carried"));self.assertFalse(self.events("released"))
+        self.assertEqual(self.r.stable[0],"injured")
+
+    def test_direct_hook_marks_unseen_intermediate_without_inventing_pickup(self):
+        self.two(1,"hooked")
+        self.assertTrue(self.events("hooked")[0].payload["missing_intermediate"])
+        self.assertFalse(self.events("carried"));self.assertFalse(self.events("downed"))
+
+    def test_duplicate_and_out_of_order_frames_cannot_confirm_states_or_flags(self):
+        self.sample(1,"injured",chases=(True,False,False,False))
+        self.sample(1,"injured",chases=(True,False,False,False))
+        self.sample(.9,"injured",chases=(True,False,False,False))
+        self.assertEqual(self.r.stable[0],"free")
+        self.assertFalse(self.events("chase_start"))
+        self.sample(1.2,"injured",chases=(True,False,False,False))
+        self.assertEqual(self.r.stable[0],"injured")
+        self.assertEqual(len(self.events("chase_start")),1)
+
+    def test_weak_state_requires_three_independent_observations(self):
+        self.sample(1,"hooked",.77);self.sample(1.1,"hooked",.77)
+        self.assertEqual(self.r.stable[0],"free")
+        self.sample(1.4,"hooked",.77)
+        self.assertEqual(self.r.stable[0],"hooked")
+        self.assertEqual(self.events("hooked")[0].timestamp_ms,1000)
+
+    def test_mass_terminal_flash_does_not_end_match_and_can_recover(self):
+        self.r.observe(Observation(1,True,("escaped",)*4,confidence=(.99,)*4))
+        self.assertEqual(self.r.status,"recording");self.assertFalse(self.r.terminal)
+        self.two(1.2,"free")
+        self.assertFalse(self.events("escaped"))
+
+    def test_terminal_candidate_cannot_span_missing_portrait(self):
+        self.sample(1,"escaped");self.sample(1.2,None);self.sample(1.4,"escaped")
+        self.assertEqual(self.r.stable[0],"free")
+        self.sample(1.6,"escaped")
+        self.assertEqual(self.r.stable[0],"escaped")
+
+    def test_actions_do_not_start_on_unconfirmed_ground_or_carry(self):
+        self.sample(1,"downed",activities=("repair","idle","idle","idle"),chases=(True,False,False,False))
+        self.sample(1.2,"carried",activities=("repair","idle","idle","idle"),chases=(True,False,False,False))
+        self.two(1.4,"hooked")
+        self.assertFalse(self.events("repair_start"));self.assertFalse(self.events("chase_start"))
+        self.assertEqual(self.r.stable[0],"hooked")
+
+    def test_stale_timer_release_cannot_cross_a_newer_hook(self):
+        self.two(1,"hooked");self.two(2,"injured");self.two(3,"hooked")
+        self.assertFalse(self.r.record_timer_release(0,"unhook",2.5,3.3,"injured",.95))
+        self.assertEqual(self.r.stable[0],"hooked")
+        self.assertEqual(len(self.events("unhook")),1)
+
+    def test_generator_count_cannot_increase_after_hud_gap(self):
+        self.sample(.6,"free",generators=2);self.sample(.8,"free",generators=2)
+        self.assertEqual(self.r.gen,2)
+        self.r.lose(4);self.assertIsNone(self.r.gen)
+        self.sample(4.2,"free",generators=5);self.sample(4.4,"free",generators=5)
+        self.assertIsNone(self.r.gen)
+        self.assertFalse(self.r.confirm_counter(4,4.4))
+        self.sample(4.6,"free",generators=1);self.sample(4.8,"free",generators=1)
+        self.assertEqual(self.r.gen,1)
+        after_gap=[e for e in self.r.events if e.type=="generator"]
+        self.assertEqual(len(after_gap),1);self.assertTrue(after_gap[0].payload["approximate"])
+        self.sample(5,"free",generators=0);self.sample(5.2,"free",generators=0)
+        self.assertEqual(len([e for e in self.r.events if e.type=="generators_complete"]),1)
+
+    def test_visible_deep_wound_overrides_conflicting_healthy_portrait(self):
+        for t in (1,1.2):
+            self.sample(t,"free",deep_wounds=(True,False,False,False))
+        self.assertEqual(self.r.stable[0],"injured")
+        self.assertEqual(len(self.events("deep_wound")),1)
+        self.assertEqual(len(self.events("injured")),1)
+
+    def test_healthy_portrait_cannot_start_self_treatment(self):
+        for t in (1,1.2):self.sample(t,"free",activities=("self_heal","idle","idle","idle"))
+        self.assertFalse(self.events("self_heal_start"))
+        self.two(2,"injured")
+        for t in (3,3.2):self.sample(t,"injured",activities=("self_heal","idle","idle","idle"))
+        self.assertEqual(len(self.events("self_heal_start")),1)
+
+    def test_conflicting_counter_and_powered_gates_cannot_confirm_last_generator(self):
+        for t in (.6,.8):self.sample(t,"free",generators=2,exit_ready=False,collapse=False)
+        for t in (1,1.2):self.sample(t,"free",generators=2,exit_ready=True,collapse=False)
+        self.assertEqual(self.r.gen,2)
+        self.assertFalse(any(e.type=="exit_ready" for e in self.r.events))
+        for t in (2,2.2):self.sample(t,"free",exit_ready=True,collapse=False)
+        self.assertEqual(self.r.gen,0)
+
+    def test_same_frame_end_ocr_is_independent_but_duplicates_are_not(self):
+        self.sample(1,"free")
+        self.r.observe(Observation(1,end=True))
+        self.r.observe(Observation(1,end=True))
+        self.assertEqual(self.r.end_hits,1)
+        self.sample(2,"free")
+        self.r.observe(Observation(2,end=True))
+        self.assertEqual(self.r.status,"finished")
+
     def test_flush_before_transition_retains_same_boundary_without_rewrite(self):
         with tempfile.TemporaryDirectory() as d:
             store=Store(Path(d)/"db.sqlite")
