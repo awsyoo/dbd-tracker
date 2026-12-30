@@ -225,6 +225,7 @@ def classify_live_icon(observation,refs,baseline=()):
         if hint is not None and ((name is None and certainty>=.77) or
                 (name in ("free","injured") and hint=="injured" and certainty>=.82) or
                 (hint in ("hooked","sacrificed") and name in ("hooked","sacrificed") and certainty>=.77) or
+                (hint=="hooked" and observation.symbol and not observation.portrait and certainty>=.84) or
                 (hint=="dead" and certainty>=.90)):
             return hint,certainty
     return name,confidence
@@ -330,7 +331,7 @@ class Slot:
         if self.last_sample is not None and now<=self.last_sample:return False
         self.last_sample=now
         if name=="hooked":self.last_hook=now;self.transition_uncertain=False
-        elif self.armed and now-self.last_hook>4:self.armed=False
+        elif self.armed and now-self.last_hook>4 and not (name in ("free","injured") and self.pending in ("free","injured") and self.pending_since-self.last_hook<=4):self.armed=False
         if name=="downed":
             self.last_downed=now;self.transition_uncertain=False
         elif (name in ("hooked","carried","dead","escaped","sacrificed")
@@ -359,7 +360,7 @@ class Slot:
         self.stable=name
         if name=="hooked":
             self.armed=True;self.ds_start=self.end_start=0.;self.end_source=None
-        elif name in ("free","injured") and self.armed and now-self.last_hook<=4:
+        elif name in ("free","injured") and self.armed and self.pending_since-self.last_hook<=4:
             # Estimate the transition between the last hook and first
             # matching portrait, never from the third confirming frame.
             # Across a long/ambiguous gap keep the first observed frame.
@@ -410,7 +411,7 @@ class TimerController:
         self.status="waiting" if self.settings.enabled else "disabled"
         self.last_states={role:[None]*4 for role in ROLES}
         self.on_release=lambda *args:None
-        self._reference_cache=None;self.hud_misses=0;self.hud_last_seen=None;self.last_sample_at=None;self.features=ExactFeatures()
+        self._reference_cache=None;self.hud_misses=0;self.hud_last_seen=None;self.last_sample_at=None;self.features=ExactFeatures();self.auto_profile=None
 
     def save(self,reset=False):
         self.settings.save(self.path)
@@ -420,7 +421,7 @@ class TimerController:
 
     def finish_match(self):
         self.generation+=1;self.active=None;self.preview_until=0.;self.last_game=None;self.hud_misses=0;self.hud_last_seen=None;self.last_sample_at=None;self.features=ExactFeatures()
-        self.last_states={role:[None]*4 for role in ROLES}
+        self.last_states={role:[None]*4 for role in ROLES};self.auto_profile=None
         for slots in self.slots.values():
             for slot in slots:slot.reset()
         if self.window:self.window.hide()
@@ -451,27 +452,58 @@ class TimerController:
                    for slot in self.slots[self.active])
 
     def _profiles(self,now=None):
-        p=self.settings.profiles
+        p=dict(self.settings.profiles)
+        if self.auto_profile:
+            role,profile=self.auto_profile;p[role]=profile
+            if self.settings.profile_mode=="auto" or role==self.settings.profile_mode:return {role:profile}
         if self.settings.profile_mode!="auto":
             role=self.settings.profile_mode;return {role:p[role]} if role in p else {}
         if now is None:now=time.monotonic()
         return {self.active:p[self.active]} if self.active in p and self._has_active_timer(now) else dict(p)
+
+    def _discover_profile(self,shot,region,rect,profiles):
+        from dbd_tracker.timeline_hud import hud_objectives,fractional_crop
+        refs=self._reference_cache or merged_hud_references(self.settings.references)
+        def crop(box):return shot.crop(tuple(round(v-region[i%2]) for i,v in enumerate(box)))
+        candidates=list(dict.fromkeys([*profiles.values(),*suggested_profiles(rect)]))
+        choices=[]
+        for p in candidates:
+            centres=p.centres(rect)
+            icons=[self.features.read(timer_icon,crop(core_box(c))) for c in centres]
+            states=[classify_live_icon(o,refs) for o in icons]
+            count=sum(name is not None for name,_ in states)
+            if count<3:continue
+            x,y,d=centres[-1]
+            obj,_,role=hud_objectives(crop,x,y,d,with_role=True,features=self.features,read_digit=False,
+                alternate_crop=lambda box:fractional_crop(shot,tuple(v-region[i%2] for i,v in enumerate(box))))
+            if not obj:continue
+            selected=self.settings.profile_mode if self.settings.profile_mode in ROLES else role if role in ROLES else next((r for r,p0 in profiles.items() if p0==p),"survivor")
+            score=(count,sum(c for name,c in states if name is not None),p in profiles.values())
+            choices.append((score,selected,p,icons))
+        if not choices:return None
+        _,role,profile,icons=max(choices,key=lambda row:row[0])
+        return role,profile,icons
 
     @measured_scan("timers","capture_broker")
     def _scan(self,generation,game,profiles):
         try:
             from PIL import ImageGrab
             if generation!=self.generation or self.blocked() or self.find_window()!=game:return
+            discover=not profiles or (self.settings.profile_mode=="auto" and self.active is None and self.auto_profile is None) or (self.hud_misses>=3 and not self._has_active_timer(time.monotonic()))
             centres={role:p.centres(game.bbox) for role,p in profiles.items()}
             boxes={role:[core_box(c) for c in cs] for role,cs in centres.items()}
             bar_boxes={role:[bar_box(c) for c in cs] for role,cs in centres.items()} if self.settings.hook_stage else {}
             l,t,r,b=game.bbox
             flat=[box for group in boxes.values() for box in group]
             flat.extend(box for group in bar_boxes.values() for box in group)
+            if discover:
+                for profile in dict.fromkeys([*profiles.values(),*suggested_profiles(game.bbox)]):
+                    cs=profile.centres(game.bbox);x,y,d=cs[-1]
+                    flat.append((round(x-d*.75),round(cs[0][1]-d*.6),round(x+d*2.45),round(y+d*1.8)))
             region=(max(l,min(v[0] for v in flat)),max(t,min(v[1] for v in flat)),
                     min(r,max(v[2] for v in flat)),min(b,max(v[3] for v in flat)))
             if region[0]>=region[2] or region[1]>=region[3]:return
-            def active():return not self.closed and self.settings.enabled and self.phase() in ("unknown","match") and generation==self.generation and not self.blocked() and self.find_window()==game
+            def active():return not self.closed and self.settings.enabled and self.phase()!="results" and generation==self.generation and not self.blocked() and self.find_window()==game
             if self.capture_broker is not None:
                 shot,_,captured_at=self.capture_broker.capture(game,"timers",region,active,include_timestamp=True)
             else:
@@ -482,6 +514,15 @@ class TimerController:
             # Identical calibrated layouts share features, but slots retain their own state.
             features=self.features
             def cropped(box):return shot.crop((box[0]-region[0],box[1]-region[1],box[2]-region[0],box[3]-region[1]))
+            if discover:
+                detected=self._discover_profile(shot,region,game.bbox,profiles)
+                if detected:
+                    role,profile,icons=detected
+                    if self.settings.hook_stage:
+                        icons=[(icon,features.read(read_hook_bar,cropped(bar_box(c)))) for icon,c in zip(icons,profile.centres(game.bbox))]
+                    self.results.put((generation,{role:icons},"",captured_at,(role,profile)));return
+                if not profiles:
+                    self.results.put((generation,{},"",captured_at));return
             unique={bbox:features.read(timer_icon,cropped(bbox))
                     for bbox in dict.fromkeys(box for group in boxes.values() for box in group)}
             result={role:[unique[bbox] for bbox in group] for role,group in boxes.items()}
@@ -531,14 +572,17 @@ class TimerController:
                 self.active=choices[0][1]
             else:
                 # Identical role layouts are equivalent; do not guess between distinct ones.
-                a,b=(self.settings.profiles[r] for _,r in choices[:2])
+                geometry={**self.settings.profiles,**({self.auto_profile[0]:self.auto_profile[1]} if self.auto_profile else {})}
+                a,b=(geometry[r] for _,r in choices[:2])
                 if abs(a.x-b.x)<.005 and abs(a.y-b.y)<.005 and abs(a.diameter-b.diameter)<.005 and abs(a.pitch-b.pitch)<.005:
                     self.active=choices[0][1]
         if self.active is None and self.settings.profile_mode in result:
             self.active=self.settings.profile_mode
+        geometry={**self.settings.profiles,**({self.auto_profile[0]:self.auto_profile[1]} if self.auto_profile else {})}
         for role,i,kind,at,name,confidence in releases:
-            if role==self.active and self.last_game is not None and role in self.settings.profiles:
-                self.on_release(self.last_game,self.settings.profiles[role],i,kind,at,now,name,confidence)
+            if role==self.active and self.last_game is not None and role in geometry:
+                try:self.on_release(self.last_game,geometry[role],i,kind,at,now,name,confidence)
+                except Exception:pass # optional timeline cannot suppress a live countdown
         # A stray portrait-like patch on a menu is not evidence of a HUD.
         # Only a coherent layout renews the lease; one missing frame is harmless.
         roles=(self.active,) if self.active in result else result
@@ -564,18 +608,28 @@ class TimerController:
         now=time.monotonic();game=None;render=None;profiles={};ready=False
         try:
             phase=self.phase()
-            if phase not in ("unknown","match") and (self.last_game is not None or self.active is not None):self.finish_match()
+            hud_recent=self.hud_last_seen is not None and now-self.hud_last_seen<max(1.5,3*self.capture_interval())
+            if phase=="results" and (self.last_game is not None or self.active is not None):self.finish_match()
             while True:
-                try:generation,result,error,captured_at=self.results.get_nowait()
+                try:generation,result,error,captured_at,*discovered=self.results.get_nowait()
                 except queue.Empty:break
-                if generation!=self.generation or phase not in ("unknown","match"):continue
+                if generation!=self.generation or phase=="results":continue
+                if phase not in ("unknown","match") and not hud_recent and not discovered:
+                    self.hud_misses=max(3,self.hud_misses);continue
                 if not 0<=time.monotonic()-captured_at<=max(2.5,3*self.capture_interval()):continue
                 if self.last_sample_at is not None and captured_at<=self.last_sample_at:continue
                 self.last_sample_at=captured_at;self.error=error
+                if discovered:
+                    role,profile=discovered[0]
+                    old=self._profiles(now).get(role)
+                    if old!=profile or self.active not in (None,role):
+                        for slots in self.slots.values():
+                            for slot in slots:slot.reset()
+                    self.auto_profile=(role,profile);self.active=role
                 if not error:self._observe(result,captured_at)
             self.expire_missing_hud(now)
             game=None
-            if (phase in ("unknown","match") and sys.platform=="win32" and self.settings.enabled
+            if (phase!="results" and sys.platform=="win32" and self.settings.enabled
                     and not self.calibrating and not self.blocked()):
                 game=self.find_window()
             if game:
@@ -586,12 +640,13 @@ class TimerController:
             profiles=self._profiles(now)
             ready="hooked" in builtin_references() or bool(self.settings.references["hooked"])
             if not self.settings.enabled:self.status="disabled"
-            elif not profiles:self.status="calibrate"
+            elif self.suspended:self.status="suspended"
             elif not ready:self.status="missing_signatures"
+            elif game and (not profiles or self.hud_misses>=3):self.status="discovering"
             elif game:self.status="tracking"
             else:self.status="waiting"
             interval=self.scan_interval(now)
-            if (game and profiles and ready and now-self.last_scan>=interval
+            if (game and ready and now-self.last_scan>=interval
                     and (self.worker is None or not self.worker.is_alive())):
                 self.last_scan=now
                 self.worker=threading.Thread(target=self._scan,args=(self.generation,game,profiles),daemon=True)
@@ -599,7 +654,7 @@ class TimerController:
             render=None
             if now<self.preview_until+FADE_SECONDS and self.preview_slot and self.preview_until>0:
                 index,role=self.preview_slot
-                profile=self.settings.profiles.get(role)
+                profile=self._profiles(now).get(role) or self.settings.profiles.get(role) or suggested_profile()
                 if profile:
                     rect=(0,0,self.root.winfo_screenwidth(),self.root.winfo_screenheight())
                     elapsed=8-(self.preview_until-now)
@@ -608,7 +663,7 @@ class TimerController:
                         vals=[(None,None,None)]*4
                         vals[index]=(None,None,HookFace(1,36-min(elapsed,4),elapsed>=4,elapsed<4,(36-min(elapsed,4))/70)) if elapsed<8 else (None,None,None)
                     render=(profile.centres(rect),vals,rect)
-            elif game and not self.suspended and self.active in profiles:
+            elif game and not self.suspended and self.active in profiles and self.hud_last_seen is not None and now-self.hud_last_seen<max(2.5,3*self.capture_interval()):
                 vals=[(*s.visual_values(now,self.settings),
                        (s.hook_clock.face(now,max(1.5,2*self.capture_interval())) or HookFace(0,None)) if self.settings.hook_stage and s.stable=="hooked" else None)
                       for s in self.slots[self.active]]
@@ -626,5 +681,5 @@ class TimerController:
             if self.window:self.window.hide()
         finally:
             if not self.closed:
-                delay=poll_delay(80,self.last_scan,self.scan_interval(now),time.monotonic()) if game and profiles and ready else 80 if render or game else 250
+                delay=poll_delay(80,self.last_scan,self.scan_interval(now),time.monotonic()) if game and ready else 80 if render or game else 250
                 self.timer=self.root.after(delay,self.tick)

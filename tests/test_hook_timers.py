@@ -259,6 +259,53 @@ class HookTimerTests(unittest.TestCase):
             self.assertEqual(c.slots["killer"][0].values(14,c.settings),(0,0))
             c.close()
 
+    def test_discovery_without_calibration_and_render_all_four_slots(self):
+        from types import SimpleNamespace
+        from dbd_tracker.timeline_hud import references
+        refs=references()
+        def obs(state):
+            return HudObservation(refs[state][0],False,True,(state,.96))
+        profile=suggested_profile()
+        game=SimpleNamespace(bbox=(0,0,1920,1080))
+        for index in range(4):
+            with self.subTest(index=index),tempfile.TemporaryDirectory() as d:
+                c=TimerController(Mock(),Path(d),lambda:game)
+                c.settings.ds=c.settings.endurance=True
+                c.worker=Mock();c.worker.is_alive.return_value=True
+                c.window=Mock();c.window.visible=False
+                c.phase=lambda:"lobby" # phase detector can lag behind verified live HUD
+                hook=[obs("free") for _ in range(4)];hook[index]=obs("hooked")
+                freed=[obs("free") for _ in range(4)];freed[index]=obs("injured")
+                with patch("dbd_tracker.hook_timers.sys.platform","win32"),patch("dbd_tracker.hook_timers.time.monotonic") as clock:
+                    for t in (10.,10.2,10.4):
+                        c.results.put((c.generation,{"survivor":hook},"",t,("survivor",profile)))
+                        clock.return_value=t;c.tick()
+                    self.assertEqual(c.active,"survivor")
+                    self.assertTrue(c.slots["survivor"][index].armed)
+                    for t in (11.,11.2,11.4):
+                        c.results.put((c.generation,{"survivor":freed},"",t))
+                        clock.return_value=t;c.tick()
+                    self.assertTrue(c.window.show.called)
+                    values=c.window.show.call_args.args[1]
+                    self.assertTrue(values[index][0] and values[index][1])
+                    self.assertTrue(all(row[:2]==(None,None) for j,row in enumerate(values) if j!=index))
+                    self.assertEqual(c.settings.profiles,{}) # automatic geometry is not a manual calibration
+                    c.phase=lambda:"results";clock.return_value=12.;c.tick()
+                    self.assertIsNone(c.active);c.window.hide.assert_called()
+
+    def test_discovery_requires_objective_confirmation(self):
+        from dbd_tracker.timeline_hud import references
+        refs=references()
+        profile=suggested_profile()
+        image=Image.new("RGB",(1920,1080),"black")
+        observation=HudObservation(refs["free"][0],True,False,("free",.97))
+        with tempfile.TemporaryDirectory() as d:
+            c=TimerController(Mock(),Path(d),lambda:None)
+            with patch("dbd_tracker.hook_timers.timer_icon",return_value=observation),patch("dbd_tracker.timeline_hud.hud_objectives",return_value=(None,None,None)):
+                self.assertIsNone(c._discover_profile(image,(0,0,1920,1080),(0,0,1920,1080),{}))
+            with patch("dbd_tracker.hook_timers.timer_icon",return_value=observation),patch("dbd_tracker.timeline_hud.hud_objectives",return_value=("generator",None,"killer")):
+                self.assertEqual(c._discover_profile(image,(0,0,1920,1080),(0,0,1920,1080),{"killer":profile})[:2],("killer",profile))
+
     @unittest.skipUnless(sys.platform=="win32" or os.environ.get("DISPLAY"),"Requires desktop")
     def test_native_timer_settings_and_preview(self):
         import tkinter as tk

@@ -140,7 +140,7 @@ def open_timers(parent,controller,language):
     def current_role():return ROLES[max(0,combo.current())]
     def refresh():
         p=cfg.profiles.get(current_role())
-        info.set(tr("Расположение: ","Placement: ")+(tr("сохранено","saved") if p else tr("не настроено","not calibrated"))+
+        info.set(tr("Расположение: ","Placement: ")+(tr("сохранено","saved") if p else tr("автоматический поиск","automatic detection"))+
                  (" · "+tr("Распознавание встроено","Detection built in") if builtin_references() else ""))
     combo.bind("<<ComboboxSelected>>",lambda _:refresh())
     ttk.Label(left,textvariable=info,style="Muted.TLabel",wraplength=400).pack(anchor="w",pady=(0,4))
@@ -211,7 +211,7 @@ def open_timers(parent,controller,language):
     preview_kind=tk.StringVar(master=page,value="hook" if cfg.hook_stage and not (cfg.ds or cfg.endurance) else "protection")
     def demo(index):
         preview[:]=[index,time.monotonic()]
-        if cfg.profiles.get(current_role()) and not controller.blocked():controller.preview(index,current_role(),hook=preview_kind.get()=="hook")
+        if not controller.blocked():controller.preview(index,current_role(),hook=preview_kind.get()=="hook")
         page.refresh_loop.cancel();page.refresh_loop.wake()
     kind=ttk.Frame(right);kind.pack(fill="x",pady=(0,4))
     ttk.Radiobutton(kind,text=tr("Защита","Protection"),variable=preview_kind,value="protection").pack(side="left")
@@ -248,7 +248,7 @@ def open_timers(parent,controller,language):
                         draw_slot(canvas,x,y,d,timer_face(48-elapsed) if elapsed<8 else TimerFace(40.,max(0.,1+(8-elapsed)/FADE_SECONDS)),
                                   timer_face(8-elapsed),cfg.scale,now=time.monotonic())
         labels={"disabled":tr("Таймеры выключены","Timers disabled"),"calibrate":tr("Настрой расположение HUD","Calibrate HUD placement"),
-                "missing_signatures":tr("Не найдена база распознавания","Missing detection signatures"),"tracking":tr("HUD отслеживается","Tracking HUD"),"waiting":tr("Ожидание окна DBD","Waiting for DBD")}
+                "missing_signatures":tr("Не найдена база распознавания","Missing detection signatures"),"discovering":tr("Поиск HUD в игре","Searching for in-game HUD"),"suspended":tr("Оверлей скрыт (F10)","Overlay hidden (F10)"),"tracking":tr("HUD отслеживается","Tracking HUD"),"waiting":tr("Ожидание окна DBD","Waiting for DBD")}
         live=controller.last_states.get(controller.active or current_role(),())
         active_labels={"free":tr("портрет","portrait"),"hooked":tr("крюк","hook"),"downed":tr("на земле","downed"),"carried":tr("на плече","carried"),"dead":tr("выбыл","out"),"injured":tr("ранен","injured"),"escaped":tr("сбежал","escaped"),"sacrificed":tr("жертва","sacrificed")}
         details=" · ".join(f"{i+1}: {active_labels.get(name,'?')}" for i,name in enumerate(live))

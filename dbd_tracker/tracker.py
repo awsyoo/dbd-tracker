@@ -29,7 +29,7 @@ from dbd_tracker.capture_rates import normalize_rates, interval as capture_inter
 from dbd_tracker.map_stats import canonical_map_id,map_label,map_choices
 from scripts.update_app import latest_release, validate_checkout, UpdateRateLimited
 
-VERSION = "0.11.9"
+VERSION = "0.11.10"
 FROZEN = bool(getattr(sys, "frozen", False))
 # Bundled assets are in PyInstaller's _internal directory, not beside the exe.
 ROOT = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parents[1]
@@ -3234,7 +3234,7 @@ def run_gui(cfg, store, *, preview_driver=None):
     from dbd_tracker.recognition_cache import OCRPool
     captures=CaptureBroker();ocr_pool=OCRPool()
     overlay=OverlayController(root,DATA,lambda:find_game_window(require_foreground=True),busy.is_set,captures,ocr_pool)
-    timers=TimerController(root,DATA,lambda:find_game_window(require_foreground=True),busy.is_set,captures)
+    timers=TimerController(root,DATA,lambda:find_game_window(require_foreground=True),lambda:False,captures)
     from dbd_tracker.lobby_streamers import StreamerController
     from dbd_tracker.streamer_view import open_streamers
     from dbd_tracker.window_capture import GameTarget, capture_window, is_foreground
@@ -3248,7 +3248,7 @@ def run_gui(cfg, store, *, preview_driver=None):
         from dbd_tracker.game_phase import PhaseController
         def enabled_modules():
             return (overlay.settings.enabled and overlay.settings.automatic and not overlay.suspended,
-                    timers.settings.enabled and bool(timers.settings.profiles) and not timers.calibrating,
+                    timers.settings.enabled and not timers.calibrating,
                     streamers.settings.enabled and not streamers.suspended,
                     timeline.enabled())
         phases=PhaseController(root,DATA/"overlays"/"models",lambda:find_game_window(require_foreground=True),busy.is_set,

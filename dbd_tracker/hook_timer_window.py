@@ -156,6 +156,10 @@ class TimerWindow:
             # Reassert both layered flags together. Tk's separate -alpha
             # update can replace the color key and expose the entire canvas.
             u,hwnd=native_window(self.win)
+            try:
+                u.SetWindowDisplayAffinity.argtypes=[ctypes.c_void_p,ctypes.c_uint]
+                u.SetWindowDisplayAffinity(hwnd,0x11)
+            except (AttributeError,OSError):pass
             u.SetLayeredWindowAttributes.argtypes=[ctypes.c_void_p,ctypes.c_uint,ctypes.c_ubyte,ctypes.c_uint]
             u.SetLayeredWindowAttributes.restype=ctypes.c_int
             if not u.SetLayeredWindowAttributes(hwnd,0x030201,round(255*opacity/100),3):

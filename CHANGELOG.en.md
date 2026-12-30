@@ -2,6 +2,12 @@
 
 Recent releases and future changes. The complete historical record is available in the [Russian changelog](CHANGELOG.md). New releases require matching version sections in both files.
 
+## 0.11.10
+
+- Hook-release timers can find the four HUD portraits without manual calibration. Automatic acquisition requires recognized portraits and independent objective evidence; saved calibration remains available.
+- Background match saving and delayed phase detection no longer prevent live HUD tracking. A confirmed release starts the correct slot's countdown, and the overlay is excluded from its own captures where supported by Windows.
+- Added HUD acquisition and explicit F10-hidden status.
+
 ## 0.11.9
 
 - Map banner capture runs independently of OCR about every 400 ms, retaining a bounded buffer of readable frames. Contrast processing also runs after an empty first read; an exact map name with its realm can confirm a brief banner.
