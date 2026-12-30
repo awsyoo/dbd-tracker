@@ -22,6 +22,16 @@ class ContrastTests(unittest.TestCase):
         read=Mock(side_effect=[[("COAL TOWER",.98)],[]])
         self.assertEqual(read_map_banner_evidence(read,im),("coaltower",False))
 
+    def test_fading_banner_empty_raw_and_joined_realm(self):
+        from dbd_tracker.map_overlay import read_map_banner_evidence
+        im=Image.new("RGB",(100,50))
+        read=Mock(side_effect=[[],[("COAL TOWER MACMILLAN ESTATE",.94)]])
+        self.assertEqual(read_map_banner_evidence(read,im),("coaltower",True))
+        read=Mock(side_effect=[[],[("MACMILLAN ESTATE",.99)]])
+        self.assertEqual(read_map_banner_evidence(read,im),(None,False))
+        read=Mock(side_effect=[[],[("COAL TOWER",.94)]])
+        self.assertEqual(read_map_banner_evidence(read,im),("coaltower",False))
+
     def test_local_filter_preserves_neutral_strokes_and_does_not_invent_blank_text(self):
         im=Image.new("RGB",(120,30),(12,28,40))
         draw=ImageDraw.Draw(im)

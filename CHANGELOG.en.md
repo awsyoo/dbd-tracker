@@ -2,6 +2,12 @@
 
 Recent releases and future changes. The complete historical record is available in the [Russian changelog](CHANGELOG.md). New releases require matching version sections in both files.
 
+## 0.11.9
+
+- Map banner capture runs independently of OCR about every 400 ms, retaining a bounded buffer of readable frames. Contrast processing also runs after an empty first read; an exact map name with its realm can confirm a brief banner.
+- Map evidence is associated with the actual match capture time, including late recognition after another lobby. Review fills an unknown map without overriding manual selection; automatic saves can backfill a verified map later.
+- F9 retains the original frame even while the UI is busy and prioritizes manual requests. An event processing error no longer stops subsequent capture processing.
+
 ## 0.11.8
 
 - Twitch uses a separate OCR engine, without waiting for map or phase recognition. Detector input and extra passes are bounded, and stable labels can be revalidated visually without rerunning OCR.

@@ -29,7 +29,7 @@ from dbd_tracker.capture_rates import normalize_rates, interval as capture_inter
 from dbd_tracker.map_stats import canonical_map_id,map_label,map_choices
 from scripts.update_app import latest_release, validate_checkout, UpdateRateLimited
 
-VERSION = "0.11.8"
+VERSION = "0.11.9"
 FROZEN = bool(getattr(sys, "frozen", False))
 # Bundled assets are in PyInstaller's _internal directory, not beside the exe.
 ROOT = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parents[1]
@@ -2346,6 +2346,19 @@ class Store:
                 TimelineStore.link(db,timeline_id,mid,rows)
             return True
 
+    def fill_detected_map(self,fingerprint,map_id):
+        """Backfill a verified map only for the exact unedited saved match."""
+        if not canonical_map_id(map_id):return False,False
+        with closing(sqlite3.connect(self.path,timeout=.2)) as db, db:
+            row=db.execute("SELECT id,map_id,manually_edited FROM matches WHERE fingerprint=?",(fingerprint,)).fetchone()
+            if row is None:
+                row=db.execute("""SELECT id,map_id,manually_edited FROM matches
+                    WHERE id=(SELECT match_id FROM match_capture_aliases WHERE fingerprint=?)""",(fingerprint,)).fetchone()
+            if row is None:return False,False
+            if row[1] or row[2]:return True,False
+            updated=db.execute("UPDATE matches SET map_id=? WHERE id=? AND map_id='' AND manually_edited=0",(map_id,row[0])).rowcount
+            return True,bool(updated)
+
     def list_matches(self, role="", query=""):
         """Return list metadata without calculating the entire statistics report."""
         q=text_key(query)
@@ -3143,6 +3156,7 @@ def run_gui(cfg, store, *, preview_driver=None):
     events=queue.Queue()
     busy=threading.Event()
     capture_lock=threading.Lock()
+    manual_capture_lock=threading.Lock()
     from dbd_tracker.auto_record import MatchScreenMonitor
     stop=threading.Event()
     reader=None
@@ -3266,10 +3280,10 @@ def run_gui(cfg, store, *, preview_driver=None):
         lambda:capture_game(require_foreground=True),DATA/"overlays"/"models",
         lambda:overlay.settings.game_language,
         lambda:cfg.get("auto_record_matches",True),
-        lambda:cfg.get("map_tracking_enabled",True) and (not phases.map_visit.map_id or phases.current() in ("unknown","loading","lobby")),
+        lambda:cfg.get("map_tracking_enabled",True) and (not phases.map_visit.map_id or phases.current() in ("unknown","loading","lobby") or phases.map_visit.last_scoreboard_at>=phases.map_visit.confirmed_at),
         lambda map_id,at,verified:events.put(("map_evidence",map_id,at,verified)),
         lambda at:phases.map_visit.at_capture(at) if cfg.get("map_tracking_enabled",True) else "",
-        stop,captures.monitor,capture_banner=lambda:capture_game(require_foreground=True,crop_region=lambda rect:overlay_region(rect,"map")))
+        stop,captures.monitor,capture_banner=lambda:capture_game(require_foreground=True,crop_region=lambda rect:overlay_region(rect,"map")),on_scoreboard=lambda at:events.put(("scoreboard_seen",at)))
     live_timeline_window=None
     timeline_page=None
     def toggle_timeline(enabled):
@@ -3724,7 +3738,7 @@ def run_gui(cfg, store, *, preview_driver=None):
         status.set(L("Сохранение..."))
         saved_at=datetime.now().astimezone().isoformat(timespec="seconds")
         threading.Thread(target=save_worker,args=(rows,learning,timeline_id,saved_at,map_id),daemon=True).start()
-    def review(image, rows, *, demo=False, history=None, timeline_id=None,map_id=""):
+    def review(image, rows, *, demo=False, history=None, timeline_id=None,map_id="",capture_time=None):
         editing_history=history is not None
         text_only=image is None
         review_nick="" if editing_history else cfg["my_nickname"]
@@ -3742,7 +3756,31 @@ def run_gui(cfg, store, *, preview_driver=None):
         if editing_history:ttk.Label(mast,text=history["date"],style="Muted.TLabel").pack(side="right")
         lang=language_of(cfg);map_options=map_choices(lang)
         map_var=tk.StringVar(master=win,value=map_label(history.get("map_id","") if editing_history else map_id,lang))
-        ttk.Combobox(mast,textvariable=map_var,values=list(map_options),state="readonly",width=30).pack(side="right",padx=(8,14))
+        map_box=ttk.Combobox(mast,textvariable=map_var,values=list(map_options),state="readonly",width=30)
+        map_box.pack(side="right",padx=(8,14))
+        map_edited=False
+        def map_selected(event=None):
+            nonlocal map_edited
+            map_edited=True
+        map_box.bind("<<ComboboxSelected>>",map_selected)
+        def fill_late_map():
+            if map_edited or capture_time is None or editing_history or demo or not cfg.get("map_tracking_enabled",True):return
+            if map_options.get(map_var.get(),""):return
+            detected=phases.map_visit.scoreboard_map(capture_time,overlay.last_verified_map)
+            if detected:map_var.set(map_label(detected,lang))
+        map_poll=None
+        def poll_map():
+            nonlocal map_poll
+            map_poll=None
+            if not win.winfo_exists():return
+            fill_late_map()
+            if not map_edited and not map_options.get(map_var.get(),""):map_poll=win.after(300,poll_map)
+        def stop_map_poll(event):
+            if event.widget is win and map_poll is not None:
+                try:win.after_cancel(map_poll)
+                except tk.TclError:pass
+        win.bind("<Destroy>",stop_map_poll,add="+")
+        if capture_time is not None:poll_map()
         ttk.Label(mast,text="Карта" if lang=="ru" else "Map",style="Muted.TLabel").pack(side="right")
         ttk.Label(win,text=L("Измени данные участников и сохрани исправления в локальной истории." if editing_history else "Попробуй изменить ники, исходы и перки, затем нажми «Пробное сохранение»." if demo else "Проверь ники, исходы и перки. Исправь нужные поля и нажми «Сохранить»."),style="Muted.TLabel",wraplength=950).pack(anchor="w",padx=20,pady=(0,7))
         if demo:
@@ -3964,6 +4002,7 @@ def run_gui(cfg, store, *, preview_driver=None):
                 win.destroy()
                 history["saved"]()
                 return "break"
+            fill_late_map()
             selected_map=map_options.get(map_var.get(),"")
             win.destroy()
             if not demo:root.iconify()
@@ -4208,60 +4247,92 @@ def run_gui(cfg, store, *, preview_driver=None):
         try:
             for msg in hotkey_messages(u,stop,msg):
                 if msg.message==0x0312 and msg.wParam==1:
-                    with capture_lock:
-                        if not busy.is_set():
-                            busy.set()
-                            events.put(("capture_request",False))
+                    if manual_capture_lock.acquire(blocking=False):
+                        try:threading.Thread(target=capture_worker,daemon=True,name="dbd-f9-capture").start()
+                        except RuntimeError as exc:
+                            manual_capture_lock.release()
+                            events.put(("manual_capture_error",str(exc)))
                 elif msg.message==0x0312 and msg.wParam==2:
                     events.put(("overlay_toggle",))
         finally:
             u.UnregisterHotKey(None,1)
             if overlay_key:u.UnregisterHotKey(None,2)
-    def capture_worker(automatic=False):
-        if stop.is_set():return
+    def capture_worker():
+        if stop.is_set():
+            manual_capture_lock.release();return
         started=time.perf_counter()
         try:
-            image=capture_game(require_foreground=True) if automatic else capture_game()
+            from dbd_tracker.auto_record import ScoreboardSnapshot
+            at=time.monotonic()
+            image=capture_game()
             captures.monitor.capture("scoreboard",True,(time.perf_counter()-started)*1000)
-            events.put(("image",image,automatic))
-        except Exception as exc:events.put(("notice","capture_error"));events.put(("complete",L(str(exc)),False))
+            map_id=phases.map_visit.at_capture(at) if cfg.get("map_tracking_enabled",True) else ""
+            screen_monitor.inbox.offer_manual(ScoreboardSnapshot(image,at,map_id))
+            events.put(("manual_captured",))
+        except Exception as exc:events.put(("manual_capture_error",str(exc)))
+        finally:manual_capture_lock.release()
     capture_map=""
     capture_at=None
     capture_automatic=False
     capture_snapshot=None
-    def pump():
-        nonlocal update_checking,catalog_checking,pending_update,capture_map,capture_at,update_tag,capture_automatic,capture_snapshot
+    dispatching=""
+    pending_map_saves=[]
+    def backfill_maps():
+        if not cfg.get("map_tracking_enabled",True):
+            pending_map_saves.clear();return
+        if busy.is_set():return
+        changed=False
+        for item in tuple(pending_map_saves):
+            at,fingerprint=item
+            if time.monotonic()-at>180:
+                pending_map_saves.remove(item);continue
+            detected=phases.map_visit.at_capture(at)
+            if not detected:continue
+            try:found,updated=store.fill_detected_map(fingerprint,detected)
+            except sqlite3.Error:continue
+            if found:pending_map_saves.remove(item)
+            changed=changed or updated
+        if changed:
+            try:store.export(DATA,language_of(cfg))
+            except (OSError,sqlite3.Error):pass
+            refresh_history();refresh_overview();refresh_personal_stats()
+    def pump_once():
+        nonlocal update_checking,catalog_checking,pending_update,capture_map,capture_at,update_tag,capture_automatic,capture_snapshot,dispatching
         if stop.is_set():captures.close();return
         captures.prune(busy.is_set())
         try:
             while True:
                 e=events.get_nowait()
+                dispatching=e[0]
                 if e[0]=="capture_request":
                     capture_automatic=e[1]
-                    capture_snapshot=e[2] if capture_automatic else None
+                    capture_snapshot=e[2]
                     capture_at=capture_snapshot.at if capture_snapshot else time.monotonic()
                     capture_map=capture_snapshot.map_id if capture_snapshot and cfg.get("map_tracking_enabled",True) else ""
                     if cfg.get("map_tracking_enabled",True):
                         # Snapshot verified OCR before finish_match hides/resets the overlay.
-                        capture_map=phases.map_visit.scoreboard_map(capture_at,overlay.last_verified_map or overlay.automatic_map) or capture_map
-                    # Remove our own overlay before grabbing the scoreboard.
+                        capture_map=phases.map_visit.scoreboard_map(capture_at,overlay.last_verified_map) or capture_map
+                    # Clear live overlays only for a recently captured result.
                     # A queued old result must not dismantle the live
                     # overlays of a later trial.
                     if not capture_snapshot or (time.monotonic()-capture_at<15 and phases.current() not in ("loading","lobby","menu","match")):
                         overlay.finish_match()
                         timers.finish_match()
                         streamers.finish_match()
-                    if capture_snapshot:
-                        # The exact detected frame is already retained. Never
-                        # recapture a different screen after focus or phase changes.
-                        events.put(("image",capture_snapshot.image,True))
-                    else:
-                        root.after(120,lambda automatic=capture_automatic:threading.Thread(target=capture_worker,args=(automatic,),daemon=True).start())
+                    # Both manual and automatic requests retain their exact
+                    # image before the UI becomes available.
+                    events.put(("image",capture_snapshot.image,capture_automatic))
+                elif e[0]=="manual_captured":
+                    status.set(L("Кадр F9 получен. Ожидает распознавания."))
+                elif e[0]=="manual_capture_error":
+                    notify("capture_error");status.set(L("Ошибка захвата F9: ")+e[1][:200])
+                elif e[0]=="scoreboard_seen":
+                    if cfg.get("map_tracking_enabled",True):phases.map_visit.observe("results",None,e[1])
                 elif e[0]=="map_evidence":
                     if cfg.get("map_tracking_enabled",True):
                         phases.map_visit.note_map(e[1],e[2],confirmed=e[3])
                 elif e[0]=="auto_recognition_failed":
-                    if capture_snapshot:screen_monitor.inbox.retry(capture_snapshot,time.monotonic())
+                    if capture_automatic and capture_snapshot:screen_monitor.inbox.retry(capture_snapshot,time.monotonic())
                 elif e[0]=="overlay_toggle":
                     overlay.toggle_visibility();timers.toggle_visibility();streamers.toggle_visibility()
                 elif e[0]=="overlay_key_error":
@@ -4273,8 +4344,9 @@ def run_gui(cfg, store, *, preview_driver=None):
                     rows=e[2]
                     automatic,layout_verified=e[3:5]
                     if cfg.get("map_tracking_enabled",True):
+                        phases.map_visit.observe("results",None,capture_at)
                         # A banner OCR job can finish during scoreboard OCR.
-                        capture_map=phases.map_visit.scoreboard_map(capture_at,overlay.last_verified_map or overlay.automatic_map) or capture_map
+                        capture_map=phases.map_visit.scoreboard_map(capture_at,overlay.last_verified_map) or capture_map
                     timeline_id=None
                     if cfg.get("timeline_enabled",False) and len(rows)==5 and timeline.recorder.started<=capture_at and timeline.recorder.last<=capture_at:
                         try:
@@ -4286,9 +4358,13 @@ def run_gui(cfg, store, *, preview_driver=None):
                                 capture_map=canonical_map_id(intro[0])
                         except sqlite3.Error as exc:timeline.error=str(exc)[:160]
                     if automatic and auto_record_ready(rows,cfg["my_nickname"],layout_verified):
+                        if not capture_map and cfg.get("map_tracking_enabled",True):
+                            normalized,_=normalize_submission(rows,cfg["my_nickname"])
+                            pending_map_saves.append((capture_at,signature(normalized)))
+                            del pending_map_saves[:-8]
                         start_save(rows,timeline_id=timeline_id,map_id=capture_map)
                     else:
-                        review(e[1],rows,timeline_id=timeline_id,map_id=capture_map)
+                        review(e[1],rows,timeline_id=timeline_id,map_id=capture_map,capture_time=capture_at)
                 elif e[0]=="notice":
                     notify(e[1])
                 elif e[0]=="catalog":
@@ -4332,17 +4408,33 @@ def run_gui(cfg, store, *, preview_driver=None):
                     capture_automatic=False;capture_snapshot=None
         except queue.Empty:
             pass
+        backfill_maps()
         # Capturing the screen never waits for the GUI. Only presenting or
         # saving its retained snapshot waits until the current operation ends.
-        if cfg.get("auto_record_matches",True) and not busy.is_set() and root.grab_current() is None:
+        if not busy.is_set() and root.grab_current() is None:
             with capture_lock:
                 if not busy.is_set():
-                    snapshot=screen_monitor.inbox.claim()
-                    if snapshot:
+                    request=screen_monitor.inbox.claim_request(cfg.get("auto_record_matches",True))
+                    if request:
+                        automatic,snapshot=request
                         busy.set()
-                        events.put(("capture_request",True,snapshot))
-        if offer_update():return
-        root.after(100,pump)
+                        events.put(("capture_request",automatic,snapshot))
+        dispatching=""
+        offer_update()
+
+    def pump():
+        nonlocal capture_snapshot,capture_automatic,dispatching
+        try:pump_once()
+        except Exception as exc:
+            # A single Tk callback/recognition error must not permanently
+            # stop the queue and silently disable both capture paths.
+            if dispatching in ("capture_request","image","recognized","auto_recognition_failed"):
+                if capture_snapshot and capture_automatic:screen_monitor.inbox.retry(capture_snapshot,time.monotonic())
+                capture_snapshot=None;capture_automatic=False;busy.clear()
+            status.set(L("Ошибка обработки: ")+str(exc)[:200])
+            dispatching=""
+        finally:
+            if not stop.is_set():root.after(100,pump)
     if preview_driver is not None:
         try:
             root.update_idletasks()

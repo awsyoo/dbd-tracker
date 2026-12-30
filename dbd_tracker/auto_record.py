@@ -69,6 +69,7 @@ class ScoreboardInbox:
         import threading
         self.lock=threading.Lock()
         self.pending=[]
+        self.manual=[]
         self.seen=[]
         self.retry_at=0.;self.retry_signature=None
         self.active=None
@@ -88,7 +89,7 @@ class ScoreboardInbox:
             # Nothing on a continuously visible results screen should start
             # another review just because the background or selection moves.
             if self.active is not None:return False
-            if any(same_scoreboard(sig,old) for old in self.seen):
+            if any(same_scoreboard(sig,old) for old in self.seen) or any(same_scoreboard(sig,v) for _,v in self.manual):
                 self.active=sig;return False
             self.active=sig
             self.pending.append((snapshot,sig))
@@ -99,6 +100,20 @@ class ScoreboardInbox:
     def claim(self):
         with self.lock:
             return self.pending.pop(0)[0] if self.pending else None
+
+    def offer_manual(self,snapshot):
+        sig=scoreboard_signature(snapshot.image)
+        with self.lock:
+            self.pending=[(s,v) for s,v in self.pending if not same_scoreboard(sig,v)]
+            self.manual=[(s,v) for s,v in self.manual if not same_scoreboard(sig,v)]
+            self.manual.append((snapshot,sig))
+            self.manual=self.manual[-3:]
+
+    def claim_request(self,automatic_enabled=True):
+        with self.lock:
+            if self.manual:return False,self.manual.pop(0)[0]
+            if automatic_enabled and self.pending:return True,self.pending.pop(0)[0]
+            return None
 
     def remember_manual(self,image):
         sig=scoreboard_signature(image)
@@ -114,8 +129,10 @@ class ScoreboardInbox:
             self.retry_at=now+3;self.retry_signature=sig
             if self.active is not None and same_scoreboard(sig,self.active):self.active=None
 
-    def clear(self):
-        with self.lock:self.pending.clear();self.seen.clear();self.retry_at=0;self.retry_signature=None;self.active=None;self.misses=0
+    def clear(self,include_manual=True):
+        with self.lock:
+            self.pending.clear();self.seen.clear();self.retry_at=0;self.retry_signature=None;self.active=None;self.misses=0
+            if include_manual:self.manual.clear()
 
 
 def detect_scoreboard(image,read,*,wide=True):
@@ -139,14 +156,54 @@ def detect_scoreboard(image,read,*,wide=True):
     return verified(read(local_text_contrast(broader)))
 
 
+class MapFrames:
+    """Retain the most readable visible banner frames while OCR is busy."""
+    def __init__(self,limit=12):
+        import threading
+        self.lock=threading.Lock();self.items=[];self.limit=limit
+
+    @staticmethod
+    def quality(image):
+        import numpy as np
+        from PIL import ImageFilter
+        crop=image.crop((0,0,round(image.width*.80),image.height)).convert("L")
+        crop.thumbnail((480,140))
+        a=np.asarray(crop,dtype=np.float32)
+        b=np.asarray(crop.filter(ImageFilter.GaussianBlur(2)),dtype=np.float32)
+        ink=(a-b>12)&(a>65)
+        # Text forms groups of horizontal strokes; prefer a distinct row
+        # of readable glyphs over uniformly dark or bright scenery.
+        if not ink.size:return 0.
+        return float(np.percentile(ink.mean(axis=1),90)-ink.mean()*.45)
+
+    def offer(self,image,at):
+        import hashlib
+        score=self.quality(image)
+        thumb=image.convert("L").resize((128,40))
+        key=hashlib.blake2b(thumb.tobytes(),digest_size=12).digest()
+        with self.lock:
+            self.items=[v for v in self.items if at-v[1]<=20]
+            if any(v[3]==key for v in self.items):return
+            self.items.append((score,at,image,key))
+            self.items.sort(key=lambda v:(v[0],v[1]),reverse=True)
+            del self.items[self.limit:]
+
+    def take(self,now):
+        with self.lock:
+            self.items=[v for v in self.items if 0<=now-v[1]<=20]
+            if not self.items:return None
+            _,at,image,_=self.items.pop(0)
+            return image,at
+
+
 class MatchScreenMonitor:
     """Dedicated lightweight title watcher and independent intro-banner worker."""
-    def __init__(self,capture,models,language,enabled,need_map,map_callback,map_snapshot,stop,monitor=None,capture_banner=None):
+    def __init__(self,capture,models,language,enabled,need_map,map_callback,map_snapshot,stop,monitor=None,capture_banner=None,on_scoreboard=lambda at:None):
         import queue
         self.capture=capture;self.models=models;self.language=language
         self.enabled=enabled;self.need_map=need_map;self.map_callback=map_callback
-        self.map_snapshot=map_snapshot;self.stop=stop;self.monitor=monitor;self.capture_banner=capture_banner
-        self.inbox=ScoreboardInbox();self.frames=queue.Queue(maxsize=1)
+        self.map_snapshot=map_snapshot;self.stop=stop;self.monitor=monitor;self.capture_banner=capture_banner;self.on_scoreboard=on_scoreboard
+        self.inbox=ScoreboardInbox();self.frames=MapFrames()
         self.error="";self.workers=[]
         self.last_title=None
         self.title_scoreboard=False
@@ -161,7 +218,7 @@ class MatchScreenMonitor:
 
     def start(self):
         import threading
-        for target in (self._run,self._maps):
+        for target in (self._run,self._maps,self._map_capture):
             worker=threading.Thread(target=target,daemon=True)
             self.workers.append(worker);worker.start()
 
@@ -169,14 +226,9 @@ class MatchScreenMonitor:
         self.inbox.clear()
 
     def _submit_map(self,image,at):
-        import queue
         from dbd_tracker.map_overlay import region
         box=region((0,0,*image.size),"map")
-        crop=image.crop(box)
-        try:self.frames.get_nowait()
-        except queue.Empty:pass
-        try:self.frames.put_nowait((crop,at))
-        except queue.Full:pass
+        self.frames.offer(image.crop(box),at)
 
     def _run(self):
         import time
@@ -185,7 +237,7 @@ class MatchScreenMonitor:
             start=time.monotonic()
             try:
                 enabled=self.enabled()
-                if not enabled:self.inbox.clear()
+                if not enabled:self.inbox.clear(include_manual=False)
                 need_map=self.need_map()
                 if enabled or (need_map and self.capture_banner is None):
                     image=self.capture()
@@ -206,7 +258,7 @@ class MatchScreenMonitor:
                             self.last_title=token
                         if self.monitor:self.monitor.scan("scoreboard_watch",(time.monotonic()-at)*1000)
                         if self.title_scoreboard and not self.stop.is_set() and self.enabled():
-                            self.inbox.offer(ScoreboardSnapshot(image,at,self.map_snapshot(at)))
+                            if self.inbox.offer(ScoreboardSnapshot(image,at,self.map_snapshot(at))):self.on_scoreboard(at)
                         elif not self.title_scoreboard:self.inbox.absent()
                     self.error=""
             except Exception as exc:
@@ -214,25 +266,33 @@ class MatchScreenMonitor:
                 self.inbox.absent()
             self.stop.wait(max(.05,.75-(time.monotonic()-start)))
 
+    def _map_capture(self):
+        import time
+        if self.capture_banner is None:return
+        while not self.stop.is_set():
+            start=time.monotonic()
+            if self.need_map():
+                try:
+                    image=self.capture_banner();at=time.monotonic()
+                    if self.monitor:self.monitor.capture("map_watch",True,(at-start)*1000)
+                    self.frames.offer(image,at)
+                except Exception:pass
+            self.stop.wait(max(.05,.4-(time.monotonic()-start)))
+
     def _maps(self):
-        import queue
         import time
         from dbd_tracker.map_overlay import read_map_banner_evidence
         engines={}
         while not self.stop.is_set():
-            start=time.monotonic()
             if not self.need_map():
-                self.stop.wait(.4);continue
+                self.stop.wait(.3);continue
             try:
-                if self.capture_banner is not None:
-                    image=self.capture_banner();at=time.monotonic()
-                    if self.monitor:self.monitor.capture("map_watch",True,(at-start)*1000)
-                else:image,at=self.frames.get(timeout=.25)
-                if time.monotonic()-at>5:continue
+                frame=self.frames.take(time.monotonic())
+                if frame is None:self.stop.wait(.12);continue
+                image,at=frame
+                started=time.monotonic()
                 read=self._reader(self.language(),engines)
                 map_id,verified=read_map_banner_evidence(read,image)
-                if self.monitor:self.monitor.scan("map_watch",(time.monotonic()-at)*1000)
+                if self.monitor:self.monitor.scan("map_watch",(time.monotonic()-started)*1000)
                 if map_id and not self.stop.is_set():self.map_callback(map_id,at,verified)
-            except queue.Empty:pass
-            except Exception:pass
-            self.stop.wait(max(.05,.7-(time.monotonic()-start)))
+            except Exception:self.stop.wait(.2)

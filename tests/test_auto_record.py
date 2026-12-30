@@ -86,6 +86,19 @@ class AutoRecordTests(unittest.TestCase):
             self.assertFalse(store.add(rows,"Tester"))
             self.assertEqual(len(store.list_matches()),1)
 
+    def test_late_map_updates_only_unedited_unknown_match(self):
+        rows=self.rows()
+        with tempfile.TemporaryDirectory() as d:
+            store=tracker.Store(Path(d)/"db.sqlite")
+            self.assertTrue(store.add(rows,"Tester"))
+            normalized,_=tracker.normalize_submission(rows,"Tester")
+            fp=tracker.signature(normalized)
+            self.assertEqual(store.fill_detected_map(fp,"coaltower"),(True,True))
+            self.assertEqual(store.fill_detected_map(fp,"bloodlodge"),(True,False))
+            store.edit_match(1,rows,"Tester",map_id="")
+            self.assertEqual(store.fill_detected_map(fp,"bloodlodge"),(True,False))
+            self.assertEqual(store.list_matches()[0].map_id,"")
+
 
 class IndependentScoreboardTests(unittest.TestCase):
     def image(self,other=False):
@@ -131,6 +144,51 @@ class IndependentScoreboardTests(unittest.TestCase):
         q.remember_manual(image)
         self.assertIsNone(q.claim())
         self.assertFalse(q.offer(ScoreboardSnapshot(image,35)))
+
+    def test_f9_queue_has_priority_even_when_auto_disabled(self):
+        from dbd_tracker.auto_record import ScoreboardInbox,ScoreboardSnapshot
+        q=ScoreboardInbox()
+        auto=ScoreboardSnapshot(self.image(),10,"coaltower")
+        manual=ScoreboardSnapshot(self.image().copy(),11,"coaltower")
+        self.assertTrue(q.offer(auto))
+        q.offer_manual(manual)
+        q.clear(include_manual=False)
+        self.assertEqual(q.claim_request(False),(False,manual))
+        self.assertIsNone(q.claim_request())
+
+    def test_map_buffer_keeps_high_quality_earlier_frame(self):
+        from dbd_tracker.auto_record import MapFrames
+        from PIL import Image,ImageDraw
+        from unittest.mock import patch
+        frames=MapFrames(limit=2)
+        intro=Image.new("RGB",(500,100),"black")
+        ImageDraw.Draw(intro).text((10,30),"COAL TOWER",fill="white")
+        blank=Image.new("RGB",intro.size,"black")
+        other=Image.new("RGB",intro.size,"gray")
+        with patch.object(frames,"quality",side_effect=[.8,.1,.2]):
+            frames.offer(intro,1);frames.offer(blank,2);frames.offer(other,3)
+        self.assertEqual(frames.take(8),(intro,1))
+        self.assertEqual(frames.take(8),(other,3))
+        self.assertIsNone(frames.take(8))
+
+    def test_map_votes_can_arrive_in_quality_order_and_after_next_lobby(self):
+        from dbd_tracker.map_stats import MapVisit
+        v=MapVisit();v.observe("lobby",None,1)
+        self.assertFalse(v.note_map("coaltower",5))
+        self.assertTrue(v.note_map("coaltower",3))
+        self.assertEqual(v.at_capture(40),"coaltower")
+        v.observe("results",None,41)
+        self.assertTrue(v.note_map("coaltower",50,confirmed=True))
+        self.assertEqual(v.confirmed_at,50)
+        self.assertEqual(v.at_capture(40),"coaltower")
+        self.assertEqual(v.at_capture(51),"coaltower")
+        v.observe("lobby",None,60)
+        v.observe("match",None,65)
+        v.observe("results",None,90)
+        v.observe("lobby",None,95)
+        self.assertTrue(v.note_map("bloodlodge",64,confirmed=True))
+        self.assertEqual(v.at_capture(90),"bloodlodge")
+        self.assertEqual(v.at_capture(96),"")
 
     def test_map_snapshot_uses_capture_time_not_processing_time(self):
         from dbd_tracker.map_stats import MapVisit

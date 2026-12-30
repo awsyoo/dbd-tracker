@@ -120,14 +120,27 @@ def _ocr_map(text, *, fuzzy=True):
             return BY_ID["rpd"+direction+"wing"]
     return None
 
-def map_candidates(lines):
-    # A long banner can be split into consecutive OCR boxes. Accept the
-    # joined text only when it exactly matches a known name or alias.
+_MAP_WITH_REALM={}
+for _map in MAPS:
+    _realm=normalize(_map.realm)
+    for _name in (_map.en,_map.ru,*_map.aliases):
+        _label=normalize(_name)
+        _MAP_WITH_REALM[_label+_realm]=_map
+        _MAP_WITH_REALM[_realm+_label]=_map
+
+def _map_text(text,*,fuzzy=True):
+    """OCR sometimes joins the complete map and its region on one text line."""
+    return _ocr_map(text,fuzzy=False) or _MAP_WITH_REALM.get(normalize(text)) or (_ocr_map(text) if fuzzy else None)
+
+def map_candidates(lines,threshold=.80,*,fuzzy=True):
+    # Join up to three adjacent fragments, but require an exact full map name.
     matches={m.id for text,confidence in lines
-             if confidence>=.80 and (m:=_ocr_map(text)) is not None}
-    for (first,a),(second,b) in zip(lines,lines[1:]):
-        if min(a,b)>=.80 and (m:=_ocr_map(first+" "+second,fuzzy=False)):
-            matches.add(m.id)
+             if confidence>=threshold and (m:=_map_text(text,fuzzy=fuzzy)) is not None}
+    for i in range(len(lines)):
+        for width in (2,3):
+            parts=lines[i:i+width]
+            if len(parts)==width and min(c for _,c in parts)>=threshold and (m:=_map_text(" ".join(t for t,_ in parts),fuzzy=False)):
+                matches.add(m.id)
     return matches
 
 def detect_map(lines):
@@ -144,22 +157,25 @@ def read_map_banner(read,image):
     return next(iter(matches)) if len(matches)==1 else None
 
 def read_map_banner_evidence(read,image):
-    """A strong exact name on two contrast variants can survive a brief intro."""
+    """Recover fading text; confirm exact names with independent contrast or realm."""
     from dbd_tracker.ocr_filters import local_text_contrast
     raw=read(image)
     first=map_candidates(raw)
-    if not raw or len(first)>1:return None,False
+    if len(first)>1:return None,False
     enhanced=read(local_text_contrast(image))
-    second=map_candidates([(t,c) for t,c in enhanced if c>=.88])
+    second=map_candidates(enhanced,threshold=.82)
     matches=first|second
     if len(matches)!=1:return None,False
     map_id=next(iter(matches))
-    def exact(lines,threshold):
-        texts=[t for t,c in lines if c>=threshold]+[a+" "+b for (a,c),(b,d) in zip(lines,lines[1:]) if min(c,d)>=threshold]
-        return {m.id for t in texts if (m:=_ocr_map(t,fuzzy=False))}
-    verified=exact(raw,.94)=={map_id} and exact(enhanced,.90)=={map_id}
+    exact_raw=map_candidates(raw,threshold=.90,fuzzy=False)
+    exact_enhanced=map_candidates(enhanced,threshold=.88,fuzzy=False)
+    realm=normalize(BY_ID[map_id].realm)
+    # Complete exact map plus its visible realm is evidence even on one
+    # fading frame. Never promote low-confidence fuzzy/realm-only matches.
+    realm_seen=any(c>=.83 and (normalize(t)==realm or
+        (_map_text(t,fuzzy=False)==BY_ID[map_id] and realm in normalize(t))) for t,c in raw+enhanced)
+    verified=(exact_raw=={map_id} and exact_enhanced=={map_id}) or (realm_seen and (exact_raw=={map_id} or exact_enhanced=={map_id}))
     return map_id,verified
-
 
 def read_end_label(read,image):
     from dbd_tracker.ocr_filters import local_text_contrast
@@ -338,7 +354,7 @@ class OverlayController:
                 self.finish_match()
             # A confirmed intro is already two OCR observations. No need to read it twice again.
             hint=self.map_hint()
-            if phase in ("loading","match") and self.settings.automatic and hint and self.state.current!=hint:
+            if phase in ("unknown","loading","match") and self.settings.automatic and hint and self.state.current!=hint:
                 self.state.current=hint;self.state.pending=hint;self.state.hits=2;self.manual=None;self.notify()
                 self.automatic_map=(hint,now)
             if phase!="unknown":self.last_phase=phase

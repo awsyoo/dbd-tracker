@@ -20,26 +20,50 @@ class MapVisit:
     def __init__(self):self.reset()
     def reset(self):
         self.phase="unknown";self.map_id="";self.at=None;self.entered_at=None
-        self.boundary_at=-1e9;self.map_sample_at=-1e9;self.confirmed_at=-1e9;self.pending_map="";self.map_hits=0;self.history=[]
+        self.boundary_at=-1e9;self.map_sample_at=-1e9;self.confirmed_at=-1e9;self.pending_map="";self.map_hits=0;self.pending_times=set();self.history=[];self.last_scoreboard_at=-1e9
     def _clear_map(self,now):
-        if self.map_id:
-            self.history.append((self.map_id,self.confirmed_at,now))
-            self.history=self.history[-4:]
-        self.map_id="";self.pending_map="";self.map_hits=0
+        start=self.confirmed_at if self.map_id else self.boundary_at
+        if start!=-1e9 and start<now:
+            self.history.append((self.map_id,start,now))
+            self.history=self.history[-6:]
+        self.map_id="";self.pending_map="";self.map_hits=0;self.pending_times=set()
         self.boundary_at=now;self.map_sample_at=-1e9;self.confirmed_at=-1e9
     def note_map(self,map_id,now,confirmed=False):
         """Each capture votes independently; later HUD frames cannot erase a vote."""
-        if not canonical_map_id(map_id) or now<self.boundary_at:return False
-        if now<self.map_sample_at and (not confirmed or now<self.confirmed_at):return False
+        if not canonical_map_id(map_id):return False
+        if now<self.boundary_at:
+            # A buffered intro may be recognized after the next lobby.
+            # Attach strong evidence only to the archived interval containing
+            # that frame, never to the new match or over a known map.
+            if confirmed:
+                for i in range(len(self.history)-1,-1,-1):
+                    old,start,end=self.history[i]
+                    if start<=now<end and not old:
+                        self.history[i]=(map_id,now,end)
+                        return True
+            return False
+        if now<self.map_sample_at and (map_id!=self.pending_map or abs(now-self.map_sample_at)>20) and not confirmed:return False
         if not confirmed:
-            if now==self.map_sample_at:return False
-            self.map_hits=self.map_hits+1 if map_id==self.pending_map and now-self.map_sample_at<=20 else 1
-            self.pending_map=map_id;self.map_sample_at=now
+            if map_id!=self.pending_map or abs(now-self.map_sample_at)>20:self.pending_times=set()
+            if now in self.pending_times:return False
+            self.pending_times.add(now)
+            self.pending_times=set(sorted(self.pending_times)[-8:])
+            self.pending_map=map_id;self.map_sample_at=max(now,self.map_sample_at)
+            self.map_hits=len(self.pending_times)
             if self.map_hits<2:return False
-        if self.map_id and self.map_id!=map_id:self._clear_map(now)
-        self.map_sample_at=now;self.pending_map=map_id;self.map_hits=max(2,self.map_hits)
-        # Preserve the first confirmation time across later reads of the same map.
-        if self.map_id!=map_id:self.confirmed_at=now
+            evidence_at=min(self.pending_times)
+        else:
+            evidence_at=now
+            if map_id!=self.pending_map:self.pending_times=set()
+        # A post-scoreboard intro can identify a new trial even if the game
+        # phase watcher missed the intervening lobby (including the same map).
+        if evidence_at>self.last_scoreboard_at and self.last_scoreboard_at>=self.confirmed_at and self.map_id:
+            self._clear_map(evidence_at)
+        elif self.map_id and self.map_id!=map_id:
+            if evidence_at<self.confirmed_at:return False
+            self._clear_map(evidence_at)
+        self.map_sample_at=max(now,self.map_sample_at);self.pending_map=map_id;self.map_hits=max(2,self.map_hits)
+        if self.map_id!=map_id:self.confirmed_at=evidence_at
         self.map_id=map_id
         if self.phase in ("unknown","menu","lobby") or (self.phase=="results" and self.at is not None and now>self.at):
             self.phase="loading";self.entered_at=now
@@ -47,6 +71,7 @@ class MapVisit:
         return True
     def observe(self,phase,map_id,now):
         if phase not in ("menu","lobby","loading","match","results"):return
+        if phase=="results":self.last_scoreboard_at=max(self.last_scoreboard_at,now)
         if self.at is not None and now<self.at:
             if map_id:self.note_map(map_id,now,confirmed=True)
             return
