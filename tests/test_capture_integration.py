@@ -15,7 +15,7 @@ class CaptureIntegrationTests(unittest.TestCase):
         self.assertEqual(source.count("CaptureAdapter("),1)
         for old in ("ScreenCapture(", "CaptureBroker(", "capture_game(", "GameTarget(", "ImageGrab", "window_capture=capture_window"):
             self.assertNotIn(old,source)
-        for new in ("captures.begin_key()", "captures.key_frame(request)", 
+        for new in ("captures.begin_key()", "captures.key_frame(request)",
                     'captures.watch("scoreboard_watch")', 'captures.watch("map_watch"',
                     "window_capture=captures.background_capture", "captures.start()"):
             self.assertIn(new,source)
