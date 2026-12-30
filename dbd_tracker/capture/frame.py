@@ -1,5 +1,6 @@
 """Immutable, client-relative RGB frames shared by reference inside Tracker."""
 from dataclasses import dataclass, field
+import time
 from uuid import uuid4
 
 MAX_FRAME_BYTES = 128 * 1024 * 1024
@@ -34,12 +35,19 @@ class WindowTarget:
 @dataclass(frozen=True, slots=True)
 class CapturedPixels:
     rgb: bytes
-    monotonic_ns: int
+    monotonic_ns: int  # perf_counter_ns: high-resolution shared clock on Windows Python 3.12
     utc_ns: int
+    legacy_monotonic_ns: int | None = None
 
     def __post_init__(self):
         if not isinstance(self.rgb, bytes) or self.monotonic_ns <= 0 or self.utc_ns <= 0:
             raise ValueError("Expected immutable RGB bytes and valid timestamps")
+        if self.legacy_monotonic_ns is None:
+            # Compatibility for synthetic sources; native backends stamp both
+            # clocks at acquisition. perf_counter and monotonic have different
+            # epochs on Windows Python 3.12.
+            legacy = time.monotonic_ns() - (time.perf_counter_ns() - self.monotonic_ns)
+            object.__setattr__(self, "legacy_monotonic_ns", legacy)
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,7 +67,7 @@ class Frame:
     @property
     def captured_at(self):
         """Compatible with existing consumers' time.monotonic() timestamps."""
-        return self.pixels.monotonic_ns / 1_000_000_000
+        return self.pixels.legacy_monotonic_ns / 1_000_000_000
 
     @property
     def resolution(self):

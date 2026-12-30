@@ -33,7 +33,7 @@ class MetricCounter:
         self._latencies = deque(maxlen=240)
 
     def captured(self, at):
-        now = time.monotonic_ns()
+        now = time.perf_counter_ns()
         with self._lock:
             self._captured += 1
             self._interval = None if self._last is None else (at - self._last) / 1e6
@@ -58,7 +58,7 @@ class MetricCounter:
 
     def snapshot(self):
         with self._lock:
-            age = None if self._last is None else (time.monotonic_ns() - self._last) / 1e6
+            age = None if self._last is None else (time.perf_counter_ns() - self._last) / 1e6
             fps = None
             if len(self._times) >= 2 and self._times[-1] > self._times[0]:
                 fps = (len(self._times) - 1) * 1e9 / (self._times[-1] - self._times[0])

@@ -161,7 +161,7 @@ class CaptureService:
                         disconnect()
                         continue
                     if pixels is not None:
-                        age = (time.monotonic_ns() - pixels.monotonic_ns) / 1e9
+                        age = (time.perf_counter_ns() - pixels.monotonic_ns) / 1e9
                         if age < 0 or age > self.max_frame_age or pixels.monotonic_ns <= last_at:
                             self._metrics.discarded()
                         else:

@@ -15,7 +15,7 @@ def target(hwnd=1, pid=2, bbox=(-10, 20, -6, 23)):
 
 def pixels(t, value=123, at=None):
     return CapturedPixels(bytes([value]) * (t.width * t.height * 3),
-                          time.monotonic_ns() if at is None else at, time.time_ns())
+                          time.perf_counter_ns() if at is None else at, time.time_ns())
 
 
 def wait_until(predicate, timeout=2):
@@ -32,9 +32,10 @@ class FrameBufferTests(unittest.TestCase):
         self.target = target()
         self.buffer = FrameBuffer(capacity=3, max_bytes=150)
         self.generation = self.buffer.begin(self.target)
+        self.base_at = time.perf_counter_ns() - 100_000_000
 
     def publish(self, seq, at=None):
-        f = Frame(seq, self.generation, self.target, pixels(self.target, seq, at))
+        f = Frame(seq, self.generation, self.target, pixels(self.target, seq, self.base_at + seq * 1000 if at is None else at))
         self.assertTrue(self.buffer.publish(f))
         return f
 
@@ -51,7 +52,7 @@ class FrameBufferTests(unittest.TestCase):
         self.assertEqual(self.buffer.latest().image(bounds=(-9, 21, -7, 23)).size, (2, 2))
 
     def test_stale_or_wrong_generation_never_available(self):
-        self.publish(1, time.monotonic_ns() - 2_000_000_000)
+        self.publish(1, time.perf_counter_ns() - 2_000_000_000)
         self.assertIsNone(self.buffer.latest(max_age=.1))
         self.buffer.begin(target(hwnd=3))
         self.assertFalse(self.buffer.publish(Frame(2, self.generation, self.target, pixels(self.target))))
@@ -60,10 +61,10 @@ class FrameBufferTests(unittest.TestCase):
     def test_byte_budget_and_strict_order(self):
         b = FrameBuffer(capacity=3, max_bytes=40)
         generation = b.begin(self.target)
-        f = Frame(1, generation, self.target, pixels(self.target))
+        f = Frame(1, generation, self.target, pixels(self.target, at=self.base_at))
         self.assertTrue(b.publish(f))
         self.assertFalse(b.publish(f))
-        self.assertTrue(b.publish(Frame(2, generation, self.target, pixels(self.target))))
+        self.assertTrue(b.publish(Frame(2, generation, self.target, pixels(self.target, at=self.base_at + 1))))
         self.assertEqual(b.size, 1)
         self.assertEqual(b.bytes_retained, 36)
 
@@ -83,13 +84,18 @@ class FrameBufferTests(unittest.TestCase):
 
     def test_wait_can_pin_frame_after_key_event(self):
         old = self.publish(1)
-        event_ns = time.monotonic_ns()
+        event_ns = old.pixels.monotonic_ns + 1
         self.assertIsNone(self.buffer.wait_latest(timeout=.01, not_before_ns=event_ns))
         new = self.publish(2)
         self.assertIs(self.buffer.wait_latest(timeout=.01, not_before_ns=event_ns), new)
         self.buffer.invalidate()
         self.assertEqual(old.pixels.rgb[0], 1)
         self.assertEqual(new.pixels.rgb[0], 2)
+
+    def test_legacy_time_has_its_own_clock_domain(self):
+        frame = Frame(1, self.generation, self.target,
+                      CapturedPixels(bytes(36), 100, 200, 3000000000))
+        self.assertEqual(frame.captured_at, 3.)
 
     def test_frame_and_pixel_validation(self):
         with self.assertRaises(ValueError):

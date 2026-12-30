@@ -27,7 +27,7 @@ class ReplayBackend:
             self.index = 0
         rgb = self.frames[self.index]
         self.index += 1
-        return CapturedPixels(rgb, time.monotonic_ns(), time.time_ns())
+        return CapturedPixels(rgb, time.perf_counter_ns(), time.time_ns(), time.monotonic_ns())
 
     def close(self):
         self.closed = True

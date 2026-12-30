@@ -46,7 +46,7 @@ class WGCCallbackSession:
 
         @capture.event
         def on_frame_arrived(frame, control):
-            at, utc = time.monotonic_ns(), time.time_ns()
+            at, utc, legacy = time.perf_counter_ns(), time.time_ns(), time.monotonic_ns()
             with self._condition:
                 if (self._closed or self._error or self._converting
                         or at - self._last_conversion < self.period_ns):
@@ -60,7 +60,7 @@ class WGCCallbackSession:
                 image = client_crop(image, self.target)
                 if image.size != (self.target.width, self.target.height):
                     raise CaptureBackendError("Client resized")
-                pixels = CapturedPixels(image.tobytes(), at, utc)
+                pixels = CapturedPixels(image.tobytes(), at, utc, legacy)
                 with self._condition:
                     if not self._closed:
                         self._latest = pixels
@@ -140,7 +140,7 @@ def _wgc_worker(connection, buffer, target, fps):
             memoryview(buffer).cast("B")[:] = pixels.rgb
             # Parent owns the slot until the next read command. No lock or
             # semaphore is shared with a potentially terminated native child.
-            connection.send(("frame", pixels.monotonic_ns, pixels.utc_ns))
+            connection.send(("frame", pixels.monotonic_ns, pixels.utc_ns, pixels.legacy_monotonic_ns))
     except (EOFError, BrokenPipeError):
         pass
     except Exception as exc:
@@ -219,9 +219,9 @@ class WGCBackend:
             message = self._receive(timeout + self.ipc_slack)
             if message == ("empty",):
                 return None
-            if message[0] != "frame" or len(message) != 3:
+            if message[0] != "frame" or len(message) != 4:
                 raise CaptureBackendError("Invalid WGC frame response")
-            return CapturedPixels(bytes(memoryview(self._buffer).cast("B")), message[1], message[2])
+            return CapturedPixels(bytes(memoryview(self._buffer).cast("B")), message[1], message[2], message[3])
         except Exception:
             # No second request after a lost reply; the supervisor must reopen.
             self._broken = True

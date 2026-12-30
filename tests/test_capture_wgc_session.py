@@ -20,7 +20,7 @@ def _transport_worker_main(conn, buffer, target, fps):
             if message[0] == "stop":
                 return
             memoryview(buffer).cast("B")[:] = bytes([111]) * target.byte_count
-            conn.send(("frame", time.monotonic_ns(), time.time_ns()))
+            conn.send(("frame", time.perf_counter_ns(), time.time_ns(), time.monotonic_ns()))
     finally:
         conn.close()
 

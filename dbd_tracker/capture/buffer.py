@@ -72,7 +72,7 @@ class FrameBuffer:
         if self._closed or not self._frames:
             return None
         frame = self._frames[-1]
-        age = time.monotonic_ns() - frame.pixels.monotonic_ns
+        age = time.perf_counter_ns() - frame.pixels.monotonic_ns
         if (frame.sequence <= after or not 0 <= age <= max_age * 1_000_000_000
                 or frame.pixels.monotonic_ns < not_before_ns
                 or (target is not None and frame.target != target)):
