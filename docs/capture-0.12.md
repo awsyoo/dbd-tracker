@@ -44,10 +44,18 @@ The version number describes the target milestone, not a released build.
 
 ## Integration and acceptance
 
-Existing GUI callers are left on their current path until the native backend
-has been validated on Windows. The new package contains independent discovery adapted from the existing
-selector; the legacy application entry points remain unchanged while the new
-backend is tested. The new path additionally requires a verified game
+The development branch routes the GUI consumers through one CaptureService and
+CaptureAdapter: F9, automatic scoreboard capture, maps, timers, timeline, phase
+detection and Twitch. Legacy standalone helpers remain available for compatibility
+until the Windows acceptance gate; the GUI does not call them for capture.
+The capture settings use the existing configuration format with new optional
+fields, and the match database schema is unchanged. The selected candidate is
+WGC, with background capture disabled by default; enable it explicitly as needed.
+F9 pins a fresh immutable snapshot at the key event or requests the next frame
+from the same verified target, and never waits behind recognition. A bounded
+manual inbox refuses new requests when full rather than silently discarding
+already accepted snapshots. The independent watchdog interrupts an overdue
+native worker; only the supervisor reopens sessions. The new path additionally requires a verified game
 executable and process identity; access denied is not a reason to capture
 another window.
 
@@ -69,18 +77,25 @@ on interprocess locks. An unresponsive process is terminated before another
 session can start. Callback timestamps are monotonic and epoch nanoseconds.
 Only callback delivery, not differences between pixels, determines freshness.
 
-There is deliberately no automatic desktop/GDI fallback yet: a screen-region
-grab can include another window when the game is occluded. Select a fallback
-only after verifying its window isolation, then measure its actual reliability.
-When WGC is unavailable the experimental path fails closed.
+The explicit GDI candidate uses foreground-only PrintWindow on the verified
+client window, isolated in a child process; it rejects blank results and
+checks window identity and geometry before and after capture. It does not
+read the desktop. PrintWindow may return blank content for a DirectX game;
+its real reliability must be measured before enabling automatic fallback.
+Desktop Duplication captures the complete desktop output, not a specific
+window, and a screen-region ImageGrab can include unrelated windows. Neither
+is accepted as a fallback under the window-isolation requirement. See the
+[Desktop Duplication API documentation](https://learn.microsoft.com/en-us/windows/win32/direct3ddxgi/desktop-dup-api)
+and [PrintWindow documentation](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-printwindow).
 
 ### Developer probe
 
 From the project's root with the existing Python environment:
 
 ```powershell
-python -m dbd_tracker.capture.diagnostics --seconds 60
-python -m dbd_tracker.capture.diagnostics --seconds 60 --background
+python -m dbd_tracker.capture.diagnostics --backend wgc --seconds 60
+python -m dbd_tracker.capture.diagnostics --backend wgc --seconds 60 --background
+python -m dbd_tracker.capture.diagnostics --backend gdi --seconds 60
 ```
 
 Start the first command, switch to DBD, move or resize it, Alt+Tab, minimize and
@@ -99,9 +114,17 @@ python -m dbd_tracker.capture.diagnostics --replay --seconds 3
 
 Synthetic replay and mocked WGC callbacks do not validate real WGC driver
 behavior. Even if CI passes, measure actual WGC availability with this probe
-on the target PC before routing live modules to it. Compare against the same
+on the target PC before merging the integrated branch. Compare against the same
 window/resolution using the old path and measure process CPU/RSS separately.
+For an eight-hour capture-only soak use --seconds 28800; also run the full GUI
+with all modules enabled for eight hours. Record memory, CPU, child count,
+frame freshness, F9 and auto-record outcomes, and recovery after terminating
+the capture child. Inspect settings and health logs for missed or refused
+requests; exercise window close/reopen, minimize/restore, resolution changes
+and Alt+Tab. Verify the existing match database and settings on a test copy.
+Synthetic unit tests cannot substitute for this acceptance test.
 
 No release version was incremented: merging into main triggers release
-automation. The GUI continues to use its existing capture paths until the
-native acceptance gate is met.
+automation. Milestones 0.12.0 through 0.12.4 have implementation in this branch;
+0.12.5 is blocked on real Windows/game acceptance and measurements. Do not
+remove compatibility paths or publish the branch as stable until then.
