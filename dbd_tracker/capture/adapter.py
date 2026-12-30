@@ -33,6 +33,7 @@ class CaptureAdapter:
         self._lock = threading.Lock()
         self._last = {}
         self._deliveries = 0
+        self._skipped = {}
         self._closed = threading.Event()
         self._cache_lock = threading.Lock()
         self._borrowed = None
@@ -80,6 +81,9 @@ class CaptureAdapter:
             with self._lock:
                 if frame.sequence <= self._last.get(consumer, 0):
                     continue
+                previous = self._last.get(consumer)
+                if previous is not None:
+                    self._skipped[consumer] = self._skipped.get(consumer,0)+max(0,frame.sequence-previous-1)
                 self._last[consumer] = frame.sequence
                 return frame
         raise CaptureCancelled("No fresh game frame")
@@ -123,11 +127,24 @@ class CaptureAdapter:
                                     include_timestamp=True)
         return image, at
 
+    def calibration_image(self, target):
+        """Non-blocking fresh foreground snapshot for calibration views."""
+        if target is None or self.find_window(require_foreground=True) != target:
+            raise CaptureCancelled("Окно игры не активно или кадр недоступен / No fresh foreground game frame")
+        frame = self.service.buffer.latest(target=target, max_age=self.max_age)
+        if frame is None:
+            raise CaptureCancelled("No fresh calibration frame")
+        image = frame.image()
+        if (self.find_window(require_foreground=True) != target
+                or not self.service.buffer.current(frame, max_age=self.max_age)):
+            raise CaptureCancelled("Game window changed or frame expired")
+        return image
+
     def begin_key(self):
         """Pin the freshest game screenshot at the hotkey event, before OCR."""
         at_ns = time.perf_counter_ns()
         selection = self.service.selection()
-        target = selection.target if selection.status == WindowStatus.AVAILABLE else None
+        target = selection.target if selection.status == WindowStatus.AVAILABLE and selection.is_foreground else None
         pinned = (self.service.buffer.latest(target=target, max_age=.15)
                   if target is not None and not self._closed.is_set() else None)
         return KeyCapture(at_ns, target, pinned)
@@ -140,13 +157,17 @@ class CaptureAdapter:
         # If no recently delivered frame was available, wait for the same
         # window only. Never switch a pending F9 request to a different HWND.
         end = time.perf_counter() + timeout
-        while not self._closed.is_set() and self.service.selection().target == request.target:
+        while not self._closed.is_set():
+            selection = self.service.selection()
+            if selection.target != request.target or not selection.is_foreground:
+                break
             remaining = end - time.perf_counter()
             if remaining <= 0:
                 break
             frame = self.service.buffer.wait_latest(timeout=min(.05, remaining), target=request.target,
                                                     not_before_ns=request.at_ns, max_age=self.max_age)
-            if frame is not None and self.service.selection().target == request.target:
+            selection = self.service.selection()
+            if frame is not None and selection.target == request.target and selection.is_foreground:
                 return frame
         raise CaptureCancelled("No fresh frame for F9")
 
@@ -163,8 +184,10 @@ class CaptureAdapter:
     def stats(self):
         with self._lock:
             deliveries = self._deliveries
+            skipped = dict(self._skipped)
         return {"native_grabs": self.service.metrics().captured_frames,
-                "shared_grabs": deliveries, "requests": deliveries}
+                "shared_grabs": deliveries, "requests": deliveries,
+                "consumer_skipped": skipped, "consumer_skipped_total":sum(skipped.values())}
 
     def close(self):
         self._closed.set()

@@ -2,6 +2,13 @@
 
 Recent releases and future changes. The complete historical record is available in the [Russian changelog](CHANGELOG.md). New releases require matching version sections in both files.
 
+## 0.12.5
+
+- One independent verified-window capture service with persistent Windows Graphics Capture, a bounded fresh-frame buffer, and shared delivery to maps, F9, auto-record, timers, timeline, Twitch and calibration views.
+- Independent child watchdog and session recovery without restarting Tracker; window/geometry revalidation. Removed live desktop-grab paths.
+- F9 priority, count and estimated-memory bounds for important snapshots, explicit refusal, capture settings, diagnostic metrics and the historical WGC probe. No game-memory access.
+- Development candidate: foreground-only GDI / PrintWindow is manually selectable. Real Windows/game measurements and an eight-hour soak gate the default backend and stable release.
+
 ## 0.11.11
 
 - Live map, HUD, Twitch and match phase detection continue during results review, saving and synchronization.

@@ -65,8 +65,10 @@ def same_scoreboard(a,b):
 
 class ScoreboardInbox:
     """Bounded local snapshot queue, independent of foreground/UI busy state."""
-    def __init__(self):
+    def __init__(self, max_bytes=192*1024*1024):
         import threading
+        if max_bytes < 1:raise ValueError("Invalid important snapshot budget")
+        self.max_bytes=max_bytes
         self.lock=threading.Lock()
         self.pending=[]
         self.manual=[]
@@ -77,6 +79,20 @@ class ScoreboardInbox:
         self.rejected_manual=0
         self.rejected_automatic=0
 
+    @staticmethod
+    def _estimated_bytes(snapshot):
+        # Pillow RGB typically retains four bytes per pixel internally.
+        return snapshot.image.width*snapshot.image.height*4 if hasattr(snapshot.image,"width") else 0
+
+    def _bytes(self, pending, manual):
+        return sum(self._estimated_bytes(s) for s,_ in (*pending,*manual))
+
+    def stats(self):
+        with self.lock:
+            return {"pending_automatic":len(self.pending),"pending_manual":len(self.manual),
+                    "important_bytes":self._bytes(self.pending,self.manual),
+                    "rejected_automatic":self.rejected_automatic,"rejected_manual":self.rejected_manual}
+
     def absent(self):
         with self.lock:
             self.misses+=1
@@ -86,14 +102,16 @@ class ScoreboardInbox:
         sig=scoreboard_signature(snapshot.image)
         with self.lock:
             self.misses=0
-            if len(self.pending)>=3:
-                self.rejected_automatic+=1;return False
             if snapshot.at<self.retry_at and self.retry_signature is not None and same_scoreboard(sig,self.retry_signature):return False
             # Nothing on a continuously visible results screen should start
             # another review just because the background or selection moves.
             if self.active is not None:return False
             if any(same_scoreboard(sig,old) for old in self.seen) or any(same_scoreboard(sig,v) for _,v in self.manual):
                 self.active=sig;return False
+            if len(self.pending)>=3 or self._bytes(self.pending,self.manual)+self._estimated_bytes(snapshot)>self.max_bytes:
+                # Never evict an accepted distinct match; retry while this
+                # scoreboard remains visible and expose refusal in diagnostics.
+                self.rejected_automatic+=1;return False
             self.active=sig
             self.pending.append((snapshot,sig))
             self.seen.append(sig)
@@ -108,10 +126,11 @@ class ScoreboardInbox:
         sig=scoreboard_signature(snapshot.image)
         with self.lock:
             manual=[(s,v) for s,v in self.manual if not same_scoreboard(sig,v)]
-            if len(manual)>=3:
+            pending=[(s,v) for s,v in self.pending if not same_scoreboard(sig,v)]
+            if len(manual)>=3 or self._bytes(pending,manual)+self._estimated_bytes(snapshot)>self.max_bytes:
                 self.rejected_manual+=1
                 return False
-            self.pending=[(s,v) for s,v in self.pending if not same_scoreboard(sig,v)]
+            self.pending=pending
             self.manual=manual+[(snapshot,sig)]
             return True
 
@@ -244,7 +263,7 @@ class MatchScreenMonitor:
             start=time.monotonic()
             try:
                 enabled=self.enabled()
-                if not enabled:self.inbox.clear(include_manual=False)
+                if not enabled:self.inbox.absent()  # Pause delivery; never discard an already queued snapshot.
                 need_map=self.need_map()
                 if enabled or (need_map and self.capture_banner is None):
                     result=self.capture()

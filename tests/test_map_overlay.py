@@ -126,14 +126,16 @@ class MapOverlayTests(unittest.TestCase):
     def test_map_and_end_share_native_capture(self):
         with tempfile.TemporaryDirectory() as d:
             rect=(-2048,0,0,1152);game=Mock(bbox=rect)
-            c=OverlayController(Mock(),Path(d),lambda:game)
+            c=OverlayController(Mock(),Path(d),lambda:game,capture_broker=Mock())
+            c.settings.enabled=c.settings.automatic=True
             c.ocr=Mock();c.ocr_language="en"
             c.ocr.read.side_effect=[[("Coal Tower",.99)],[("CONTINUE",.99)]]
             bounds=(region(rect,"map")[0],region(rect,"map")[1],region(rect,"end")[2],region(rect,"end")[3])
             image=Image.new("RGB",(bounds[2]-bounds[0],bounds[3]-bounds[1]))
-            with patch("PIL.ImageGrab.grab",return_value=image) as grab:
-                c._scan(c.generation,rect,"en",True)
-                grab.assert_called_once_with(bbox=bounds,all_screens=True)
+            c.capture_broker.capture.return_value=(image,False,1.)
+            c._scan(c.generation,rect,"en",True)
+            c.capture_broker.capture.assert_called_once()
+            self.assertEqual(c.capture_broker.capture.call_args.args[:3],(game,"maps",bounds))
             self.assertEqual(c.results.get_nowait()[:4],(c.generation,"coaltower",True,""))
             for call,box in zip(c.ocr.read.call_args_list,(region(rect,"map"),region(rect,"end"))):
                 self.assertEqual(call.args[0].size,(box[2]-box[0],box[3]-box[1]))

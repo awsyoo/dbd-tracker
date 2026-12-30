@@ -221,7 +221,6 @@ class PhaseController:
     @measured_scan("phase","broker")
     def scan(self,generation,game,profiles,lang,read_map):
         from dbd_tracker.timeline_capture import ScanFrame,ExactOCR
-        from PIL import ImageGrab
         from collections import OrderedDict
         now=time.monotonic()
         def active():return not self.closed and generation==self.generation and self.enabled() and not self.blocked() and self.find_window()==game
@@ -235,7 +234,8 @@ class PhaseController:
                 check()
                 if self.ocr is None:self.ocr=Ocr(self.models,lang,self.pool) if self.pool is not None else Ocr(self.models,lang)
                 return self.ocr
-            frame=ScanFrame(game.bbox,ImageGrab.grab,check,check,lambda:self.broker.capture(game,"phase",game.bbox,active,borrow_full=True,include_timestamp=True))
+            if self.broker is None:raise CaptureCancelled("Shared capture unavailable")
+            frame=ScanFrame(game.bbox,None,check,check,lambda:self.broker.capture(game,"phase",game.bbox,active,borrow_full=True,include_timestamp=True))
             reader=ExactOCR(engine,check,self.ocr_cache)
             from types import SimpleNamespace
             controls=ExactOCR(lambda:SimpleNamespace(read=engine().read_control),check,self.control_cache)

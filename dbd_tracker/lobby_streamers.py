@@ -755,14 +755,11 @@ class StreamerController:
     def _watch_visual(self,generation,game,reference):
         """Cheap foreground-only exit check, independent of queued OCR."""
         try:
-            from PIL import ImageGrab
             def valid():
                 return not self.closed and generation==self.generation and self.settings.enabled and not self.suspended and self.find_window()==game and self.foreground(game)
             if not valid():return
-            if self.capture_broker is not None:
-                image,_,at=self.capture_broker.capture(game,"streamers_visual",game.bbox,valid,borrow_full=True,include_timestamp=True)
-            else:
-                at=time.monotonic();image=ImageGrab.grab(bbox=game.bbox,all_screens=True)
+            if self.capture_broker is None:raise CaptureCancelled("Shared capture unavailable")
+            image,_,at=self.capture_broker.capture(game,"streamers_visual",game.bbox,valid,borrow_full=True,include_timestamp=True)
             if not valid():return
             self.latest_visual=(generation,game,at,image)
             ref_at,ref_image,rows=reference
@@ -773,7 +770,6 @@ class StreamerController:
     @measured_scan("streamers","capture_broker")
     def _scan(self,generation,game,language):
         try:
-            from PIL import ImageGrab
             def active():return not self.closed and generation==self.generation and not self.blocked() and self.find_window()==game and self.settings.enabled and not self.suspended and not self.outside_lobby()
             if not active():return
             if self.ocr is None or self.ocr_language!=language:
@@ -785,10 +781,8 @@ class StreamerController:
                     try:return self.window_capture(game,lambda:active() and self.settings.background_capture and not self.foreground(game))
                     except (OSError,RuntimeError,ImportError) as exc:raise FrameUnavailable(str(exc)) from exc
                 def visible():return active() and self.foreground(game)
-                if self.capture_broker is not None:
-                    image,_,at=self.capture_broker.capture(game,"streamers",game.bbox,visible,borrow_full=True,include_timestamp=True)
-                else:
-                    at=time.monotonic();image=ImageGrab.grab(bbox=game.bbox,all_screens=True)
+                if self.capture_broker is None:raise CaptureCancelled("Shared capture unavailable")
+                image,_,at=self.capture_broker.capture(game,"streamers",game.bbox,visible,borrow_full=True,include_timestamp=True)
                 if not visible():raise CaptureCancelled()
                 return image,at
             latest=self.latest_visual

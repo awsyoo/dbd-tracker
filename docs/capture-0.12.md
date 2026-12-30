@@ -1,9 +1,9 @@
 # Capture architecture: 0.12.x
 
 The migration is incremental. Keep `main` and existing releases working until
-the Windows acceptance gates pass. The application currently has a demand-driven
+the Windows acceptance gates pass. Before migration the application had a demand-driven
 `CaptureBroker`, a persistent GDI worker and a separate one-shot WGC path for
-background Twitch scans. F9 and the automatic scoreboard monitor bypass the
+background Twitch scans. F9 and the automatic scoreboard monitor bypassed the
 broker. No recognition algorithms or history schema are to change.
 
 ## Milestones
@@ -46,8 +46,10 @@ The version number describes the target milestone, not a released build.
 
 The development branch routes the GUI consumers through one CaptureService and
 CaptureAdapter: F9, automatic scoreboard capture, maps, timers, timeline, phase
-detection and Twitch. Legacy standalone helpers remain available for compatibility
-until the Windows acceptance gate; the GUI does not call them for capture.
+detection and Twitch. Calibration views also use the shared current frame. Legacy desktop capture
+functions and live fallback branches have been removed. The old one-shot WGC
+path is retained only for the explicit diagnostics comparison; no GUI consumer
+can invoke it.
 The capture settings use the existing configuration format with new optional
 fields, and the match database schema is unchanged. The selected candidate is
 WGC, with background capture disabled by default; enable it explicitly as needed.
@@ -96,14 +98,26 @@ From the project's root with the existing Python environment:
 python -m dbd_tracker.capture.diagnostics --backend wgc --seconds 60
 python -m dbd_tracker.capture.diagnostics --backend wgc --seconds 60 --background
 python -m dbd_tracker.capture.diagnostics --backend gdi --seconds 60
+python -m dbd_tracker.capture.diagnostics --backend legacy-wgc --seconds 60
+python -m dbd_tracker.capture.diagnostics --backend wgc --seconds 60 --fault-after 20
+python -m dbd_tracker.capture.diagnostics --backend wgc --seconds 28800
 ```
 
 Start the first command, switch to DBD, move or resize it, Alt+Tab, minimize and
 restore it; repeat with background capture explicitly enabled. The JSON output
 reports status, actual recent FPS, capture-to-publication p50/p95 latency from
 a bounded 240-frame sample, buffer bytes, supervisor-rejected frames and
-recovery attempts. These are not actual native dropped-frame counts, overall
-application FPS or full process memory. No screenshots or database files are
+recovery attempts. Read p50/p95 measures parent requests (including one-shot initialization for
+the legacy probe), separate from delivery latency. Process-tree RSS and sampled
+CPU (percent of one logical core) include only the probe and its own children,
+not DBD; RSS is not private memory and short-lived child CPU is a sampled lower
+bound. Peak child count and final remaining children expose process leaks.
+The fault option terminates only this probe's own persistent capture child,
+and requires a new PID and resumed frames. Consumer skips are intentional
+latest-frame selection, not native driver drop counts. Important snapshots
+have separate bounded priority queues (3 manual + 3 automatic and a 192 MiB
+estimated image budget); explicit refusal is reported rather than silently
+evicting distinct accepted captures. Persistent durable queues belong to stage 4. No screenshots or database files are
 created by the probe. Ctrl+C stops it. An exit code of 1 indicates no published
 frames or unsuccessful cleanup. To check core behavior on a non-Windows machine:
 
@@ -124,7 +138,21 @@ requests; exercise window close/reopen, minimize/restore, resolution changes
 and Alt+Tab. Verify the existing match database and settings on a test copy.
 Synthetic unit tests cannot substitute for this acceptance test.
 
-No release version was incremented: merging into main triggers release
-automation. Milestones 0.12.0 through 0.12.4 have implementation in this branch;
-0.12.5 is blocked on real Windows/game acceptance and measurements. Do not
-remove compatibility paths or publish the branch as stable until then.
+The branch version is 0.12.5, a test candidate only. CI builds the branch
+installer without publishing a release; merging into main would trigger
+stable release automation. Real Windows/game acceptance is still required.
+Do not merge to main until validation, comparison and the eight-hour run pass.
+
+On a Windows source checkout with the project dependencies installed, the
+optional interactive script collects comparison, fault-recovery and background
+reports in the current user's local diagnostics directory:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/capture_acceptance.ps1
+powershell -ExecutionPolicy Bypass -File scripts/capture_acceptance.ps1 -Soak
+```
+
+The second command additionally runs an eight-hour capture-only soak. It does
+not prove eight hours of full GUI stability: repeat with all functional
+modules active, monitor F9/automatic results, and keep existing match data
+backed up. Run with the production Tracker closed while measuring the probe.

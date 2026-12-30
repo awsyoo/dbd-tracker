@@ -1,4 +1,4 @@
-"""Share fresh visible game frames across background consumers, never F9."""
+"""Compatibility adapter for explicitly injected image sources; no OS capture."""
 import threading
 import time
 from dbd_tracker.performance_monitor import PerformanceMonitor
@@ -46,9 +46,8 @@ class CaptureBroker:
             x,y,r,t=box
             if not (a<=x<r<=c and b<=y<t<=d):raise ValueError("Invalid shared capture bounds")
             if self._grab is None:
-                from PIL import ImageGrab
-                grab=ImageGrab.grab
-            else:grab=self._grab
+                raise CaptureCancelled("No injected image source")
+            grab=self._grab
             # Single active module: avoid allocating the full game image just
             # to consume a tiny crop, and retain nothing for hypothetical peers.
             if not self.can_share():

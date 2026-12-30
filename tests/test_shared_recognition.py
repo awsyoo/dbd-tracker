@@ -166,7 +166,9 @@ class SharedRecognitionTests(unittest.TestCase):
             from dbd_tracker.hook_timers import core_box
             boxes=[core_box(x) for x in profile.centres(game.bbox)]
             l=min(b[0] for b in boxes);t=min(b[1] for b in boxes);r=max(b[2] for b in boxes);b=max(b[3] for b in boxes)
-            with patch("PIL.ImageGrab.grab",return_value=im.crop((l,t,r,b))),patch("dbd_tracker.hook_timers.observe_icon",return_value=HudObservation(None)) as detect:
+            c.capture_broker=Mock()
+            c.capture_broker.capture.return_value=(im.crop((l,t,r,b)),False,1.)
+            with patch("dbd_tracker.hook_timers.observe_icon",return_value=HudObservation(None)) as detect:
                 c._scan(c.generation,game,{"killer":profile,"survivor":profile})
                 self.assertEqual(detect.call_count,4)
                 generation,result,error,captured_at=c.results.get_nowait()

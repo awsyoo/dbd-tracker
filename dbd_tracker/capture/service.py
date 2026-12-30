@@ -170,8 +170,12 @@ class CaptureService:
                         last_fresh = time.monotonic()
                     if self._stop.is_set():
                         break
-                    with self.watchdog.guard(backend, self.period + getattr(backend, "ipc_slack", .25) + .5, "read"):
-                        pixels = backend.read(timeout=self.period)
+                    read_started = time.perf_counter()
+                    try:
+                        with self.watchdog.guard(backend, self.period + getattr(backend, "ipc_slack", .25) + .5, "read"):
+                            pixels = backend.read(timeout=self.period)
+                    finally:
+                        self._metrics.read_duration((time.perf_counter() - read_started) * 1000)
                     # Do not deliver data acquired across Alt+Tab, a resize,
                     # HWND reuse or minimization.
                     current = self._resolve()

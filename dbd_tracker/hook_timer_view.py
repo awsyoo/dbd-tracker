@@ -167,10 +167,9 @@ def open_timers(parent,controller,language):
         def read():
             capture_job[0]=None
             try:
-                from PIL import ImageGrab
                 game=controller.find_window()
-                if game is None:raise RuntimeError(tr("Окно DBD не активно.","DBD is not in the foreground."))
-                im=ImageGrab.grab(bbox=game.bbox,all_screens=True)
+                if game is None or controller.capture_broker is None:raise RuntimeError(tr("Свежий кадр DBD недоступен.","No fresh DBD frame available."))
+                im=controller.capture_broker.calibration_image(game)
                 if controller.find_window()!=game:raise RuntimeError(tr("Окно изменилось.","Game window changed."))
                 page.winfo_toplevel().deiconify();open_shot(im,chosen)
             except Exception as exc:unlock();messagebox.showerror("DBD Tracker",str(exc),parent=page)

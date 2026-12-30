@@ -99,49 +99,6 @@ class NativeWorker:
             pass
 
 
-def capture_loop(conn, buffer):
-    from PIL import ImageGrab
-    if sys.platform == "win32":
-        import ctypes
-        try:
-            ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
-        except (AttributeError, OSError):
-            pass
-    while True:
-        try:
-            box = conn.recv()
-        except EOFError:
-            return
-        try:
-            image = ImageGrab.grab(bbox=box, all_screens=True).convert("RGB")
-            data = image.tobytes()
-            if len(data) > len(buffer):
-                raise ValueError("Capture size")
-            memoryview(buffer).cast("B")[:len(data)] = data
-            conn.send((True, image.size))
-        except Exception as exc:
-            conn.send((False, type(exc).__name__))
-
-
-class ScreenCapture:
-    def __init__(self):
-        self.worker = NativeWorker(capture_loop, "capture", timeout=2, startup_timeout=5)
-
-    def grab(self, *, bbox, all_screens=True, lock_timeout=.75):
-        from PIL import Image
-        width, height = bbox[2]-bbox[0], bbox[3]-bbox[1]
-        if width <= 0 or height <= 0:
-            raise ValueError("Invalid capture rectangle")
-        def decode(dimensions, buffer):
-            if dimensions != (width, height):
-                raise RuntimeError("Capture dimensions changed")
-            return Image.frombytes("RGB", dimensions, bytes(memoryview(buffer).cast("B")[:width*height*3]))
-        return self.worker.call(tuple(bbox), size=max(width*height*3, 32*1024*1024), decode=decode, lock_timeout=lock_timeout)
-
-    def close(self):
-        self.worker.close()
-
-
 def ocr_loop(conn, buffer, options):
     import numpy as np
     from rapidocr_onnxruntime import RapidOCR

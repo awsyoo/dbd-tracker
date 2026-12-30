@@ -245,6 +245,7 @@ EN = {
     "Ошибка обработки: ": "Processing failed: ",
     "Кадр F9 получен. Ожидает распознавания.": "F9 frame captured. Waiting for recognition.",
     "Ошибка захвата F9: ": "F9 capture failed: ",
+    "Очередь автозахвата заполнена. Заверши предыдущие проверки; текущий снимок не принят.": "Auto-capture queue is full. Finish earlier reviews; the current snapshot was not accepted.",
     "Синхронизация не удалась.": "Sync failed.",
     "Синхронизация не удалась. ": "Sync failed. ",
     "Синхронизация не удалась. Данные в SQLite сохранены; повтори позже. ": "Sync failed. Data is saved locally in SQLite; try again later. ",

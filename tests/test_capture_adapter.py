@@ -98,3 +98,42 @@ class SharedAdapterTests(unittest.TestCase):
             self.assertFalse(q.offer_manual(snaps[3]))
         self.assertEqual(q.rejected_manual,1)
         self.assertEqual([q.claim_request(False)[1] for _ in range(3)],snaps[:3])
+
+    def test_calibration_is_fresh_non_blocking_and_does_not_consume_live_cursor(self):
+        frame=self.put(1)
+        self.assertEqual(self.adapter.calibration_image(self.target).getpixel((0,0)),(100,100,100))
+        self.assertIs(self.adapter.frame(self.target,"timers",lambda:True),frame)
+        self.selection=Selection(WindowStatus.AVAILABLE,self.target,foreground=False)
+        with self.assertRaises(CaptureCancelled):
+            self.adapter.calibration_image(self.target)
+        self.assertIsNone(self.adapter.begin_key().target)
+
+    def test_slow_consumer_skips_older_frames_not_the_fast_consumer(self):
+        self.put(1)
+        self.adapter.frame(self.target,"phase",lambda:True)
+        self.adapter.frame(self.target,"timers",lambda:True)
+        for i in range(2,8):
+            self.put(i)
+            self.assertEqual(self.adapter.frame(self.target,"timers",lambda:True).sequence,i)
+        self.assertEqual(self.adapter.frame(self.target,"phase",lambda:True).sequence,7)
+        self.assertEqual(self.adapter.stats()["consumer_skipped"]["phase"],5)
+        self.assertEqual(self.adapter.stats()["consumer_skipped"]["timers"],0)
+        self.assertLessEqual(self.buffer.size,3)
+
+    def test_byte_budget_protects_already_accepted_manual_and_automatic_frames(self):
+        from PIL import Image
+        from unittest.mock import patch
+        from dbd_tracker.auto_record import ScoreboardInbox,ScoreboardSnapshot
+        q=ScoreboardInbox(max_bytes=80)
+        snaps=[ScoreboardSnapshot(Image.new("RGB",(4,5),(i,0,0)),float(i)) for i in range(3)]
+        with patch("dbd_tracker.auto_record.scoreboard_signature", side_effect=lambda image:image.getpixel((0,0))), patch(
+                "dbd_tracker.auto_record.same_scoreboard",side_effect=lambda a,b:a==b):
+            self.assertTrue(q.offer(snaps[0]))
+            q.absent();q.absent()
+            self.assertFalse(q.offer(snaps[1]))
+            self.assertFalse(q.offer_manual(snaps[2]))
+            self.assertEqual(q.stats()["important_bytes"],80)
+            self.assertIs(q.claim_request()[1],snaps[0])
+            self.assertTrue(q.offer_manual(snaps[2]))
+            self.assertIs(q.claim_request()[1],snaps[2])
+            self.assertEqual(q.stats()["important_bytes"],0)

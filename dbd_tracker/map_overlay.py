@@ -289,7 +289,6 @@ class OverlayController:
     @measured_scan("maps","capture_broker")
     def _scan(self,generation,rect,language,check_end):
         try:
-            from PIL import ImageGrab
             # Revalidate foreground and exact rectangle before reading any pixels.
             if generation!=self.generation or self.blocked():return
             game=self.find_window()
@@ -302,11 +301,8 @@ class OverlayController:
             end_box=region(rect,"end") if check_end else None
             bounds=tuple((min if i<2 else max)(map_box[i],end_box[i]) for i in range(4)) if end_box else map_box
             if not active():return
-            if self.capture_broker is not None:
-                shot,_,captured_at=self.capture_broker.capture(game,"maps",bounds,active,include_timestamp=True)
-            else:
-                captured_at=time.monotonic()
-                shot=ImageGrab.grab(bbox=bounds,all_screens=True)
+            if self.capture_broker is None:raise CaptureCancelled("Shared capture unavailable")
+            shot,_,captured_at=self.capture_broker.capture(game,"maps",bounds,active,include_timestamp=True)
             def crop(box):return shot.crop(tuple(v-bounds[i%2] for i,v in enumerate(box)))
             if not active():return
             with (self.ocr_pool.guard(active) if self.ocr_pool is not None else nullcontext()):

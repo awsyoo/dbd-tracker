@@ -16,6 +16,8 @@ class CaptureMetrics:
     recent_fps: float | None
     delivery_p50_ms: float | None
     delivery_p95_ms: float | None
+    read_p50_ms: float | None
+    read_p95_ms: float | None
 
 
 def _percentile(values, p):
@@ -32,6 +34,7 @@ class MetricCounter:
         self._last = self._interval = None
         self._times = deque(maxlen=240)
         self._latencies = deque(maxlen=240)
+        self._reads = deque(maxlen=240)
 
     def captured(self, at):
         now = time.perf_counter_ns()
@@ -41,6 +44,10 @@ class MetricCounter:
             self._last = at
             self._times.append(at)
             self._latencies.append(max(0, (now - at) / 1e6))
+
+    def read_duration(self, ms):
+        with self._lock:
+            self._reads.append(ms)
 
     def reset_session(self):
         with self._lock:
@@ -69,4 +76,5 @@ class MetricCounter:
                 fps = (len(self._times) - 1) * 1e9 / (self._times[-1] - self._times[0])
             return CaptureMetrics(self._captured, self._recoveries, self._discarded, self._interrupted,
                                   age, self._interval, fps,
-                                  _percentile(self._latencies, .5), _percentile(self._latencies, .95))
+                                  _percentile(self._latencies, .5), _percentile(self._latencies, .95),
+                                  _percentile(self._reads, .5), _percentile(self._reads, .95))

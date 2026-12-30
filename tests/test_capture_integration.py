@@ -34,3 +34,22 @@ class CaptureIntegrationTests(unittest.TestCase):
             tracker.save_config(tracker.validate_settings(cfg),path)
             self.assertEqual(tracker.config(path)["capture"],cfg["capture"])
             self.assertEqual(normalize_capture({"backend":"desktop","fps":"nan","background":"true"}),normalize_capture(None))
+
+    def test_no_desktop_grabs_remain_in_production_python(self):
+        for path in Path(tracker.__file__).parent.rglob("*.py"):
+            with self.subTest(path=path.name):
+                self.assertNotIn("ImageGrab",path.read_text(encoding="utf-8"))
+
+    def test_diagnostics_replay_reports_resources_and_clean_shutdown(self):
+        import subprocess
+        import sys
+        result=subprocess.run([sys.executable,"-m","dbd_tracker.capture.diagnostics","--replay","--seconds","1"],
+                              cwd=Path(tracker.__file__).parents[1],capture_output=True,text=True,timeout=15)
+        self.assertEqual(result.returncode,0,result.stderr)
+        rows=[json.loads(line) for line in result.stdout.splitlines()]
+        final=next(row for row in rows if row.get("final"))
+        self.assertGreater(final["captured_frames"],0)
+        self.assertLessEqual(final["buffer_frames"],3)
+        self.assertGreater(final["tree_rss_bytes"],0)
+        self.assertIsNotNone(final["read_p95_ms"])
+        self.assertEqual(rows[-1],{"clean_shutdown":True,"remaining_child_processes":0})

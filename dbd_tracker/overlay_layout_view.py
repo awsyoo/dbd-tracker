@@ -182,10 +182,9 @@ def open_layout(parent,maps,timers,streamers,language):
         def read():
             state["job"]=None;status.set("")
             try:
-                from PIL import ImageGrab
                 game=maps.find_window()
-                if not game or maps.blocked():raise RuntimeError(tr("Активируй окно игры.","Activate the game window."))
-                shot=ImageGrab.grab(bbox=game.bbox,all_screens=True)
+                if not game or maps.blocked() or maps.capture_broker is None:raise RuntimeError(tr("Свежий кадр DBD недоступен.","No fresh DBD frame available."))
+                shot=maps.capture_broker.calibration_image(game)
                 if maps.find_window()!=game:raise RuntimeError(tr("Окно игры изменилось.","Game window changed."))
                 use_shot(shot)
             except (OSError,RuntimeError) as exc:status.set(str(exc))

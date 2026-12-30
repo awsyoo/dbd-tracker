@@ -487,7 +487,6 @@ class TimerController:
     @measured_scan("timers","capture_broker")
     def _scan(self,generation,game,profiles):
         try:
-            from PIL import ImageGrab
             if generation!=self.generation or self.blocked() or self.find_window()!=game:return
             discover=not profiles or (self.hud_misses>=3 and not self._has_active_timer(time.monotonic()))
             centres={role:p.centres(game.bbox) for role,p in profiles.items()}
@@ -504,12 +503,8 @@ class TimerController:
                     min(r,max(v[2] for v in flat)),min(b,max(v[3] for v in flat)))
             if region[0]>=region[2] or region[1]>=region[3]:return
             def active():return not self.closed and self.settings.enabled and self.phase()!="results" and generation==self.generation and not self.blocked() and self.find_window()==game
-            if self.capture_broker is not None:
-                shot,_,captured_at=self.capture_broker.capture(game,"timers",region,active,include_timestamp=True)
-            else:
-                before=time.monotonic()
-                shot=ImageGrab.grab(bbox=region,all_screens=True)
-                captured_at=(before+time.monotonic())/2
+            if self.capture_broker is None:raise CaptureCancelled("Shared capture unavailable")
+            shot,_,captured_at=self.capture_broker.capture(game,"timers",region,active,include_timestamp=True)
             if generation!=self.generation or self.blocked() or self.find_window()!=game:return
             # Identical calibrated layouts share features, but slots retain their own state.
             features=self.features

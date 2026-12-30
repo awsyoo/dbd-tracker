@@ -31,7 +31,7 @@ from dbd_tracker.capture.window_manager import GameWindow, select_game_window, f
 from dbd_tracker.map_stats import canonical_map_id,map_label,map_choices
 from scripts.update_app import latest_release, validate_checkout, UpdateRateLimited
 
-VERSION = "0.11.11"
+VERSION = "0.12.5"
 FROZEN = bool(getattr(sys, "frozen", False))
 # Bundled assets are in PyInstaller's _internal directory, not beside the exe.
 ROOT = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parents[1]
@@ -2961,19 +2961,6 @@ def sync_google(store,cfg):
     return "Google Таблица обновлена."
 
 
-def capture_game(require_foreground=False,crop_region=None,grab=None):
-    from PIL import ImageGrab
-    selected = find_game_window(require_foreground=True) if require_foreground else find_game_window()
-    if selected is None:raise RuntimeError("Игра больше не на переднем плане. / Game is no longer in the foreground.")
-    # Read only the selected game's visible client rectangle, including negative
-    # coordinates when its display is left/above the Windows primary monitor.
-    # If another window covers the game, OCR validation will refuse a bad capture.
-    image=(grab or ImageGrab.grab)(bbox=crop_region(selected.bbox) if crop_region else selected.bbox, all_screens=True)
-    if require_foreground and find_game_window(require_foreground=True)!=selected:
-        raise RuntimeError("Окно игры сменилось. / Game window changed.")
-    return image
-
-
 def hotkey_messages(user32,stop,msg):
     """Wait for posted messages with a bounded timeout so shutdown can unregister keys."""
     while not stop.is_set():
@@ -3142,7 +3129,8 @@ def run_gui(cfg, store, *, preview_driver=None):
     def capture_status():
         return {**asdict(service.metrics()),"status":service.status.value,
                 "backend":capture_settings["backend"],"target":service.selection().target,
-                "buffer_bytes":service.buffer.bytes_retained}
+                "buffer_bytes":service.buffer.bytes_retained,
+                **captures.stats(),**screen_monitor.inbox.stats()}
     ocr_pool=OCRPool()
     live_blocked=stop.is_set
     foreground_window=lambda:captures.find_window(require_foreground=True)
@@ -4244,6 +4232,7 @@ def run_gui(cfg, store, *, preview_driver=None):
             except (OSError,sqlite3.Error):pass
             refresh_history();refresh_overview();refresh_personal_stats()
     last_health=0.
+    last_auto_rejected=0
     ui_heartbeat=time.monotonic()
     def watch_ui():
         warned=False
@@ -4257,11 +4246,15 @@ def run_gui(cfg, store, *, preview_driver=None):
                 warned=False
     if preview_driver is None:threading.Thread(target=watch_ui,daemon=True,name="dbd-ui-watch").start()
     def pump_once():
-        nonlocal last_health,ui_heartbeat
+        nonlocal last_health,ui_heartbeat,last_auto_rejected
         nonlocal update_checking,catalog_checking,pending_update,capture_map,capture_at,update_tag,capture_automatic,capture_snapshot,dispatching
         if stop.is_set():captures.close();return
         captures.prune()
         now=time.monotonic();ui_heartbeat=now
+        queue_state=screen_monitor.inbox.stats()
+        if queue_state["rejected_automatic"]>last_auto_rejected:
+            last_auto_rejected=queue_state["rejected_automatic"]
+            status.set(L("Очередь автозахвата заполнена. Заверши предыдущие проверки; текущий снимок не принят."))
         if now-last_health>=30:
             last_health=now
             m=service.metrics()

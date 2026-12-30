@@ -89,6 +89,9 @@ class CaptureSettingsView(ttk.Frame):
             lines.append(f"FPS: {val('recent_fps')}  ·  P95: {val('delivery_p95_ms',' ms')}")
             lines.append(self.tr("Отброшено","Rejected")+f": {s.get('discarded_frames',0)}  ·  "+self.tr("Восстановлений","Recovery attempts")+f": {s.get('recoveries',0)}")
             lines.append(self.tr("Буфер","Buffer")+f": {s.get('buffer_bytes',0)/1048576:.1f} MiB")
+            lines.append(self.tr("Пропущено получателями","Skipped by consumers")+f": {s.get('consumer_skipped_total',0)}")
+            lines.append(self.tr("Очередь F9 / авто","F9 / auto queue")+f": {s.get('pending_manual',0)} / {s.get('pending_automatic',0)}")
+            lines.append(self.tr("Не принято F9 / авто","Refused F9 / auto")+f": {s.get('rejected_manual',0)} / {s.get('rejected_automatic',0)}")
             self.readout.set("\n".join(lines))
         except (RuntimeError,tk.TclError):
             pass

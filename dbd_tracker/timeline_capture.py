@@ -274,7 +274,8 @@ class ScanFrame:
             if self.shared_capture is not None:
                 result=self.shared_capture();self.image,native=result[:2];self.grabs+=int(native);self.shared_grabs+=int(not native)
                 if len(result)==3:self.captured_at=result[2]
-            else:self.image=self.grab(bbox=self.rect,all_screens=True);self.grabs+=1
+            elif self.grab is not None:self.image=self.grab(bbox=self.rect,all_screens=True);self.grabs+=1
+            else:raise CaptureCancelled("Shared capture unavailable")
             if self.captured_at is None:self.captured_at=time.monotonic()
             self.capture_ms+=(time.perf_counter()-start)*1000
             self.check()
@@ -455,7 +456,6 @@ class TimelineController:
 
     @measured_scan("timeline","capture_broker")
     def scan(self,generation,game,profiles,language,recording,read_names,read_end,read_banner,read_scores=True,read_counter=True):
-        from PIL import ImageGrab
         now=time.monotonic()
         try:
             if self.closed or generation!=self.generation or not self.enabled() or self.blocked() or self.find_window()!=game:return
@@ -468,10 +468,10 @@ class TimelineController:
             def foreground_check():
                 check()
                 if self.find_window()!=game:raise CaptureCancelled("Foreground changed")
-            # Read the entire *game client* once. Pillow on Windows captures
-            # the desktop before cropping; extra bbox grabs repeat that work.
+            # Borrow one game-client frame from the independent shared producer.
+            if self.capture_broker is None:raise CaptureCancelled("Shared capture unavailable")
             def shared():return self.capture_broker.capture(game,"timeline",rect,lambda:active() and self.find_window()==game,include_timestamp=True,borrow_full=True)
-            frame=ScanFrame(rect,ImageGrab.grab,foreground_check,check,shared if self.capture_broker is not None else None)
+            frame=ScanFrame(rect,None,foreground_check,check,shared)
             features=self.features;old_hits=features.hits;old_calls=features.calls
             schedule=self.hud_schedule;groups=schedule.due(now,recording)
             # HUD states, objectives and chase are always evaluated without OCR.

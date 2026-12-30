@@ -122,3 +122,45 @@ class WGCProcessTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ServiceProcessRecoveryTests(unittest.TestCase):
+    def test_external_child_termination_recovers_without_service_restart(self):
+        from dbd_tracker.capture.service import CaptureService
+        from dbd_tracker.capture.window_manager import WindowManager, Selection, WindowStatus
+        from dbd_tracker.capture.adapter import CaptureAdapter
+        import psutil
+
+        target=WindowTarget(42, 50, (0,0,4,3))
+        selected=Selection(WindowStatus.AVAILABLE,target)
+        manager=WindowManager(lambda:selected,lambda _:selected)
+        created=[]
+        def factory():
+            backend=WGCBackend(worker_target=_transport_worker_main,startup_timeout=8,ipc_slack=.2)
+            created.append(backend)
+            return backend
+        service=CaptureService(manager,factory,fps=12,retry_delay=.05)
+        adapter=CaptureAdapter(service)
+        adapter.start()
+        try:
+            first=service.buffer.wait_latest(timeout=10)
+            self.assertIsNotNone(first)
+            pid=created[0].pid
+            psutil.Process(pid).terminate()
+            # Accepted F9 references survive a child failure even as the
+            # ordinary latest-frame buffer is invalidated and repopulated.
+            deadline=time.monotonic()+12
+            new=None
+            while time.monotonic()<deadline:
+                candidate=service.buffer.wait_latest(timeout=.2,after=first.sequence)
+                if candidate and candidate.generation!=first.generation:
+                    new=candidate
+                    break
+            self.assertIsNotNone(new)
+            self.assertGreater(service.metrics().recoveries,0)
+            self.assertGreaterEqual(len(created),2)
+            self.assertNotEqual(pid,created[-1].pid)
+            self.assertEqual(first.image().getpixel((0,0)),(111,111,111))
+        finally:
+            self.assertTrue(adapter.close())
+        self.assertTrue(all(b.pid is None for b in created))
