@@ -14,6 +14,32 @@ def references():
         return {k:np.asarray(v,dtype=np.float32) for k,v in data['references'].items()} if data['version']==1 else {}
     except (OSError,ValueError,KeyError,TypeError):return {}
 
+# Coarse occupancy descriptors measured from the user's supplied ordinary
+# death scoreboard glyph, at three contrast thresholds. No artwork is stored.
+_DEATH_SHAPE=np.asarray([
+    [.17,.75,.42,.25,0,0,.60,.80,.93,1,.93,.60,.58,.50,.58,.75,.33,.75,.50,.75,.67,.87,.83,.50,.07,.70,.13,0,.47,0,0,0,.50,.63,.83,0],
+    [.17,.87,.58,.50,.17,0,.58,.75,.92,1,1,.63,.60,.60,.60,.80,.47,.70,.33,.63,.25,.63,.58,.13,0,.75,.08,0,.42,0,0,0,.25,.38,.67,0],
+    [.17,.75,.50,.50,.17,0,.50,.75,.92,.87,1,.63,.60,.50,.53,.70,.40,.60,.17,.38,.25,.38,.42,.13,0,.75,0,0,.33,0,0,0,.25,.38,.67,0]
+],dtype=np.float32)
+
+def ordinary_death_shape(image):
+    """Narrow open-jaw skull, not the wider sacrifice glyph or a portrait."""
+    a=np.asarray(image.convert("RGB").resize((48,48),Image.Resampling.BILINEAR),dtype=np.float32)
+    low=a.min(2);lo,hi=np.percentile(low,[40,97])
+    if hi-lo<45:return False
+    neutral=a.max(2)-low<max(35.,(hi-lo)*.6)
+    hits=0
+    for f in (.42,.52,.62):
+        mask=(low>=lo+f*(hi-lo))&neutral
+        if not .045<=mask.mean()<=.30:continue
+        y,x=np.where(mask)
+        x0,x1=int(x.min()),int(x.max())+1;y0,y1=int(y.min()),int(y.max())+1
+        w,h=x1-x0,y1-y0
+        if not (h>=18 and .44<=w/h<=.76 and abs((x0+x1)/2-24)<=6 and abs((y0+y1)/2-24)<=6):continue
+        feature=np.asarray(Image.fromarray((mask[y0:y1,x0:x1]*255).astype("uint8")).resize((6,6),Image.Resampling.BOX),dtype=np.float32).ravel()/255
+        if np.min(np.mean(abs(_DEATH_SHAPE-feature),axis=1))<=.135:hits+=1
+    return hits>=2
+
 def hook_skull_shape(image):
     """Distinguish the curved hook from the wide, central skull silhouette."""
     a=np.asarray(image.convert("RGB").resize((36,36),Image.Resampling.BILINEAR),dtype=np.float32)
@@ -65,6 +91,10 @@ def classify_state(image,obs=None):
     special={"hooked","downed","carried","dead","escaped","sacrificed"}
     if not ((base in special and confidence>=.85) or (best in special and s>=.85 and s-scores[runner]>=.035)) and injury_slash(image):
         return "injured",.94
+    # Require a separate, strong shape check before overriding any portrait
+    # classification. Ordinary death is terminal but does not prove a Mori.
+    if obs.symbol and ordinary_death_shape(image):
+        return "dead",.91
     # Terminal observations cannot be undone by the recorder. Check the actual
     # silhouette when a hook or skull is the strongest reference candidate.
     if best in ("hooked","sacrificed") and s>=.75:

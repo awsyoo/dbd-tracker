@@ -31,6 +31,10 @@ class LobbyJournal:
         self.reason="waiting"
         self.captured_at=0
         self.scan_count=0
+        self.capture_count=0
+        self.processed_count=0
+        self.stale_count=0
+        self.scan_ms=0.
         self.attempted_at=0
         self.request_count=0
         self.overlay_error=False

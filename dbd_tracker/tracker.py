@@ -29,7 +29,7 @@ from dbd_tracker.capture_rates import normalize_rates, interval as capture_inter
 from dbd_tracker.map_stats import canonical_map_id,map_label,map_choices
 from scripts.update_app import latest_release, validate_checkout, UpdateRateLimited
 
-VERSION = "0.11.1"
+VERSION = "0.11.2"
 FROZEN = bool(getattr(sys, "frozen", False))
 # Bundled assets are in PyInstaller's _internal directory, not beside the exe.
 ROOT = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parents[1]
@@ -4211,7 +4211,7 @@ def run_gui(cfg, store, *, preview_driver=None):
                 if e[0]=="capture_request":
                     capture_automatic=e[1]
                     capture_at=time.monotonic()
-                    capture_map=phases.map_visit.candidate(time.monotonic()) if cfg.get("map_tracking_enabled",True) else ""
+                    capture_map=phases.map_visit.candidate(time.monotonic(),scoreboard=True) if cfg.get("map_tracking_enabled",True) else ""
                     # Remove our own overlay before grabbing the scoreboard.
                     overlay.finish_match()
                     timers.finish_match()
@@ -4230,7 +4230,13 @@ def run_gui(cfg, store, *, preview_driver=None):
                     auto_gate.recognized()
                     timeline_id=None
                     if cfg.get("timeline_enabled",False) and len(rows)==5:
-                        try:timeline_id=timeline.freeze(capture_at)
+                        try:
+                            intro=timeline.recorder.intro
+                            session=timeline.recorder.id
+                            timeline_id=timeline.freeze(capture_at)
+                            if not capture_map and cfg.get("map_tracking_enabled",True) and session and session==timeline_id and intro:
+                                from dbd_tracker.map_stats import canonical_map_id
+                                capture_map=canonical_map_id(intro[0])
                         except sqlite3.Error as exc:timeline.error=str(exc)[:160]
                     if automatic and auto_record_ready(rows,cfg["my_nickname"],layout_verified):
                         start_save(rows,timeline_id=timeline_id,map_id=capture_map)

@@ -88,6 +88,18 @@ class HookTimerTests(unittest.TestCase):
         refs["dead"]=[vector(0)]
         self.assertIsNone(classify(vector(0),refs)[0])
 
+    def test_verified_ordinary_death_hint_supersedes_generic_symbol(self):
+        from dbd_tracker.hook_timers import classify_live_icon
+        from dbd_tracker.timeline_hud import ordinary_death_shape
+        refs={state:[] for state in STATES}
+        refs["sacrificed"]=[vector(0)]
+        self.assertEqual(classify_live_icon(HudObservation(vector(0),False,True,("dead",.91)),refs)[0],"dead")
+        self.assertEqual(classify_live_icon(HudObservation(vector(0),False,True,("dead",.78)),refs)[0],"sacrificed")
+        im=Image.new("RGB",(48,48),"#222222")
+        ImageDraw.Draw(im).ellipse((14,7,33,40),fill="white")
+        self.assertFalse(ordinary_death_shape(im))
+        self.assertFalse(ordinary_death_shape(Image.new("RGB",(48,48),"black")))
+
     def test_hook_unhook_delay_independent_timers_and_cancel(self):
         cfg=TimerSettings(ds=True,endurance=True,delay=2)
         a,b=Slot(),Slot()

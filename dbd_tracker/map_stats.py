@@ -22,16 +22,17 @@ class MapVisit:
         self.phase="unknown";self.map_id="";self.at=None;self.entered_at=None
     def observe(self,phase,map_id,now):
         if phase not in ("menu","lobby","loading","match","results"):return
-        if self.at is not None and now-self.at>180:self.reset()
+        if self.at is not None and now-self.at>5400:self.reset()
         if phase in ("menu","lobby") or (phase=="loading" and self.phase in ("match","results")) or (phase=="match" and self.phase=="results"):
             self.map_id=""
         if phase in ("loading","match") and canonical_map_id(map_id):
             self.map_id=map_id
         if phase!=self.phase:self.entered_at=now
         self.phase=phase;self.at=now
-    def candidate(self,now):
+    def candidate(self,now,scoreboard=False):
         if self.at is None or not self.map_id:return ""
         age=now-self.at
+        if scoreboard and self.phase in ("loading","match","results") and 0<=age<=5400:return self.map_id
         # F9 may be pressed before phase confirmation; the review remains editable.
         if self.phase=="results" and 0<=age<=30:return self.map_id
         if self.phase in ("loading","match") and 0<=age<=30:return self.map_id

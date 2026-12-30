@@ -224,7 +224,8 @@ def classify_live_icon(observation,refs,baseline=()):
         hint,certainty=observation.state_hint
         if hint is not None and ((name is None and certainty>=.77) or
                 (name in ("free","injured") and hint=="injured" and certainty>=.82) or
-                (hint in ("hooked","sacrificed") and name in ("hooked","sacrificed") and certainty>=.77)):
+                (hint in ("hooked","sacrificed") and name in ("hooked","sacrificed") and certainty>=.77) or
+                (hint=="dead" and certainty>=.90)):
             return hint,certainty
     return name,confidence
 

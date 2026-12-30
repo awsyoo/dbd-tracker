@@ -160,6 +160,31 @@ def preprocess(image):
     return Image.fromarray(255-m).convert("RGB")
 
 
+def lobby_labels_unchanged(previous,current,audit):
+    """Revalidate a slow OCR result against current visible pixels, without OCR.
+    Match high-frequency text strokes, not the moving scenery. Reject uncertain
+    matches, changed controls, or any changed name; never reuse old positions."""
+    import numpy as np
+    from PIL import ImageFilter
+    if previous.size!=current.size or not audit:return False
+    w,h=previous.size
+    # Include the visible lobby buttons as well as every recognized nickname.
+    boxes=[(.75,.90,.89,.95),(.045,.928,.115,.965)]+[o.box for o in audit if o.box]
+    if len(boxes)!=len(audit)+2:return False
+    for l,t,r,b in boxes:
+        region=(round(l*w),round(t*h),round(r*w),round(b*h))
+        if region[2]-region[0]<6 or region[3]-region[1]<5:return False
+        def strokes(image):
+            crop=image.crop(region).convert("L")
+            gray=np.asarray(crop,dtype=np.float32)
+            blur=np.asarray(crop.filter(ImageFilter.GaussianBlur(1.2)),dtype=np.float32)
+            return np.maximum(gray-blur-5,0).ravel()
+        a,b=strokes(previous),strokes(current)
+        norm=float(np.linalg.norm(a)*np.linalg.norm(b))
+        if norm<100 or float(np.dot(a,b))/norm<.92:return False
+    return True
+
+
 class LobbyOCR:
     def __init__(self, model_folder, language, pool=None):
         from dbd_tracker.map_overlay import Ocr
@@ -167,7 +192,7 @@ class LobbyOCR:
         # English headings remain readable even when nicknames use another script.
         self.reader=Ocr(model_folder,"en",pool).engine
         self.cyrillic_reader=None;self.model_worker=None
-        self.language=language;self.name_cache={};self.label_pass=0
+        self.language=language;self.name_cache={};self.label_pass=0;self.control_cache={}
 
     def alternate_reader(self):
         from dbd_tracker.map_overlay import Ocr
@@ -234,6 +259,12 @@ class LobbyOCR:
         import numpy as np
         w,h=image.size
         crop=image.crop(tuple(round(v*s) for v,s in zip(zone,(w,h,w,h))))
+        # Buttons barely move; exact-pixel reuse avoids repeated inference.
+        import hashlib
+        cache=getattr(self,"control_cache",None)
+        if cache is None:cache=self.control_cache={}
+        token=(zone,crop.size,hashlib.blake2b(crop.tobytes(),digest_size=16).digest())
+        if token in cache:return cache[token]
         arr=cv2.cvtColor(np.asarray(crop.convert("RGB")),cv2.COLOR_RGB2BGR)
         result,_=self.reader(arr,use_det=False,use_cls=False)
         text=str(result[0][0]) if result and float(result[0][1])>=.65 else ""
@@ -242,11 +273,13 @@ class LobbyOCR:
             if reader is not None:
                 alt,_=reader(arr,use_det=False,use_cls=False)
                 if alt and float(alt[0][1])>=.65:text=str(alt[0][0])
+        if len(cache)>=48:cache.clear()
+        if text:cache[token]=text
         return text
 
     def scan(self, image, catalog, my_nick, audit=None):
         self.gate_reason="killer_emblem"
-        ready=self.read_control(image,(.74,.88,.91,.97))
+        ready=self.read_control(image,(.75,.90,.89,.95))
         if key(ready) in {"play","играть","поискигры","searchingformatch"}:
             self.label_pass=0;self.gate_reason="main_menu";return False,[]
         killer=killer_button(image)
@@ -260,7 +293,10 @@ class LobbyOCR:
         quick=[self.read_control(image,(.045,.928,.115,.965)),ready]
         if any(key(x) in {"play","играть","поискигры","searchingformatch"} for x in quick):
             self.label_pass=0;self.gate_reason="main_menu";return False,[]
-        if not lobby_controls(quick):
+        # An independent fresh phase confirmation can replace a missed Back
+        # label, but never a missing Ready label or a positive Play label.
+        phase_ready=getattr(self,"confirmed_lobby",False) and key(ready) in {"ready","unready","notready","готов","готово","неготов","неготово"}
+        if not lobby_controls(quick) and not phase_ready:
             controls=self.read_zone(image,(.0,.90,.17,.99),scale=1.5)+self.read_zone(image,(.74,.88,.91,.97),scale=1.5)
             control_text=[line.text for line in controls if line.confidence>=.65]
             if any(key(x) in {"play","играть","поискигры","searchingformatch"} for x in control_text):
@@ -275,15 +311,35 @@ class LobbyOCR:
             lines=self.read_zone(image,(.29,.09,.94,.32),mask=True,scale=1.7)
             observed=[]
             players=pair_labels(self.refine(image,lines,catalog,my_nick),catalog,my_nick,observed,survivor=True)
-            if not my_nick or not any(o.state=="self" for o in observed):
+            if my_nick and any(o.state=="self" for o in observed):
+                if audit is not None:audit.extend(observed)
+                self.gate_reason="lobby"
+                return True,players
+            if observed:
                 self.gate_reason="survivor_identity"
                 return False,[]
-            if audit is not None:audit.extend(observed)
+            # Role text may disappear during countdown. After proving Ready
+            # and Back, look for the distinct distant killer-lobby labels.
+            # Do not turn an unreadable survivor identity into a lookup.
+            zone=(.29,.34,.56,.55)
+            lines=self.read_zone(image,zone,mask=True,scale=1.7)
+            lines=[line for line in lines if zone[1]<=line.box[1]<=line.box[3]<=zone[3]]
+            observed=[]
+            players=pair_labels(lines,catalog,my_nick,observed)
+            if len(observed)<2 or any(o.state=="self" for o in observed):
+                self.gate_reason="survivor_identity"
+                return False,[]
             self.gate_reason="lobby"
-            return True,players
+            return True,pair_labels(self.refine(image,lines,catalog,my_nick),catalog,my_nick,audit)
         self.gate_reason="lobby"
         zone=(.24,.28,.65,.67)
-        lines=self.read_zone(image,zone,mask=True,scale=1.7)
+        # Most killer-lobby labels are concentrated around the campsite.
+        # Alternate the wider fallback instead of doing two large OCR jobs
+        # on every frame.
+        compact=(.29,.34,.56,.55)
+        current_pass=getattr(self,"label_pass",0)
+        fast_zone=zone if current_pass%3==2 else compact
+        lines=self.read_zone(image,fast_zone,mask=True,scale=1.7)
         # Send the first two ordinary reads promptly when at least one
         # label is available. On subsequent partial reads, rotate the extra
         # OCR pass rather than running two expensive detectors per frame.
@@ -601,10 +657,20 @@ class StreamerController:
                 image,_,captured_at=self.capture_broker.capture(game,"streamers",game.bbox,active,borrow_full=True,include_timestamp=True)
             else:image=ImageGrab.grab(bbox=game.bbox,all_screens=True)
             if not active():return
+            self.messages.put(("captured",generation,captured_at))
             audit=[]
+            self.ocr.confirmed_lobby=self.phase()=="lobby"
             with (self.ocr_pool.guard(active) if self.ocr_pool is not None else nullcontext()):
                 lobby,players=self.ocr.scan(image,self.catalog,self.my_nick(),audit)
-            if active():self.messages.put(("scan",generation,lobby,players,audit,self.ocr.gate_reason,captured_at))
+            original_at=captured_at
+            if lobby and audit and time.monotonic()-captured_at>=max(4.,self.capture_interval()) and active():
+                if self.capture_broker is not None:
+                    fresh,_,fresh_at=self.capture_broker.capture(game,"streamers",game.bbox,active,borrow_full=True,include_timestamp=True)
+                else:
+                    fresh_at=time.monotonic();fresh=ImageGrab.grab(bbox=game.bbox,all_screens=True)
+                self.messages.put(("captured",generation,fresh_at))
+                if lobby_labels_unchanged(image,fresh,audit):captured_at=fresh_at
+            if active():self.messages.put(("scan",generation,lobby,players,audit,self.ocr.gate_reason,captured_at,original_at))
         except CaptureCancelled:return
         except Exception:self.messages.put(("scan_error",generation))
         finally:
@@ -655,10 +721,25 @@ class StreamerController:
                         self.status=status;self.retry_at=0;self.notify()
                     continue
                 if args[0]!=self.generation:continue
-                if kind=="scan":
-                    _,lobby,players,audit,reason,captured_at=args
+                if kind=="captured":
+                    self.journal.capture_count+=1
+                    self.journal.attempted_at=time.time()
+                elif kind=="scan":
+                    _,lobby,players,audit,reason,captured_at,*original=args
                     if self.outside_lobby():continue
-                    if not 0<=now-captured_at<=max(5.,2.5*self.capture_interval()):continue
+                    self.journal.processed_count+=1
+                    self.journal.scan_ms=max(0.,(now-(original[0] if original else captured_at))*1000)
+                    # Keep the last accepted roster, but expose discarded scans
+                    # rather than silently showing an empty journal.
+                    if not 0<=now-captured_at<=max(5.,2.5*self.capture_interval()):
+                        self.journal.stale_count+=1
+                        if not self.lobby_visible(now):
+                            if lobby and audit and not self.journal.rows:
+                                self.journal.scan(audit,{})
+                                self.journal.freeze("stale")
+                            else:self.journal.reason="stale"
+                        self.notify()
+                        continue
                     if self.last_scan_capture is not None and captured_at<=self.last_scan_capture:continue
                     self.last_scan_capture=captured_at
                     self.last_frame=now
@@ -689,12 +770,16 @@ class StreamerController:
                             if self.lobby:self.last_lobby_frame=captured_at
                             self.gate_misses=0
                         else:self.gate_misses+=1
+                        if not self.lobby:
+                            self.journal.reason=reason
+                            self.status="scanning"
                         if reason=="main_menu" or (self.gate_misses>=3 and self.phase()!="lobby"):
                             self.clear(reason)
                             self.last_frame=now
                             self.journal.freeze(reason,observed=True);self.status="main_menu" if reason=="main_menu" else "scanning"
                         # Tolerate a transient miss, but never keep stale badges indefinitely.
                 elif kind=="scan_error":
+                    self.journal.processed_count+=1
                     if not self.lobby:
                         self.journal.freeze("ocr_error",observed=True)
                     self.status="ocr_error"

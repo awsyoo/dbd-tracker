@@ -48,11 +48,20 @@ class AutoRecordTests(unittest.TestCase):
         self.assertFalse(phase_from_controls(lines("CONTINUE"),heading=lines("SETTINGS","MATCH SCOREBOARD")).scoreboard)
         s=PhaseState()
         s.observe(general,1);s.observe(screen,2)
-        self.assertFalse(s.scoreboard_visible(2))
+        self.assertTrue(s.scoreboard_visible(2))  # Exact heading and independent Continue button.
         s.observe(screen,3)
         self.assertTrue(s.scoreboard_visible(3))
         s.observe(Evidence(),4)
         self.assertFalse(s.scoreboard_visible(4))
+
+    def test_exact_title_without_continue_and_slow_ocr(self):
+        screen=phase_from_controls([],heading=[("MATCH SCOREBOARD",.80)])
+        self.assertTrue(screen.scoreboard)
+        state=PhaseState()
+        state.observe(screen,1);state.observe(screen,7)
+        self.assertTrue(state.scoreboard_visible(7))
+        self.assertFalse(state.scoreboard_visible(16))
+        self.assertFalse(phase_from_controls([],heading=[("MATCH DETAILS",.99),("SCOREBOARD",.99)]).scoreboard)
 
     def rows(self):
         return [replace(r,score=10000+r.slot,nickname=r.nickname or "OtherPlayer",

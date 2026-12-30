@@ -154,7 +154,7 @@ class JournalPanel(ttk.Frame):
 
     def render(self,journal):
         tr=self.tr
-        signature=(journal.rows,journal.active,journal.reason,journal.captured_at,journal.attempted_at,journal.scan_count,journal.request_count,journal.overlay_error,journal.overlay_count)
+        signature=(journal.rows,journal.active,journal.reason,journal.captured_at,journal.attempted_at,journal.scan_count,journal.capture_count,journal.processed_count,journal.stale_count,journal.scan_ms,journal.request_count,journal.overlay_error,journal.overlay_count)
         if signature==self.signature:return
         self.signature=signature
         self.count.set(f"{len(journal.rows)}/4")
@@ -227,7 +227,11 @@ class JournalPanel(ttk.Frame):
             tip.text="\n".join(parts);nick_tip.text=item.nickname+"\n"+meaning+(("\n"+tr("Открыть трансляцию","Open stream")) if url else "")
         bits=[]
         if journal.attempted_at:bits.append(tr("Кадр ","Frame ")+moment(journal.attempted_at))
-        if journal.scan_count:bits.append(tr("кадров лобби: ","lobby frames: ")+str(journal.scan_count))
+        bits.append(tr("захвачено: ","captured: ")+str(journal.capture_count))
+        bits.append(tr("обработано: ","processed: ")+str(journal.processed_count))
+        bits.append(tr("кадров лобби: ","lobby frames: ")+str(journal.scan_count))
+        if journal.scan_ms:bits.append(tr("обработка: ","processing: ")+f"{journal.scan_ms/1000:.1f} s")
+        if journal.stale_count:bits.append(tr("устаревших: ","stale: ")+str(journal.stale_count))
         bits.append(tr("запросов Twitch (пакетов): ","Twitch lookup batches: ")+str(journal.request_count))
         if journal.active:bits.append(tr("индикаторов: ","badges: ")+str(journal.overlay_count))
         if journal.captured_at and not journal.active:bits.append(tr("снимок ","snapshot ")+moment(journal.captured_at))

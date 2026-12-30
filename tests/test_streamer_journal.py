@@ -32,6 +32,34 @@ class PublicLobbyTests(unittest.TestCase):
         self.assertEqual(candidates("25*"),("25",))
         ocr.read_zone.assert_called_once()
 
+    def test_countdown_without_role_text_uses_visible_distant_labels(self):
+        ocr=LobbyOCR.__new__(LobbyOCR)
+        ocr.read_control=Mock(side_effect=["READY","","BACK"])
+        ocr.read_zone=Mock(side_effect=[[],labels("DWIGHT FAIRFIELD","PlayerOne",.39,.36)+
+                                            labels("YUI KIMURA","PlayerTwo",.36,.45)])
+        audit=[]
+        with patch("dbd_tracker.lobby_streamers.killer_button",return_value=False):
+            lobby,players=ocr.scan(None,CAT,"SelfPlayer",audit)
+        self.assertTrue(lobby)
+        self.assertEqual({p.nickname for p in players},{"PlayerOne","PlayerTwo"})
+
+    def test_slow_lobby_frame_requires_current_visible_names_and_controls(self):
+        from PIL import Image,ImageDraw
+        from dbd_tracker.lobby_streamers import lobby_labels_unchanged
+        image=Image.new("RGB",(1280,720),(25,25,25))
+        draw=ImageDraw.Draw(image)
+        draw.text((970,655),"READY",fill="white")
+        draw.text((65,673),"BACK",fill="white")
+        draw.text((500,300),"PlayerTTV",fill="white")
+        audit=[Observation("PlayerTTV","YUI KIMURA","candidate",.98,(.38,.41,.47,.44))]
+        self.assertTrue(lobby_labels_unchanged(image,image.copy(),audit))
+        changed=image.copy()
+        ImageDraw.Draw(changed).rectangle((486,295,601,317),fill=(25,25,25))
+        self.assertFalse(lobby_labels_unchanged(image,changed,audit))
+        changed=image.copy()
+        ImageDraw.Draw(changed).rectangle((960,648,1139,684),fill=(25,25,25))
+        self.assertFalse(lobby_labels_unchanged(image,changed,audit))
+
     def test_play_menu_never_scans_names(self):
         ocr=LobbyOCR.__new__(LobbyOCR)
         ocr.read_control=Mock(return_value="PLAY")
@@ -397,6 +425,18 @@ class LobbyExitTests(unittest.TestCase):
         self.tick(103.)
         self.assertFalse(c.lobby)
         self.assertFalse(c.roster.rows)
+
+    def test_capture_and_stale_scan_are_visible_in_journal(self):
+        c=self.controller
+        c.clear()
+        c.messages.put(("captured",c.generation,100.))
+        self.scan(100.,True,"lobby")
+        self.tick(106.)
+        self.assertEqual(c.journal.capture_count,1)
+        self.assertEqual(c.journal.processed_count,1)
+        self.assertEqual(c.journal.stale_count,1)
+        self.assertEqual(c.journal.reason,"stale")
+        c.window.show.assert_not_called()
 
     def test_slow_ocr_cannot_restore_expired_overlay(self):
         c=self.controller

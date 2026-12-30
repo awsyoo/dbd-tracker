@@ -2,6 +2,13 @@
 
 Recent releases and future changes. The complete historical record is available in the [Russian changelog](CHANGELOG.md). New releases require matching version sections in both files.
 
+## 0.11.2
+
+- Detect the final scoreboard using its exact heading even when Continue is unreadable; tolerate slow confirmation scans.
+- Preserve the confirmed map through HUD interruptions and long matches, independent of map overlay visibility.
+- Add a numerical ordinary-death HUD shape feature. The cause is not inferred; an actual Mori HUD capture is still needed for validation.
+- Speed up lobby label detection and expose captured/processed/stale frames, processing time and waiting reasons.
+
 ## 0.11.1
 
 - When the GitHub API is rate-limited, check the official release and verify installer integrity using release metadata.

@@ -25,6 +25,7 @@ class Evidence:
     phase:str=UNKNOWN
     map_id:str|None=None
     scoreboard:bool=False
+    scoreboard_controls:bool=False
 
 
 def keys(lines):
@@ -37,7 +38,7 @@ def heading_keys(lines):
 
 
 def exact_scoreboard_heading(lines):
-    return bool(heading_keys(lines) & {"matchscoreboard","scoreboard","таблицарезультатов","таблицаматча"})
+    return bool(heading_keys([(text,max(confidence,.87)) for text,confidence in lines if confidence>=.74]) & {"matchscoreboard","scoreboard","таблицарезультатов","таблицаматча"})
 
 def scoreboard_heading(lines):
     return bool(heading_keys(lines) & {"matchscoreboard","scoreboard","matchresult","matchresults","итогиматча","результатматча","результатыматча","таблицарезультатов","таблицаматча"})
@@ -52,8 +53,8 @@ def phase_from_controls(right,left=(),heading=()):
     """Independent controls, not arbitrary words elsewhere on the screen."""
     r=keys(right);l=keys(left)
     if in_match_overlay_heading(heading):return Evidence()
-    if detect_end(right) and scoreboard_heading(heading):
-        return Evidence("results",scoreboard=exact_scoreboard_heading(heading))
+    if exact_scoreboard_heading(heading) or (detect_end(right) and scoreboard_heading(heading)):
+        return Evidence("results",scoreboard=exact_scoreboard_heading(heading),scoreboard_controls=detect_end(right))
     if r & {"play","играть","поискигры","searchingformatch","найтиматч"} and l & {"back","backesc","назад","назадesc","esc"}:
         return Evidence("menu")
     if r & {"ready","unready","notready","готов","готово","неготов","неготово"} and l & {"back","backesc","назад","назадesc","esc"}:
@@ -84,16 +85,20 @@ def probe(rect,capture,read,profiles,features,read_map=True,read_control=None,ma
             if objective is not None:
                 map_id=read_map_banner(read,capture(region(rect,"map"))) if read_map and map_during_match else None
                 return Evidence("match",map_id)
-    right=control(capture(zone(.75,.88,.91,.97)))
+    right=control(capture(zone(.75,.90,.89,.95)))
     if detect_end(right):
-        heading=read(capture(zone(.025,.055,.43,.17)))
+        heading=read(capture(zone(.005,.045,.39,.19)))
         if in_match_overlay_heading(heading):return Evidence()
         evidence=phase_from_controls(right,heading=heading)
+        if not evidence.scoreboard:
+            from dbd_tracker.ocr_filters import local_text_contrast
+            improved=phase_from_controls(right,heading=read(local_text_contrast(capture(zone(.005,.045,.39,.19)))))
+            if improved.scoreboard:evidence=improved
     else:
         preliminary=phase_from_controls(right)
         if preliminary.phase!="unknown":return preliminary
         if keys(right)&{"ready","unready","notready","готов","готово","неготов","неготово","play","играть","поискигры","searchingformatch","найтиматч"}:
-            heading=read(capture(zone(.025,.055,.43,.17)))
+            heading=read(capture(zone(.005,.045,.39,.19)))
             if in_match_overlay_heading(heading):return Evidence()
             evidence=phase_from_controls(right,control(capture(zone(.035,.915,.14,.98))),heading)
         else:evidence=Evidence()
@@ -102,10 +107,15 @@ def probe(rect,capture,read,profiles,features,read_map=True,read_control=None,ma
     if not keys(right)&{"ready","unready","готов","готово"}:
         end=control(capture(zone(.87,.90,.98,.98)))
         if detect_end(end):
-            heading=read(capture(zone(.025,.055,.43,.17)))
+            heading=read(capture(zone(.005,.045,.39,.19)))
             if in_match_overlay_heading(heading):return Evidence()
             evidence=phase_from_controls(end,heading=heading)
             if evidence.phase!=UNKNOWN:return evidence
+    # The Continue button may be obscured, localized, or outside its usual
+    # position; the exact final scoreboard heading is independent evidence.
+    heading=read(capture(zone(.005,.045,.39,.19)))
+    evidence=phase_from_controls((),heading=heading)
+    if evidence.phase!=UNKNOWN:return evidence
     if read_map:
         map_id=read_map_banner(read,capture(region(rect,"map")))
         if map_id:return Evidence("loading",map_id)
@@ -116,23 +126,27 @@ class PhaseState:
     """Confirm twice; any contradictory/missing evidence opens the fallback."""
     def __init__(self):self.reset()
     def reset(self):
-        self.phase=UNKNOWN;self.pending=UNKNOWN;self.hits=0;self.at=-1e9;self.scoreboard_hits=0
-        self.map_id=None;self.map_at=-1e9;self.pending_map=None;self.map_hits=0
+        self.phase=UNKNOWN;self.pending=UNKNOWN;self.hits=0;self.at=-1e9;self.scoreboard_hits=0;self.scoreboard_controls=False
+        self.map_id=None;self.map_at=-1e9;self.pending_map=None;self.map_hits=0;self.pending_map_at=-1e9
     def observe(self,evidence,now):
-        if now-self.at>3:self.reset()
+        if now-self.at>12:self.reset()
+        elif now-self.at>3:
+            self.phase=self.pending=UNKNOWN;self.hits=0
         if now<=self.at:return
         self.at=now
         self.scoreboard_hits=self.scoreboard_hits+1 if evidence.phase=="results" and evidence.scoreboard else 0
+        self.scoreboard_controls=evidence.scoreboard and evidence.scoreboard_controls
         if evidence.phase not in PHASES:
-            self.phase=self.pending=UNKNOWN;self.hits=0;self.pending_map=None;self.map_hits=0
+            self.phase=self.pending=UNKNOWN;self.hits=0
             return
         if evidence.phase!=self.pending:
             self.phase=UNKNOWN;self.pending=evidence.phase;self.hits=1
         else:self.hits+=1
         if evidence.map_id:
-            self.map_hits=self.map_hits+1 if evidence.map_id==self.pending_map else 1
-            self.pending_map=evidence.map_id
-        else:self.pending_map=None;self.map_hits=0
+            self.map_hits=self.map_hits+1 if evidence.map_id==self.pending_map and now-self.pending_map_at<=8 else 1
+            self.pending_map=evidence.map_id;self.pending_map_at=now
+        elif evidence.phase in ("menu","lobby","results") or now-self.pending_map_at>8:
+            self.pending_map=None;self.map_hits=0
         if evidence.map_id and self.map_hits>=2 and evidence.phase in ("loading","match"):
             self.map_id=evidence.map_id;self.map_at=now
         if self.hits>=2:
@@ -141,7 +155,7 @@ class PhaseState:
     def current(self,now):
         return self.phase if 0<=now-self.at<=3 else UNKNOWN
     def scoreboard_visible(self,now):
-        return self.current(now)=="results" and self.scoreboard_hits>=2
+        return 0<=now-self.at<=8 and (self.scoreboard_hits>=2 or self.scoreboard_controls)
 
     def streamer_phase(self,now):
         # Exiting a lobby is safe on the first independent positive sample.
@@ -198,13 +212,13 @@ class PhaseController:
                 check()
                 if self.ocr is None:self.ocr=Ocr(self.models,lang,self.pool) if self.pool is not None else Ocr(self.models,lang)
                 return self.ocr
-            frame=ScanFrame(game.bbox,ImageGrab.grab,check,check,lambda:self.broker.capture(game,"phase",game.bbox,active,borrow_full=True))
+            frame=ScanFrame(game.bbox,ImageGrab.grab,check,check,lambda:self.broker.capture(game,"phase",game.bbox,active,borrow_full=True,include_timestamp=True))
             reader=ExactOCR(engine,check,self.ocr_cache)
             from types import SimpleNamespace
             controls=ExactOCR(lambda:SimpleNamespace(read=engine().read_control),check,self.control_cache)
             with (self.pool.guard(active) if self.pool is not None else nullcontext()):
                 evidence=probe(game.bbox,frame.capture,reader.read,profiles,self.features,read_map,controls.read,self.track_maps() or self.timeline_maps())
-            check();self.results.put((generation,now,evidence,""))
+            check();self.results.put((generation,frame.captured_at or now,evidence,""))
         except CaptureCancelled:return
         except Exception as exc:
             if active():self.results.put((generation,now,Evidence(),str(exc)[:120]))
@@ -224,11 +238,12 @@ class PhaseController:
             while True:
                 try:g,at,evidence,error=self.results.get_nowait()
                 except queue.Empty:break
-                if g==self.generation and game is not None and 0<=now-at<=3 and at>=self.state.at:
+                if g==self.generation and game is not None and 0<=now-at<=(8 if evidence.scoreboard else 3) and at>=self.state.at:
                     self.state.observe(evidence,at);self.error=error
                     if self.track_maps() or self.timeline_maps():
-                        verified=self.state.map_id if at-self.state.map_at<=3 else None
-                        self.map_visit.observe(self.state.current(at),verified,at)
+                        verified=self.state.map_id if evidence.map_id and self.state.map_at==at else None
+                        phase=evidence.phase if verified else self.state.current(at)
+                        self.map_visit.observe(phase,verified,at)
                     else:self.map_visit.reset()
             if not game:return
             # An already confirmed, fresh timeline HUD is independent fast
@@ -237,13 +252,12 @@ class PhaseController:
             if hud_at is not None and 0<=now-hud_at<=1.0 and hud_at>self.state.at:
                 self.state.observe(Evidence("match"),hud_at)
                 if self.track_maps() or self.timeline_maps():
-                    verified=self.state.map_id if hud_at-self.state.map_at<=3 else None
-                    self.map_visit.observe(self.state.current(hud_at),verified,hud_at)
+                    self.map_visit.observe(self.state.current(hud_at),None,hud_at)
             if self.worker and self.worker.is_alive():return
             interval=self.scan_interval()
             if now-self.last_scan<interval:return
             self.last_scan=now
-            read_map=(self.state.pending=="loading" or self.state.pending_map is not None or now-self.last_map>=2.5) and self.current()!="match"
+            read_map=(self.state.pending=="loading" or self.state.pending_map is not None or now-self.last_map>=(.85 if (self.track_maps() or self.timeline_maps()) and not self.map_visit.map_id else 2.5)) and self.current()!="match"
             if (self.track_maps() or self.timeline_maps()) and self.current()=="unknown" and self.state.pending=="match":
                 read_map=True
             if (self.track_maps() or self.timeline_maps()) and self.state.pending_map and not self.state.map_id:read_map=True

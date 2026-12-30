@@ -77,6 +77,20 @@ class MapTests(unittest.TestCase):
         visit.observe("match","",12)
         self.assertEqual(visit.candidate(13),"")
 
+    def test_map_survives_long_match_and_missing_banner_reads(self):
+        visit=MapVisit()
+        visit.observe("loading",A,1)
+        visit.observe("match","",5)
+        visit.observe("results","",900)
+        self.assertEqual(visit.candidate(940,scoreboard=True),A)
+        visit.observe("lobby","",941)
+        self.assertEqual(visit.candidate(942,scoreboard=True),"")
+        state=PhaseState()
+        state.observe(Evidence("loading",A),1)
+        state.observe(Evidence("match"),2)
+        state.observe(Evidence("match",A),3)
+        self.assertEqual(state.map_id,A)
+
     def test_two_matching_map_reads_across_phase_transition(self):
         state=PhaseState()
         state.observe(Evidence("loading",A),0)
