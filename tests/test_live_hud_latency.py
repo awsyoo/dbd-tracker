@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 from PIL import Image
 
 from dbd_tracker.timeline_capture import TimelineController, read_observation
-from dbd_tracker.timeline import Observation, parse_scores
+from dbd_tracker.timeline import Observation
 from dbd_tracker.tracker import Store
 from dbd_tracker.hook_timers import Slot, suggested_profile, HudObservation, TimerController
 from dbd_tracker.game_phase import PhaseController, Evidence
@@ -25,8 +25,12 @@ class LiveHudLatencyTests(unittest.TestCase):
             game=SimpleNamespace(bbox=(0,0,1920,1080))
             c=self.controller(d,game)
             c.features=SimpleNamespace(read=lambda fn,im:fn(im),hits=0,calls=0)
-            c.recorder.begin(time.monotonic()-1,"map")
+            base=time.monotonic()-1
+            c.recorder.begin(base-1,"map")
             image=Image.new("RGB",(1920,1080))
+            # Simulate the shared capture broker clock, rather than relying on
+            # Windows monotonic clock resolution or CPU scheduling.
+            c.capture_broker=SimpleNamespace(capture=Mock())
             entered=threading.Event();release=threading.Event()
             def slow_read(_):
                 entered.set()
@@ -34,43 +38,40 @@ class LiveHudLatencyTests(unittest.TestCase):
                 return [("HIT +300",.99)]
             engine=Mock();engine.read.side_effect=slow_read
             p=suggested_profile()
-            def feed(states):
+            def feed(states,offset):
+                at=base+offset
+                c.capture_broker.capture.return_value=(image,True,at)
                 with patch("dbd_tracker.timeline_capture.classify_state",side_effect=[(state,.95) for state in states]):
                     # Text receives the same frame and is deliberately blocked.
                     c.scan(c.generation,game,[p],"en",True,True,True,False)
                 g,o,error,profile,diag=c.results.get(timeout=.5)
                 self.assertFalse(error);self.assertEqual(diag["performance"]["ocr_calls"],0)
+                self.assertEqual(o.now,at)
                 c.recorder.observe(o)
-            # Keep the asynchronous detector deterministic: classify by frame,
-            # not by a shared mock side-effect sequence.
             status=["free","hooked","free","free"]
-            with patch("PIL.ImageGrab.grab",return_value=image),patch("dbd_tracker.timeline_capture.Ocr",return_value=engine),patch("dbd_tracker.timeline_capture.hud_objectives",return_value=("generator",5,"killer")):
-                # Patch only text inference when the first HUD scan has been
-                # published, so it cannot consume the HUD classification mock.
-                original=read_observation
-                def separate(*args,**kw):
-                    if args[3] is not None:
-                        args[3].read(image)
-                        return Observation(args[0],True,scores=parse_scores([("HIT +300",.99)])),p,{}
-                    return original(*args,**kw)
-                with patch("dbd_tracker.timeline_capture.read_observation",side_effect=separate):
-                    try:
-                        feed(status);self.assertTrue(entered.wait(1))
-                        feed(status)
-                        self.assertEqual(c.recorder.stable[1],"hooked")
-                        feed(["injured","injured","free","free"])
-                        feed(["injured","injured","free","free"])
-                        self.assertEqual(c.recorder.stable[:2],["injured","injured"])
-                        self.assertIn("unhook",[e.type for e in c.recorder.events])
-                        self.assertIn("injured",[e.type for e in c.recorder.events])
-                        self.assertNotIn("gap",[e.type for e in c.recorder.events])
-                        self.assertTrue(c.text_worker.is_alive())
-                        self.assertEqual(engine.read.call_count,1)
-                    finally:
-                        release.set()
-                        if c.text_worker:c.text_worker.join(2)
+            with patch("dbd_tracker.timeline_capture.Ocr",return_value=engine),patch("dbd_tracker.timeline_capture.hud_objectives",return_value=("generator",5,"killer")):
+                try:
+                    feed(status,0.);self.assertTrue(entered.wait(1))
+                    feed(status,0.)  # A repeated snapshot must not confirm a hook.
+                    self.assertIsNone(c.recorder.stable[1])
+                    feed(status,.1)
+                    self.assertEqual(c.recorder.stable[1],"hooked")
+                    feed(["injured","injured","free","free"],.2)
+                    feed(["injured","injured","free","free"],.3)
+                    self.assertEqual(c.recorder.stable[:2],["injured","injured"])
+                    self.assertIn("unhook",[e.type for e in c.recorder.events])
+                    self.assertIn("injured",[e.type for e in c.recorder.events])
+                    self.assertNotIn("gap",[e.type for e in c.recorder.events])
+                    self.assertTrue(c.text_worker.is_alive())
+                    self.assertEqual(engine.read.call_count,1)
+                finally:
+                    release.set()
+                    if c.text_worker:c.text_worker.join(2)
+                self.assertFalse(c.text_worker.is_alive())
+                self.assertFalse(c.text_results.empty())
                 last=c.recorder.last
                 c.apply_text_results(time.monotonic())
+                self.assertFalse(c.text_error)
                 self.assertEqual(c.recorder.last,last)
                 self.assertEqual(c.recorder.stable[:2],["injured","injured"])
             c.close()
