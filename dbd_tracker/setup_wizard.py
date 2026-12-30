@@ -61,7 +61,7 @@ def open_setup(parent,cfg,validate,save):
             ttk.Label(body,text=L("F9 работает при любом режиме. Эти настройки можно изменить позже.","F9 works in every mode. You can change these settings later."),style="Muted.TLabel",wraplength=460).pack(anchor="w",pady=8)
         else:
             ttk.Label(body,text=L("Как записать матч","How to record a match"),style="Section.TLabel").pack(anchor="w")
-            for label in (L("1. Открой итоговую таблицу Dead by Daylight.","1. Open the Dead by Daylight match scoreboard."),L("2. Нажми F9 один раз.","2. Press F9 once."),L("3. Проверь распознанные данные и сохрани матч.","3. Review the recognized data and save the match.")):
+            for label in (L("1. Открой итоговую таблицу Dead by Daylight.","1. Open the Dead by Daylight match scoreboard."),L("2. Матч запишется автоматически; F9 остаётся для ручного захвата.","2. The match is recorded automatically; F9 remains available."),L("3. Если данные сомнительны, проверь их перед сохранением.","3. Review uncertain results before saving.")):
                 ttk.Label(body,text=label,wraplength=460).pack(anchor="w",pady=(8,0))
             ttk.Label(body,text=L("История хранится локально. Google Sheets не требуется.","History is stored locally. Google Sheets is not required."),style="Muted.TLabel",wraplength=460).pack(anchor="w",pady=(12,6))
             ttk.Checkbutton(body,text=L("Открыть тестовый матч без изменения истории","Open a demo match without saving history"),variable=demo).pack(anchor="w")

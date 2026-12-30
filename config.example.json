@@ -9,6 +9,7 @@
   "ui_animations": true,
   "auto_sync_google": false,
   "timeline_enabled": false,
+  "auto_record_matches": true,
   "map_tracking_enabled": true,
   "chase_merge_gap": 5,
   "capture_fps": {

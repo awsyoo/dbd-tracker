@@ -24,6 +24,7 @@ ALLOWED={"maps":{"loading","match"},"timers":{"match"},"streamers":{"lobby"},"ti
 class Evidence:
     phase:str=UNKNOWN
     map_id:str|None=None
+    scoreboard:bool=False
 
 
 def keys(lines):
@@ -34,6 +35,9 @@ def heading_keys(lines):
     # Some OCR engines split a heading across adjacent boxes.
     return keys(lines) | keys([(a+" "+b,min(c,d)) for (a,c),(b,d) in zip(lines,lines[1:])])
 
+
+def exact_scoreboard_heading(lines):
+    return bool(heading_keys(lines) & {"matchscoreboard","scoreboard","таблицарезультатов","таблицаматча"})
 
 def scoreboard_heading(lines):
     return bool(heading_keys(lines) & {"matchscoreboard","scoreboard","matchresult","matchresults","итогиматча","результатматча","результатыматча","таблицарезультатов","таблицаматча"})
@@ -49,7 +53,7 @@ def phase_from_controls(right,left=(),heading=()):
     r=keys(right);l=keys(left)
     if in_match_overlay_heading(heading):return Evidence()
     if detect_end(right) and scoreboard_heading(heading):
-        return Evidence("results")
+        return Evidence("results",scoreboard=exact_scoreboard_heading(heading))
     if r & {"play","играть","поискигры","searchingformatch","найтиматч"} and l & {"back","backesc","назад","назадesc","esc"}:
         return Evidence("menu")
     if r & {"ready","unready","notready","готов","готово","неготов","неготово"} and l & {"back","backesc","назад","назадesc","esc"}:
@@ -112,11 +116,13 @@ class PhaseState:
     """Confirm twice; any contradictory/missing evidence opens the fallback."""
     def __init__(self):self.reset()
     def reset(self):
-        self.phase=UNKNOWN;self.pending=UNKNOWN;self.hits=0;self.at=-1e9
+        self.phase=UNKNOWN;self.pending=UNKNOWN;self.hits=0;self.at=-1e9;self.scoreboard_hits=0
         self.map_id=None;self.map_at=-1e9;self.pending_map=None;self.map_hits=0
     def observe(self,evidence,now):
         if now-self.at>3:self.reset()
+        if now<=self.at:return
         self.at=now
+        self.scoreboard_hits=self.scoreboard_hits+1 if evidence.phase=="results" and evidence.scoreboard else 0
         if evidence.phase not in PHASES:
             self.phase=self.pending=UNKNOWN;self.hits=0;self.pending_map=None;self.map_hits=0
             return
@@ -134,6 +140,9 @@ class PhaseState:
             if self.phase in ("menu","lobby","results"):self.map_id=None
     def current(self,now):
         return self.phase if 0<=now-self.at<=3 else UNKNOWN
+    def scoreboard_visible(self,now):
+        return self.current(now)=="results" and self.scoreboard_hits>=2
+
     def streamer_phase(self,now):
         # Exiting a lobby is safe on the first independent positive sample.
         # Entering still requires the regular two-sample confirmation.
@@ -155,6 +164,7 @@ class PhaseController:
         self.map_visit=MapVisit();self.track_maps=lambda:False;self.timeline_maps=lambda:False;self.hud_hint=lambda:None
     def current(self):return self.state.current(time.monotonic())
     def streamer_phase(self):return self.state.streamer_phase(time.monotonic())
+    def scoreboard_visible(self):return self.state.scoreboard_visible(time.monotonic())
     def allows(self,module):return self.state.allows(module,time.monotonic())
     def map_hint(self):
         return self.state.map_id if time.monotonic()-self.state.map_at<=20 else None

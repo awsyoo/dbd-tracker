@@ -2,6 +2,10 @@
 
 Recent releases and future changes. The complete historical record is available in the [Russian changelog](CHANGELOG.md). New releases require matching version sections in both files.
 
+## 0.11.0
+
+- Automatically record the visible final scoreboard without pressing F9. Reliable results are saved locally; uncertain results open for review. Enabled by default with a settings switch and per-scoreboard duplicate protection.
+
 ## 0.10.10
 
 - Fix Twitch lookups for names with TTV, separators and decorative brackets such as Palych/TTV (). Prioritize explicit Twitch hints; show TV? for unverified hints and gray TV for verified offline channels.

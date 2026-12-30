@@ -16,7 +16,7 @@ Turn your scoreboard into a searchable match history. See your progress, which p
 
 | Match tracking & analysis | Players & loadouts |
 | :--- | :--- |
-| **Scoreboard recognition**<br>Press F9 after a match to read nicknames, characters, scores, results and perks. Correct any mistakes before saving. | **Match history**<br>Search, filter, edit and delete saved matches in one desktop app. |
+| **Scoreboard recognition**<br>Automatically record the visible final scoreboard after a match. Review uncertain fields; F9 remains available. | **Match history**<br>Search, filter, edit and delete saved matches in one desktop app. |
 | **[Personal statistics](#personal-statistics)**<br>Separate survivor and killer results, escape and kill rates, streaks, maps, activity and sessions. | **[Players](docs/player-profiles.md)**<br>Repeat encounters, player profiles, observed shared matches and encounter graph. |
 | **Perks & builds**<br>Compare loadouts, including anonymous participants, with optional local perk artwork and character portraits. | **Characters & matchups**<br>Explore character usage and your results against individual killers. |
 
@@ -26,7 +26,7 @@ Windows 10/11 (64-bit). No Python, Git or Google Sheets setup required.
 
 1. [Download the latest release](https://github.com/awsyoo/dbd-tracker/releases/latest) and run the file ending in `Windows-x64-Setup.exe`.
 2. Open DBD Tracker, choose your language and enter your in-game nickname.
-3. After a match, open **MATCH SCOREBOARD → F9 → review → save**.
+3. After a match, open **MATCH SCOREBOARD**. Reliable results are saved automatically; review uncertain fields. F9 remains available for manual capture.
 
 Character and perk names, translations and aliases update independently of application releases ([catalog updates](docs/user-guide.md#catalog-updates)).
 

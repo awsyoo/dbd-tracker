@@ -17,11 +17,13 @@ class LocalizationTests(unittest.TestCase):
             path.write_text(json.dumps({"my_nickname":"TestPlayer"}))
             self.assertEqual(tracker.config(path)["language"],"ru")
             self.assertFalse(tracker.config(path)["auto_sync_google"])
-            current=tracker.validate_settings({"my_nickname":"TestPlayer","language":"en","auto_check_updates":False,"auto_sync_google":True})
+            self.assertTrue(tracker.config(path)["auto_record_matches"])
+            current=tracker.validate_settings({"my_nickname":"TestPlayer","language":"en","auto_check_updates":False,"auto_sync_google":True,"auto_record_matches":False})
             tracker.save_config(current,path)
             self.assertEqual(tracker.config(path)["language"],"en")
             self.assertIs(tracker.config(path)["auto_check_updates"],False)
             self.assertIs(tracker.config(path)["auto_sync_google"],True)
+            self.assertIs(tracker.config(path)["auto_record_matches"],False)
 
     def test_ui_labels_preserve_internal_perk_values(self):
         self.assertEqual(translate("en","Не распознан"),"Unrecognized")

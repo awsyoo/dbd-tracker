@@ -248,8 +248,8 @@
     "Веб-демонстрация функций приложения, не снимок экрана. Без реальных данных матчей."
   ],
   "strip1": [
-    "One key after every match",
-    "Одна клавиша после матча"
+    "Manual capture also available",
+    "Доступен ручной захват"
   ],
   "strip2": [
     "No account required",
@@ -272,8 +272,8 @@
     "История матчей с редактированием"
   ],
   "f1d": [
-    "Recognize characters, nicknames, scores, outcomes and perks from the scoreboard. Review the result, correct uncertain fields and save it.",
-    "Распознавание персонажей, ников, очков, исходов и перков. Проверь результат, поправь неточности и сохрани."
+    "Automatically record the visible scoreboard. Review uncertain results and edit saved matches.",
+    "Автоматическая запись видимой итоговой таблицы. Проверяй сомнительные данные и редактируй историю."
   ],
   "f2": [
     "Recognize familiar faces",
@@ -388,12 +388,12 @@
     "Запусти DBD Tracker, выбери язык и укажи ник. Опробуй встроенный тестовый матч."
   ],
   "step3": [
-    "Press F9 after a match",
-    "Нажми F9 после матча"
+    "Open the final scoreboard",
+    "Открой итоговую таблицу"
   ],
   "step3d": [
-    "Open MATCH SCOREBOARD, press F9, review the recognized results and save.",
-    "Открой итоговый экран MATCH SCOREBOARD, нажми F9, проверь распознанные данные и сохрани."
+    "Open MATCH SCOREBOARD after a match. Reliable results are saved automatically, and uncertain ones open for review. F9 is still available.",
+    "После матча открой MATCH SCOREBOARD. Надёжные данные сохраняются автоматически, сомнительные доступны для проверки. F9 остаётся доступной."
   ],
   "unsigned": [
     "The installer is not code-signed. Windows may display an unknown-publisher warning. Download only from the official Releases page.",

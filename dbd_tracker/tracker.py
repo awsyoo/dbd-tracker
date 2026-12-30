@@ -29,7 +29,7 @@ from dbd_tracker.capture_rates import normalize_rates, interval as capture_inter
 from dbd_tracker.map_stats import canonical_map_id,map_label,map_choices
 from scripts.update_app import latest_release, validate_checkout
 
-VERSION = "0.10.10"
+VERSION = "0.11.0"
 FROZEN = bool(getattr(sys, "frozen", False))
 # Bundled assets are in PyInstaller's _internal directory, not beside the exe.
 ROOT = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parents[1]
@@ -51,7 +51,7 @@ APP_HOME = choose_home()
 DATA = APP_HOME / "data"
 CONFIG = APP_HOME / "config.json"
 DEFAULT_CONFIG = {"my_nickname": "", "spreadsheet_id": "", "service_account_file": "",
-                  "auto_review_min_confidence": 0.80, "language": "en", "auto_check_updates": True, "auto_check_catalog": True, "ui_animations": True, "auto_sync_google": False, "timeline_enabled": False, "map_tracking_enabled": True, "capture_fps": normalize_rates()}
+                  "auto_review_min_confidence": 0.80, "language": "en", "auto_check_updates": True, "auto_check_catalog": True, "ui_animations": True, "auto_sync_google": False, "timeline_enabled": False, "auto_record_matches": True, "map_tracking_enabled": True, "capture_fps": normalize_rates()}
 
 # Perk names are identifiers only; source: DBD Toolbox, patch 10.3.2b (2026-12-19).
 # No game images, descriptions, or match data are bundled.
@@ -510,6 +510,7 @@ def config(path=None, require_nick=True):
     cfg["auto_check_catalog"]=cfg.get("auto_check_catalog") is not False
     cfg["ui_animations"]=cfg.get("ui_animations") is not False
     cfg["auto_sync_google"]=cfg.get("auto_sync_google") is True
+    cfg["auto_record_matches"]=cfg.get("auto_record_matches") is not False
     cfg["timeline_enabled"]=cfg.get("timeline_enabled") is True
     cfg["map_tracking_enabled"]=cfg.get("map_tracking_enabled") is not False
     cfg["capture_fps"]=normalize_rates(cfg.get("capture_fps"))
@@ -533,6 +534,7 @@ def validate_settings(cfg, home=None):
     out["auto_check_catalog"]=out.get("auto_check_catalog") is not False
     out["ui_animations"]=out.get("ui_animations") is not False
     out["auto_sync_google"]=out.get("auto_sync_google") is True
+    out["auto_record_matches"]=out.get("auto_record_matches") is not False
     out["timeline_enabled"]=out.get("timeline_enabled") is True
     out["map_tracking_enabled"]=out.get("map_tracking_enabled") is not False
     out["capture_fps"]=normalize_rates(out.get("capture_fps"))
@@ -607,6 +609,8 @@ def settings_dialog(parent,cfg,transfer=None,catalog_check=None,catalog_status=N
     chase_gap=tk.StringVar(master=win,value=f"{cfg.get('chase_merge_gap',5):g}")
     ttk.Label(frame,text="Объединять погони при паузе менее (с)" if language_of(cfg)=="ru" else "Merge chases with gaps shorter than (s)").grid(row=16,column=0,sticky="w",pady=4)
     ttk.Spinbox(frame,textvariable=chase_gap,from_=0,to=30,increment=1,width=8).grid(row=16,column=1,sticky="e")
+    auto_record=tk.BooleanVar(master=win,value=cfg.get("auto_record_matches",True))
+    ttk.Checkbutton(frame,text="Автоматически записывать матчи" if language_of(cfg)=="ru" else "Automatically record matches",variable=auto_record).grid(row=17,column=0,columnspan=2,sticky="w",pady=3)
     auto_catalog=tk.BooleanVar(master=win,value=cfg.get("auto_check_catalog",True))
     ru=language_of(cfg)=="ru"
     catalog_page=ttk.Frame(notebook,padding=18)
@@ -632,7 +636,7 @@ def settings_dialog(parent,cfg,transfer=None,catalog_check=None,catalog_status=N
         ttk.Button(data_page,text="Экспорт и импорт…" if ru else "Export and import…",command=transfer_data,style="Accent.TButton").pack(anchor="w")
     def commit(event=None):
         try:
-            result=validate_settings({**cfg,"my_nickname":nickname.get(),"spreadsheet_id":sheet.get(),"service_account_file":key.get(),"language":"ru" if lang.get()=="Русский" else "en","auto_check_updates":auto_update.get(),"auto_check_catalog":auto_catalog.get(),"auto_sync_google":auto_sync.get(),"timeline_enabled":timeline_enabled.get(),"map_tracking_enabled":map_tracking.get(),"chase_merge_gap":chase_gap.get(),"ui_animations":animations.get(),"capture_fps":rates.values()})
+            result=validate_settings({**cfg,"my_nickname":nickname.get(),"spreadsheet_id":sheet.get(),"service_account_file":key.get(),"language":"ru" if lang.get()=="Русский" else "en","auto_check_updates":auto_update.get(),"auto_check_catalog":auto_catalog.get(),"auto_sync_google":auto_sync.get(),"auto_record_matches":auto_record.get(),"timeline_enabled":timeline_enabled.get(),"map_tracking_enabled":map_tracking.get(),"chase_merge_gap":chase_gap.get(),"ui_animations":animations.get(),"capture_fps":rates.values()})
             save_config(result)
         except (ValueError,OSError) as exc:
             messagebox.showerror("DBD Tracker",translate("ru" if lang.get()=="Русский" else "en",str(exc)),parent=win)
@@ -1842,6 +1846,7 @@ class Reader:
         source=height_normalized(image)
         original=cv2.cvtColor(np.asarray(source),cv2.COLOR_RGB2BGR)
         layout=locate(source)
+        self.layout_verified=layout.verified
         if not layout.verified and abs(source.width-2048)>45:
             raise ValueError("Не удалось определить расположение итоговой таблицы. Проверь масштаб интерфейса.")
         normalized_image=layout.normalize(source)
@@ -1912,6 +1917,23 @@ def optional_score(value):
         return number if 0<=number<=9999999 else -1
     except (TypeError, ValueError):
         return -1
+
+def auto_record_ready(rows,my_nick,layout_verified=True):
+    """Do not silently record doubtful identities, scores or outcomes.
+
+    Unknown perks remain explicitly unknown and can be edited in history.
+    """
+    if not layout_verified or len(rows)!=5 or sorted(r.slot for r in rows)!=[1,2,3,4,5]:return False
+    own=[r for r in rows if r.status=="self" and text_key(r.nickname)==text_key(my_nick) and r.confidence>=.80]
+    if not my_nick.strip() or len(own)!=1 or sum(r.status=="self" for r in rows)!=1:return False
+    for r in rows:
+        role="killer" if r.slot==5 else "survivor"
+        if r.role!=role or CHARACTERS.get(canonical_character(r.character),{}).get("role")!=role:return False
+        if r.uncertain or r.status not in ("self","player","anonymous") or optional_score(r.score)<0:return False
+        if not r.nickname.strip() or r.confidence<.80:return False
+        if role=="survivor" and (r.outcome=="unknown" or r.outcome not in OUTCOMES):return False
+    return True
+
 
 def normalize_submission(rows,my_nick):
     # The review UI is deliberately permissive. Incomplete OCR fields must
@@ -3032,13 +3054,17 @@ def find_game_window(require_foreground=False):
         raise RuntimeError("Не найдено видимое окно DBD. Не сворачивай игру. Активное окно: " + active[:100])
     return selected
 
-def capture_game():
+def capture_game(require_foreground=False):
     from PIL import ImageGrab
-    selected = find_game_window()
+    selected = find_game_window(require_foreground=True) if require_foreground else find_game_window()
+    if selected is None:raise RuntimeError("Игра больше не на переднем плане. / Game is no longer in the foreground.")
     # Read only the selected game's visible client rectangle, including negative
     # coordinates when its display is left/above the Windows primary monitor.
     # If another window covers the game, OCR validation will refuse a bad capture.
-    return ImageGrab.grab(bbox=selected.bbox, all_screens=True)
+    image=ImageGrab.grab(bbox=selected.bbox, all_screens=True)
+    if require_foreground and find_game_window(require_foreground=True)!=selected:
+        raise RuntimeError("Окно игры сменилось. / Game window changed.")
+    return image
 
 
 def hotkey_messages(user32,stop,msg):
@@ -3103,6 +3129,9 @@ def run_gui(cfg, store, *, preview_driver=None):
         root.deiconify()
     events=queue.Queue()
     busy=threading.Event()
+    capture_lock=threading.Lock()
+    from dbd_tracker.auto_record import AutoRecordGate
+    auto_gate=AutoRecordGate()
     stop=threading.Event()
     reader=None
     stats_window=None
@@ -3197,7 +3226,7 @@ def run_gui(cfg, store, *, preview_driver=None):
                     streamers.settings.enabled and not streamers.suspended,
                     timeline.enabled())
         phases=PhaseController(root,DATA/"overlays"/"models",lambda:find_game_window(require_foreground=True),busy.is_set,
-                               lambda:any(enabled_modules()) or cfg.get("map_tracking_enabled",True),lambda:list(timers.settings.profiles.values()),lambda:overlay.settings.game_language,captures,ocr_pool)
+                               lambda:any(enabled_modules()) or cfg.get("map_tracking_enabled",True) or cfg.get("auto_record_matches",True),lambda:list(timers.settings.profiles.values()),lambda:overlay.settings.game_language,captures,ocr_pool)
         overlay.phase=timers.phase=timeline.phase=phases.current
         streamers.phase=phases.streamer_phase
         for module,controller in (("maps",overlay),("timers",timers),("streamers",streamers),("timeline",timeline),("phase",phases)):
@@ -4124,14 +4153,14 @@ def run_gui(cfg, store, *, preview_driver=None):
     workspace.add_tool("setup","Первичная настройка",lambda:edit_settings(True),("setup","wizard","onboarding","первый запуск"),visible=False)
     workspace.add_tool("updates","Обновления",lambda:check_updates(True),("update","version"),visible=False)
     open_overview_page()
-    def recognize(image):
+    def recognize(image,automatic=False):
         nonlocal reader
         if stop.is_set():return
         started=time.perf_counter()
         try:
             if reader is None: reader=Reader(cfg)
             rows=reader.read(image)
-            events.put(("recognized",reader.review_image,rows))
+            events.put(("recognized",reader.review_image,rows,automatic,reader.layout_verified))
             reader.review_image=None
         except Exception as exc:
             events.put(("notice","recognition_error"))
@@ -4148,53 +4177,62 @@ def run_gui(cfg, store, *, preview_driver=None):
         msg=wintypes.MSG()
         try:
             for msg in hotkey_messages(u,stop,msg):
-                if msg.message==0x0312 and msg.wParam==1 and not busy.is_set():
-                    busy.set()
-                    events.put(("capture_request",))
+                if msg.message==0x0312 and msg.wParam==1:
+                    with capture_lock:
+                        if not busy.is_set():
+                            busy.set()
+                            events.put(("capture_request",False))
                 elif msg.message==0x0312 and msg.wParam==2:
                     events.put(("overlay_toggle",))
         finally:
             u.UnregisterHotKey(None,1)
             if overlay_key:u.UnregisterHotKey(None,2)
-    def capture_worker():
+    def capture_worker(automatic=False):
         if stop.is_set():return
         started=time.perf_counter()
         try:
-            image=capture_game()
+            image=capture_game(require_foreground=True) if automatic else capture_game()
             captures.monitor.capture("scoreboard",True,(time.perf_counter()-started)*1000)
-            events.put(("image",image))
+            events.put(("image",image,automatic))
         except Exception as exc:events.put(("notice","capture_error"));events.put(("complete",L(str(exc)),False))
     capture_map=""
     capture_at=None
+    capture_automatic=False
     def pump():
-        nonlocal update_checking,catalog_checking,pending_update,capture_map,capture_at,update_tag
+        nonlocal update_checking,catalog_checking,pending_update,capture_map,capture_at,update_tag,capture_automatic
         if stop.is_set():captures.close();return
         captures.prune(busy.is_set())
         try:
             while True:
                 e=events.get_nowait()
                 if e[0]=="capture_request":
+                    capture_automatic=e[1]
                     capture_at=time.monotonic()
                     capture_map=phases.map_visit.candidate(time.monotonic()) if cfg.get("map_tracking_enabled",True) else ""
                     # Remove our own overlay before grabbing the scoreboard.
                     overlay.finish_match()
                     timers.finish_match()
                     streamers.finish_match()
-                    root.after(120,lambda:threading.Thread(target=capture_worker,daemon=True).start())
+                    root.after(120,lambda automatic=capture_automatic:threading.Thread(target=capture_worker,args=(automatic,),daemon=True).start())
                 elif e[0]=="overlay_toggle":
                     overlay.toggle_visibility();timers.toggle_visibility();streamers.toggle_visibility()
                 elif e[0]=="overlay_key_error":
                     status.set(L("F10 недоступна: клавиша занята."));notify("f10_error")
                 elif e[0]=="image":
                     status.set(L("Распознавание... Можно выйти из итоговой таблицы."))
-                    threading.Thread(target=recognize,args=(e[1],),daemon=True).start()
+                    threading.Thread(target=recognize,args=(e[1],e[2]),daemon=True).start()
                 elif e[0]=="recognized":
                     rows=e[2]
+                    automatic,layout_verified=e[3:5]
+                    auto_gate.recognized()
                     timeline_id=None
                     if cfg.get("timeline_enabled",False) and len(rows)==5:
                         try:timeline_id=timeline.freeze(capture_at)
                         except sqlite3.Error as exc:timeline.error=str(exc)[:160]
-                    review(e[1],rows,timeline_id=timeline_id,map_id=capture_map)
+                    if automatic and auto_record_ready(rows,cfg["my_nickname"],layout_verified):
+                        start_save(rows,timeline_id=timeline_id,map_id=capture_map)
+                    else:
+                        review(e[1],rows,timeline_id=timeline_id,map_id=capture_map)
                 elif e[0]=="notice":
                     notify(e[1])
                 elif e[0]=="catalog":
@@ -4232,10 +4270,21 @@ def run_gui(cfg, store, *, preview_driver=None):
                     status.set(L("Обновление не удалось: ")+e[1][:220]);notify("update_error")
                 elif e[0]=="complete":
                     finish(e[1],e[2])
-                    if not e[2]:
+                    if not e[2] and not capture_automatic:
                         root.deiconify()
+                    capture_automatic=False
         except queue.Empty:
             pass
+        if not busy.is_set():
+            auto_gate.observe(phases.current())
+            # The phase controller already samples the screen. No new polling
+            # or OCR loop is created for automatic recording.
+            with capture_lock:
+                if auto_gate.claim(time.monotonic(),enabled=cfg.get("auto_record_matches",True),
+                                   scoreboard=phases.scoreboard_visible(),
+                                   busy=busy.is_set() or root.grab_current() is not None):
+                    busy.set()
+                    events.put(("capture_request",True))
         if offer_update():return
         root.after(100,pump)
     if preview_driver is not None:

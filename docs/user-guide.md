@@ -73,7 +73,7 @@ Click **Test match** in the main window to explore the review screen and search 
 
 ### Record your first match
 
-After each match, open **MATCH SCOREBOARD**, press **F9**, review the results, and press Save (Ctrl+Enter). The tracker locates the repeated scoreboard grid across different resolutions and UI scales; unfamiliar layouts may still need a corrected game UI scale or manual review. Anonymous players are included in match and perk statistics, but their nicknames are not recorded. Visible nicknames are retained even when a player is replaced by a bot.
+After each match, open **MATCH SCOREBOARD** and keep it visible until capture. Automatic recording is enabled by default in Settings → General. Reliable results are saved automatically; uncertain results open the review dialog (Save / Ctrl+Enter). Unknown perks remain unknown and can be edited in history. If automatic detection fails, press **F9** to capture manually. The tracker locates the repeated scoreboard grid across different resolutions and UI scales; unfamiliar layouts may still need a corrected game UI scale or manual review. Anonymous players are included in match and perk statistics, but their nicknames are not recorded. Visible nicknames are retained even when a player is replaced by a bot.
 
 Example of the encounter summary (fictional data):
 
