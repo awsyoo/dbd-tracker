@@ -112,7 +112,7 @@ class PublicTwitchTests(unittest.TestCase):
         fake=FakeTransport({"one":Response(429,"rate limited",{"Retry-After":"90"})})
         r=self.resolver(fake)
         self.assertEqual(r.check(["one"],100),{})
-        self.assertEqual(r.dec_until,190)
+        self.assertAlmostEqual(r.dec_until,190,places=7)
         r.check(["one"],110)
         self.assertLessEqual(len(fake.calls),2)
 
