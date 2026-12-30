@@ -74,6 +74,8 @@ class ScoreboardInbox:
         self.retry_at=0.;self.retry_signature=None
         self.active=None
         self.misses=0
+        self.rejected_manual=0
+        self.rejected_automatic=0
 
     def absent(self):
         with self.lock:
@@ -84,7 +86,8 @@ class ScoreboardInbox:
         sig=scoreboard_signature(snapshot.image)
         with self.lock:
             self.misses=0
-            if len(self.pending)>=3:return False
+            if len(self.pending)>=3:
+                self.rejected_automatic+=1;return False
             if snapshot.at<self.retry_at and self.retry_signature is not None and same_scoreboard(sig,self.retry_signature):return False
             # Nothing on a continuously visible results screen should start
             # another review just because the background or selection moves.
@@ -104,10 +107,13 @@ class ScoreboardInbox:
     def offer_manual(self,snapshot):
         sig=scoreboard_signature(snapshot.image)
         with self.lock:
+            manual=[(s,v) for s,v in self.manual if not same_scoreboard(sig,v)]
+            if len(manual)>=3:
+                self.rejected_manual+=1
+                return False
             self.pending=[(s,v) for s,v in self.pending if not same_scoreboard(sig,v)]
-            self.manual=[(s,v) for s,v in self.manual if not same_scoreboard(sig,v)]
-            self.manual.append((snapshot,sig))
-            self.manual=self.manual[-3:]
+            self.manual=manual+[(snapshot,sig)]
+            return True
 
     def claim_request(self,automatic_enabled=True):
         with self.lock:
@@ -240,9 +246,9 @@ class MatchScreenMonitor:
                 if not enabled:self.inbox.clear(include_manual=False)
                 need_map=self.need_map()
                 if enabled or (need_map and self.capture_banner is None):
-                    image=self.capture()
-                    at=time.monotonic()
-                    if self.monitor:self.monitor.capture("scoreboard_watch",True,(at-start)*1000)
+                    result=self.capture()
+                    image,at=result if isinstance(result,tuple) else (result,time.monotonic())
+                    if self.monitor and not isinstance(result,tuple):self.monitor.capture("scoreboard_watch",True,(at-start)*1000)
                     if need_map and self.capture_banner is None:self._submit_map(image,at)
                     if enabled:
                         pass_number+=1
@@ -273,8 +279,9 @@ class MatchScreenMonitor:
             start=time.monotonic()
             if self.need_map():
                 try:
-                    image=self.capture_banner();at=time.monotonic()
-                    if self.monitor:self.monitor.capture("map_watch",True,(at-start)*1000)
+                    result=self.capture_banner()
+                    image,at=result if isinstance(result,tuple) else (result,time.monotonic())
+                    if self.monitor and not isinstance(result,tuple):self.monitor.capture("map_watch",True,(at-start)*1000)
                     self.frames.offer(image,at)
                 except Exception:pass
             self.stop.wait(max(.05,.4-(time.monotonic()-start)))

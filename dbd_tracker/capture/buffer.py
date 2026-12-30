@@ -79,6 +79,13 @@ class FrameBuffer:
             return None
         return frame
 
+    def current(self, frame, *, max_age=.5):
+        """Validate a borrowed frame without requiring it to be newest."""
+        with self._condition:
+            age = time.perf_counter_ns() - frame.pixels.monotonic_ns
+            return (not self._closed and frame.generation == self._generation
+                    and frame.target == self._target and 0 <= age <= max_age * 1e9)
+
     def latest(self, *, after=0, max_age=.5, target=None, not_before_ns=0):
         """Borrow the newest fresh frame; no image copy and no consumer queue."""
         if not math.isfinite(max_age) or max_age < 0:

@@ -161,10 +161,15 @@ class WindowStatus(str, Enum):
 class Selection:
     status: WindowStatus
     target: WindowTarget | None = None
+    foreground: bool | None = None
 
     def __post_init__(self):
         if self.status == WindowStatus.AVAILABLE and self.target is None:
             raise ValueError("An available window requires a target")
+
+    @property
+    def is_foreground(self):
+        return self.status == WindowStatus.AVAILABLE and self.foreground is not False
 
 
 def discover_native():
@@ -245,6 +250,6 @@ class WindowManager:
         if self._selection.target is not None:
             self._selection = self.probe(self._selection.target)
         result = self._selection
-        if result.status == WindowStatus.BACKGROUND and self.allow_background:
-            return Selection(WindowStatus.AVAILABLE, result.target)
+        if result.status == WindowStatus.BACKGROUND and (self.allow_background() if callable(self.allow_background) else self.allow_background):
+            return Selection(WindowStatus.AVAILABLE, result.target, foreground=False)
         return result

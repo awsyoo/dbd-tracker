@@ -12,7 +12,7 @@ import time
 from dbd_tracker.capture.buffer import FrameBuffer
 from dbd_tracker.capture.frame import Frame
 from dbd_tracker.capture.metrics import MetricCounter
-from dbd_tracker.capture.window_manager import WindowStatus
+from dbd_tracker.capture.window_manager import Selection, WindowStatus
 
 log = logging.getLogger("dbd_tracker.capture")
 
@@ -54,6 +54,7 @@ class CaptureService:
         self._lifecycle = threading.Lock()
         self._status_lock = threading.Lock()
         self._status = CaptureStatus.STOPPED
+        self._selection = Selection(WindowStatus.MISSING)
         self._thread = None
         self._sequence = 0
         self._cleanup_failed = False
@@ -69,6 +70,17 @@ class CaptureService:
                 self._status = CaptureStatus.STOPPING
             else:
                 self._status = value
+
+    def selection(self):
+        """Read only the supervisor's latest verified window metadata."""
+        with self._status_lock:
+            return self._selection
+
+    def _resolve(self):
+        selection = self.window_manager.resolve()
+        with self._status_lock:
+            self._selection = selection
+        return selection
 
     def metrics(self):
         return self._metrics.snapshot()
@@ -95,6 +107,8 @@ class CaptureService:
         if self._cleanup_failed:
             self._set_status(CaptureStatus.FAILED)
             return False
+        with self._status_lock:
+            self._selection = Selection(WindowStatus.MISSING)
         self._set_status(CaptureStatus.STOPPED)
         return True
 
@@ -130,7 +144,7 @@ class CaptureService:
             while not self._stop.is_set():
                 tick = time.monotonic()
                 try:
-                    selection = self.window_manager.resolve()
+                    selection = self._resolve()
                     if selection.status != WindowStatus.AVAILABLE:
                         if backend is not None:
                             disconnect()
@@ -153,7 +167,7 @@ class CaptureService:
                     pixels = backend.read(timeout=self.period)
                     # Do not deliver data acquired across Alt+Tab, a resize,
                     # HWND reuse or minimization.
-                    current = self.window_manager.resolve()
+                    current = self._resolve()
                     if self._stop.is_set():
                         break
                     if current.status != WindowStatus.AVAILABLE or current.target != target:
