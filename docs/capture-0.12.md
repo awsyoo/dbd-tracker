@@ -60,3 +60,48 @@ child process count with 0.11.11 before selecting a default backend. Existing
 configuration and database must remain untouched. Run the eight-hour soak after
 all consumers are migrated. Do not publish a stable release before acceptance.
 
+## Experimental WGC backend (0.12.1 candidate)
+
+The development branch has a persistent `WindowsCapture` session scoped to
+one exact HWND, isolated in a spawned child. The parent requests small metadata
+messages and reads a single bounded shared memory slot; the child never waits
+on interprocess locks. An unresponsive process is terminated before another
+session can start. Callback timestamps are monotonic and epoch nanoseconds.
+Only callback delivery, not differences between pixels, determines freshness.
+
+There is deliberately no automatic desktop/GDI fallback yet: a screen-region
+grab can include another window when the game is occluded. Select a fallback
+only after verifying its window isolation, then measure its actual reliability.
+When WGC is unavailable the experimental path fails closed.
+
+### Developer probe
+
+From the project's root with the existing Python environment:
+
+```powershell
+python -m dbd_tracker.capture.diagnostics --seconds 60
+python -m dbd_tracker.capture.diagnostics --seconds 60 --background
+```
+
+Start the first command, switch to DBD, move or resize it, Alt+Tab, minimize and
+restore it; repeat with background capture explicitly enabled. The JSON output
+reports status, actual recent FPS, capture-to-publication p50/p95 latency from
+a bounded 240-frame sample, buffer bytes, supervisor-rejected frames and
+recovery attempts. These are not actual native dropped-frame counts, overall
+application FPS or full process memory. No screenshots or database files are
+created by the probe. Ctrl+C stops it. An exit code of 1 indicates no published
+frames or unsuccessful cleanup. To check core behavior on a non-Windows machine:
+
+```bash
+python -m unittest discover -s tests -p "test_capture*.py" -v
+python -m dbd_tracker.capture.diagnostics --replay --seconds 3
+```
+
+Synthetic replay and mocked WGC callbacks do not validate real WGC driver
+behavior. Even if CI passes, measure actual WGC availability with this probe
+on the target PC before routing live modules to it. Compare against the same
+window/resolution using the old path and measure process CPU/RSS separately.
+
+No release version was incremented: merging into main triggers release
+automation. The GUI continues to use its existing capture paths until the
+native acceptance gate is met.
