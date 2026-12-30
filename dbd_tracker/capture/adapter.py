@@ -8,6 +8,7 @@ import threading
 import time
 
 from dbd_tracker.capture.frame import Frame, WindowTarget
+from dbd_tracker.game_state.observations import FrameTime, FrameStamp
 from dbd_tracker.capture.service import CaptureStatus
 from dbd_tracker.capture.window_manager import WindowStatus
 from dbd_tracker.capture_broker import CaptureCancelled
@@ -110,7 +111,7 @@ class CaptureAdapter:
         measured = "streamers" if consumer == "streamers_background" else consumer
         self.monitor.capture(measured, False, (time.perf_counter() - started) * 1000)
         # No recognition consumer invokes a native capture.
-        return (result, False, frame.captured_at) if include_timestamp else (result, False)
+        return (result, False, FrameTime(FrameStamp.from_frame(frame))) if include_timestamp else (result, False)
 
     def background_capture(self, game, valid):
         image, _, at = self.capture(game, "streamers_background", game.bbox, valid,

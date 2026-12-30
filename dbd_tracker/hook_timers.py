@@ -502,7 +502,7 @@ class TimerController:
             region=(max(l,min(v[0] for v in flat)),max(t,min(v[1] for v in flat)),
                     min(r,max(v[2] for v in flat)),min(b,max(v[3] for v in flat)))
             if region[0]>=region[2] or region[1]>=region[3]:return
-            def active():return not self.closed and self.settings.enabled and self.phase()!="results" and generation==self.generation and not self.blocked() and self.find_window()==game
+            def active():return not self.closed and self.settings.enabled and (self.phase()=="match" if getattr(self,"state_bridge",None) else self.phase()!="results") and generation==self.generation and not self.blocked() and self.find_window()==game
             if self.capture_broker is None:raise CaptureCancelled("Shared capture unavailable")
             shot,_,captured_at=self.capture_broker.capture(game,"timers",region,active,include_timestamp=True)
             if generation!=self.generation or self.blocked() or self.find_window()!=game:return
@@ -609,6 +609,7 @@ class TimerController:
                 try:generation,result,error,captured_at,*discovered=self.results.get_nowait()
                 except queue.Empty:break
                 if generation!=self.generation or phase=="results":continue
+                if getattr(self,"state_bridge",None) and (phase!="match" or not self.state_bridge.valid_live(captured_at)):continue
                 if phase not in ("unknown","match") and not hud_recent and not discovered:
                     self.hud_misses=max(3,self.hud_misses);continue
                 if not 0<=time.monotonic()-captured_at<=max(2.5,3*self.capture_interval()):continue
@@ -621,16 +622,17 @@ class TimerController:
                         for slots in self.slots.values():
                             for slot in slots:slot.reset()
                     self.auto_profile=(role,profile);self.active=role
+                    if getattr(self,"state_bridge",None):self.state_bridge.role(role,captured_at)
                 if not error:self._observe(result,captured_at)
             self.expire_missing_hud(now)
             game=None
-            if (phase!="results" and sys.platform=="win32" and self.settings.enabled
+            if ((phase=="match" if getattr(self,"state_bridge",None) else phase!="results") and sys.platform=="win32" and self.settings.enabled
                     and not self.calibrating and not self.blocked()):
                 game=self.find_window()
             if game:
-                if self.last_game is not None and self.last_game!=game:self.finish_match()
+                if self.last_game is not None and self.last_game!=game and not getattr(self,"state_bridge",None):self.finish_match()
                 self.last_game=game;self.last_seen=now
-            elif self.last_game is not None and now-self.last_seen>2:
+            elif self.last_game is not None and now-self.last_seen>2 and not getattr(self,"state_bridge",None):
                 self.finish_match()
             profiles=self._profiles(now)
             ready="hooked" in builtin_references() or bool(self.settings.references["hooked"])

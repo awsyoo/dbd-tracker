@@ -16,7 +16,7 @@ from dbd_tracker.recognition_cache import ExactFeatures
 from dbd_tracker.map_stats import MapVisit
 
 UNKNOWN="unknown"
-PHASES={"menu","lobby","loading","match","results"}
+PHASES={"menu","search","lobby","loading","match","results"}
 ALLOWED={"maps":{"loading","match"},"timers":{"match"},"streamers":{"lobby"},"timeline":{"match"}}
 
 
@@ -27,6 +27,7 @@ class Evidence:
     scoreboard:bool=False
     scoreboard_controls:bool=False
     map_verified:bool=False
+    role:str|None=None
 
 
 def keys(lines):
@@ -56,7 +57,9 @@ def phase_from_controls(right,left=(),heading=()):
     if in_match_overlay_heading(heading):return Evidence()
     if exact_scoreboard_heading(heading) or (detect_end(right) and scoreboard_heading(heading)):
         return Evidence("results",scoreboard=exact_scoreboard_heading(heading),scoreboard_controls=detect_end(right))
-    if r & {"play","играть","поискигры","searchingformatch","найтиматч"} and l & {"back","backesc","назад","назадesc","esc"}:
+    if r & {"поискигры","searchingformatch"} and l & {"back","backesc","назад","назадesc","esc"}:
+        return Evidence("search")
+    if r & {"play","играть","найтиматч"} and l & {"back","backesc","назад","назадesc","esc"}:
         return Evidence("menu")
     if r & {"ready","unready","notready","готов","готово","неготов","неготово"} and l & {"back","backesc","назад","назадesc","esc"}:
         return Evidence("lobby")
@@ -75,7 +78,7 @@ def probe(rect,capture,read,profiles,features,read_map=True,read_control=None,ma
         ready=control(capture(zone(.75,.90,.89,.95)))
         if keys(ready)&{"ready","unready","notready","готов","готово","неготов","неготово","play","играть","поискигры","searchingformatch","найтиматч"}:
             evidence=phase_from_controls(ready,control(capture(zone(.035,.915,.14,.98))))
-            if evidence.phase in ("menu","lobby"):return evidence
+            if evidence.phase in ("menu","search","lobby"):return evidence
         right=control(capture(zone(.87,.88,.99,.99)))
         if detect_end(right):
             heading=read(capture(zone(.005,.025,.55,.29)))
@@ -99,11 +102,11 @@ def probe(rect,capture,read,profiles,features,read_map=True,read_control=None,ma
         def local(a):return im.crop(tuple(round(v-box[i%2]) for i,v in enumerate(a)))
         states=[features.read(classify_state,local(core_box(c)))[0] for c in centres]
         if sum(s is not None for s in states)>=3 and any(s in ("free","injured","hooked","downed","carried") for s in states):
-            objective,_,_=hud_objectives(local,x,y,d,with_role=True,features=features,read_digit=False,
+            objective,_,role=hud_objectives(local,x,y,d,with_role=True,features=features,read_digit=False,
                 alternate_crop=lambda a:fractional_crop(im,tuple(v-box[i%2] for i,v in enumerate(a))))
             if objective is not None:
                 map_id=banner
-                return Evidence("match",map_id,map_verified=map_verified)
+                return Evidence("match",map_id,map_verified=map_verified,role=role)
     right=control(capture(zone(.75,.90,.89,.95)))
     if detect_end(right):
         heading=read(capture(zone(.005,.045,.39,.19)))
@@ -192,18 +195,19 @@ class PhaseState:
 
 
 class PhaseController:
-    def __init__(self,root,models,find_window,blocked,enabled,profiles,language,broker,pool=None):
+    def __init__(self,root,models,find_window,blocked,enabled,profiles,language,broker,pool=None,bridge=None):
         self.root=root;self.models=models;self.find_window=find_window;self.blocked=blocked
         self.enabled=enabled;self.profiles=profiles;self.language=language;self.broker=broker;self.pool=pool
-        self.capture_interval=lambda:.85;self.state=PhaseState();self.game=None;self.generation=0;self.timer=None;self.worker=None;self.closed=False
+        self.bridge=bridge;self.capture_interval=lambda:.85;self.state=PhaseState() if bridge is None else None;self.game=None;self.generation=0;self.timer=None;self.worker=None;self.closed=False
         self.results=queue.Queue();self.last_scan=-1e9;self.last_map=-1e9;self.features=ExactFeatures()
         self.ocr=None;self.ocr_lang=None;self.ocr_cache=None;self.control_cache=None;self.error=""
-        self.map_visit=MapVisit();self.track_maps=lambda:False;self.timeline_maps=lambda:False;self.hud_hint=lambda:None
-    def current(self):return self.state.current(time.monotonic())
-    def streamer_phase(self):return self.state.streamer_phase(time.monotonic())
-    def scoreboard_visible(self):return self.state.scoreboard_visible(time.monotonic())
-    def allows(self,module):return self.state.allows(module,time.monotonic())
+        self.map_visit=MapVisit() if bridge is None else None;self.track_maps=lambda:False;self.timeline_maps=lambda:False;self.hud_hint=lambda:None
+    def current(self):return self.bridge.current() if self.bridge else self.state.current(time.monotonic())
+    def streamer_phase(self):return self.current() if self.bridge else self.state.streamer_phase(time.monotonic())
+    def scoreboard_visible(self):return self.current()=="results" if self.bridge else self.state.scoreboard_visible(time.monotonic())
+    def allows(self,module):return self.bridge.engine.allows(module) if self.bridge else self.state.allows(module,time.monotonic())
     def map_hint(self):
+        if self.bridge:return self.bridge.map_hint()
         return self.map_visit.map_id if self.map_visit.phase in ("loading","match") and 0<=time.monotonic()-self.map_visit.confirmed_at<=30 else None
     def scan_interval(self):
         base=self.capture_interval()
@@ -215,7 +219,8 @@ class PhaseController:
             delay=poll_delay(100,self.last_scan,self.scan_interval(),time.monotonic()) if self.game else 250
             self.timer=self.root.after(delay,self.tick)
     def close(self):
-        self.closed=True;self.generation+=1;self.state.reset()
+        self.closed=True;self.generation+=1
+        if self.state:self.state.reset()
         if self.timer is not None:self.root.after_cancel(self.timer);self.timer=None
         self.ocr=None
     @measured_scan("phase","broker")
@@ -248,6 +253,10 @@ class PhaseController:
         finally:
             if self.closed or not self.enabled():self.ocr=None;self.ocr_cache=None;self.control_cache=None
     def apply_evidence(self,at,evidence,now,error=""):
+        if self.bridge:
+            self.error=error
+            if not error:self.bridge.phase(evidence,at)
+            return
         tracking=self.track_maps() or self.timeline_maps()
         age=now-at
         # The phase/HUD clock and banner clock are independent. In particular,
@@ -274,7 +283,30 @@ class PhaseController:
         elif phase!="loading" or not evidence.map_id or self.map_visit.phase=="loading":
             self.map_visit.observe(phase,None,stamp)
 
+    def _tick_managed(self):
+        self.timer=None
+        if self.closed:return
+        now=time.monotonic()
+        try:
+            self.bridge.capture_status(self.broker.service)
+            game=self.find_window() if sys.platform=="win32" and not self.blocked() else None
+            if game!=self.game:
+                self.game=game;self.generation+=1;self.features=ExactFeatures();self.last_scan=-1e9
+            while True:
+                try:g,at,evidence,error=self.results.get_nowait()
+                except queue.Empty:break
+                # The bridge validates actual frame identity and ordering.
+                if g==self.generation and game is not None:self.apply_evidence(at,evidence,now,error)
+            if not game or (self.worker and self.worker.is_alive()):return
+            if now-self.last_scan<self.scan_interval():return
+            self.last_scan=now
+            read_map=(self.track_maps() or self.timeline_maps()) and not self.bridge.map_hint()
+            self.worker=threading.Thread(target=self.scan,args=(self.generation,game,list(self.profiles()),self.language(),read_map),daemon=True)
+            self.worker.start()
+        finally:self.start()
+
     def tick(self):
+        if self.bridge:return self._tick_managed()
         self.timer=None
         if self.closed:return
         now=time.monotonic()

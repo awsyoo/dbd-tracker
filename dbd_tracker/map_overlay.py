@@ -333,7 +333,10 @@ class OverlayController:
                 except queue.Empty:break
                 if generation!=self.generation:continue
                 self.error=error;self.retry_at=now+3 if error else 0.
-                if not error:
+                if not error and getattr(self,"state_bridge",None):
+                    if map_id and stamp:
+                        self.state_bridge.map_observation(map_id,stamp[0],False,"maps")
+                elif not error:
                     old=self.state.current
                     self.state.observe(map_id,end,now)
                     confirmed=(map_id is not None and self.state.current==map_id and
@@ -346,15 +349,15 @@ class OverlayController:
                     if self.state.current!=old or confirmed:self.manual=None
                 self.notify()
             phase=self.phase()
-            if phase in ("menu","lobby","results") and self.last_phase in ("match","loading"):
+            if phase in ("menu","search","lobby","results") and self.last_phase in ("match","loading"):
                 self.finish_match()
             # A confirmed intro is already two OCR observations. No need to read it twice again.
             hint=self.map_hint()
-            if phase in ("unknown","loading","match") and self.settings.automatic and hint and self.state.current!=hint:
+            if (phase in ("loading","match") or phase=="unknown" and not getattr(self,"state_bridge",None)) and self.settings.automatic and hint and self.state.current!=hint:
                 self.state.current=hint;self.state.pending=hint;self.state.hits=2;self.manual=None;self.notify()
                 self.automatic_map=(hint,now)
             if phase!="unknown":self.last_phase=phase
-            if self.settings.enabled and not self.suspended and not self.blocked() and sys.platform=="win32" and phase in ("unknown","loading","match"):
+            if self.settings.enabled and not self.suspended and not self.blocked() and sys.platform=="win32" and (phase in ("loading","match") or phase=="unknown" and not getattr(self,"state_bridge",None)):
                 self.game=self.find_window()
             else:self.game=None
             if (not self.settings.enabled or not self.settings.automatic) and (self.worker is None or not self.worker.is_alive()):
@@ -367,7 +370,7 @@ class OverlayController:
                 interval=self.scan_interval(seeking)
                 if now-self.last_scan>=interval and (self.worker is None or not self.worker.is_alive()):
                     self.last_scan=now
-                    check_end=bool(self.state.current) and now-self.last_end_scan>=2.5
+                    check_end=not getattr(self,"state_bridge",None) and bool(self.state.current) and now-self.last_end_scan>=2.5
                     if check_end:self.last_end_scan=now
                     self.worker=threading.Thread(target=self._scan,args=(self.generation,self.game.bbox,self.settings.game_language,check_end),daemon=True)
                     self.worker.start()

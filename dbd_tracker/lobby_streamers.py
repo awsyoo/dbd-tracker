@@ -712,6 +712,7 @@ class StreamerController:
 
     def outside_lobby(self):
         phase=self.phase()
+        if getattr(self,"state_bridge",None):return phase!="lobby"
         if self.early_exit() or phase not in ("unknown","lobby","menu"):return True
         if phase=="lobby":return False
         if self.lobby and self.last_lobby_frame is not None and time.monotonic()-self.last_lobby_frame<12:return False
@@ -939,6 +940,7 @@ class StreamerController:
                     self.last_scan=-1e9
                 elif kind=="preview":
                     _,at,rows,*frames=args
+                    if getattr(self,"state_bridge",None) and not self.state_bridge.valid_lobby(at):continue
                     if self.outside_lobby() or not rows or not 0<=now-at<4:continue
                     if self.last_scan_capture is not None and at<=self.last_scan_capture:continue
                     if self.visual_misses and at<=self.visual_last_at:continue
@@ -968,6 +970,7 @@ class StreamerController:
                     self.status="lobby"
                 elif kind=="scan":
                     _,lobby,players,audit,reason,captured_at,*original=args
+                    if getattr(self,"state_bridge",None) and not self.state_bridge.valid_lobby(original[0] if original else captured_at):continue
                     if self.outside_lobby():continue
                     self.journal.processed_count+=1
                     self.journal.scan_ms=max(0.,(now-(original[0] if original else captured_at))*1000)

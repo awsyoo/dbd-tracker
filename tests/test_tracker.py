@@ -47,6 +47,20 @@ class ConfigTests(unittest.TestCase):
             with self.assertRaises(ValueError):tracker.validate_settings({"my_nickname":"TestSelf","spreadsheet_id":"TestSheet","service_account_file":"nonexistent.json"},root)
 
 class HistoryTests(unittest.TestCase):
+    def test_identical_matches_with_distinct_session_ids(self):
+        from uuid import uuid4
+        with tempfile.TemporaryDirectory() as d:
+            store=tracker.Store(Path(d)/"db.sqlite")
+            a,b=uuid4().hex,uuid4().hex
+            original=rows(1)
+            self.assertTrue(store.add(original,"TestSelf",match_id=a))
+            self.assertFalse(store.add(original,"TestSelf",match_id=a))
+            self.assertTrue(store.add(original,"TestSelf",match_id=b))
+            store.edit_match(1,original,"TestSelf")
+            store.edit_match(2,original,"TestSelf")
+            self.assertFalse(store.add(original,"TestSelf",match_id=b))
+            self.assertEqual(len(store.list_matches()),2)
+
     def test_role_tabs_partition_history_and_keep_original_ids(self):
         with tempfile.TemporaryDirectory() as d:
             store=tracker.Store(Path(d)/"db.sqlite")

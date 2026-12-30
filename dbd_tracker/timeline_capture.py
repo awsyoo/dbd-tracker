@@ -569,13 +569,19 @@ class TimelineController:
                 "generator_ocr":diagnostic.get("generator_ocr"),"score_ocr":diagnostic.get("score_ocr")}
             if error:continue
             r=self.recorder
+            if getattr(self,"state_bridge",None) and not self.state_bridge.valid_live(o.now,r.id):continue
             # Late OCR must never replay old states, reset the HUD clock, or
             # attach a previous match's text to a new session.
             age=now-o.now
             if not 0<=age<=20:continue
-            if kind=="banner" and o.intro and not r.id:
+            if kind=="banner" and o.intro and getattr(self,"state_bridge",None):
+                self.state_bridge.map_observation(o.intro,o.now,False,"timeline_text")
+            elif kind=="banner" and o.intro and not r.id:
                 r.intro=(o.intro,o.now)
             elif kind=="end" and r.status=="recording" and age<=3 and o.end is not None and r.last<=o.now:
+                if getattr(self,"state_bridge",None):
+                    if o.end:self.state_bridge.results_hint(o.now)
+                    continue
                 r.observe(replace(o,valid=False))
                 if r.events:self.flush(r)
             elif r.status=="recording" and o.now>=r.started and not r.gap:
@@ -598,8 +604,35 @@ class TimelineController:
                     else:self.ocr_counter_pending=None
                 if r.events:self.flush(r)
 
+    def sync_core_session(self):
+        bridge=getattr(self,"state_bridge",None)
+        if not bridge or not self.enabled() or self.closed:return
+        snap=bridge.engine.snapshot();s=snap.session;r=self.recorder
+        if r.id and (not s or r.id!=s.match_id or s.ended_at is not None):
+            if r.status=="recording":
+                ended=bridge.engine.session(r.id)
+                r.finish(ended.ended_at if ended and ended.ended_at is not None else time.monotonic(),
+                         confirmed=bool(ended and ended.ended_at is not None and snap.phase.value=="results"))
+                self.flush(r)
+            if not s or r.id!=s.match_id:
+                self.recorder=Recorder(managed=True);self.generation+=1;self.text_epoch+=1
+                self.session_window=None;self.active_profile=None;self.chase_history={};self.hud_schedule=HudSchedule()
+                self.last_observation=None;self.last_objectives=None
+        if s and s.ended_at is None and self.recorder.id!=s.match_id:
+            self.recorder=Recorder(managed=True);self.recorder.begin(s.started_at,s.map_id or None,match_id=s.match_id)
+            self.recorder.partial=s.partial
+            self.recorder.awaiting_hud=snap.phase.value=="loading"
+            if s.map_id:self.recorder.intro=(s.map_id,s.started_at)
+            self.generation+=1;self.text_epoch+=1;self.cooldown=0.
+            self.session_window=None;self.active_profile=None;self.hud_schedule=HudSchedule();self.chase_history={}
+            self.last_observation=None;self.last_objectives=None;self.flush(self.recorder)
+        elif s and self.recorder.id==s.match_id and s.map_id:
+            self.recorder.intro=(s.map_id,s.started_at)
+
     def begin_from_map(self,map_id,now):
         """Called only for an automatically confirmed map, never manual selection."""
+        if getattr(self,"state_bridge",None):
+            self.sync_core_session();return
         if self.closed or not self.enabled() or self.blocked() or now<self.cooldown:return
         phase=self.phase()
         if phase not in ("unknown","loading","match"):return
@@ -618,6 +651,7 @@ class TimelineController:
             except Exception as exc:self.error=str(exc)[:160]
 
     def accepts_phase(self,phase):
+        if getattr(self,"state_bridge",None):return phase in ("loading","match")
         return phase in ("unknown","match") or (phase=="loading" and self.recorder.status=="recording")
 
     def scan_interval(self):
@@ -632,10 +666,17 @@ class TimelineController:
             self.pause();return
         now=time.monotonic();game=None
         try:
+            managed=bool(getattr(self,"state_bridge",None))
+            if managed:self.sync_core_session()
             while True:
                 try:g,o,error,profile,diagnostic=self.results.get_nowait()
                 except queue.Empty:break
                 if g!=self.generation:continue
+                if managed and not self.state_bridge.valid_live(o.now,self.recorder.id):continue
+                if managed:
+                    if o.end:self.state_bridge.results_hint(o.now)
+                    if o.intro:self.state_bridge.map_observation(o.intro,o.now,False,"timeline")
+                    o=replace(o,end=None,intro=None)
                 self.error=error
                 reacquiring=self.recorder.gap or self.idle_misses>0
                 self.idle_misses=0 if o.valid or (o.intro and not self.recorder.id) or o.end else min(3,self.idle_misses+1)
@@ -643,6 +684,7 @@ class TimelineController:
                 if "performance" in diagnostic:
                     self.performance.append(diagnostic["performance"]);self.hud_times.append(o.now)
                 if self.recorder.status in ("finished","interrupted"):
+                    if managed:continue
                     # A new confirmed map intro or new gameplay after the end
                     # can start its own draft, never overwrite the previous one.
                     if o.valid and any(s in ("free","injured","hooked","downed","carried") for s in o.states) and (o.intro or now-self.recorder.last>15):
@@ -663,14 +705,14 @@ class TimelineController:
             # Map detection is independent of the visible map overlay.
             # A confirmed banner is sufficient to open a draft, not to
             # invent any gameplay observations during the introduction.
-            if phase in ("loading","match") and now>=self.cooldown and not self.blocked():
+            if not managed and phase in ("loading","match") and now>=self.cooldown and not self.blocked():
                 hint=self.map_hint()
                 new_phase=self.last_phase in ("menu","lobby","results")
                 if new_phase and self.recorder.status in ("finished","interrupted"):
                     self.recorder=Recorder();self.session_window=None;self.active_profile=None;self.chase_history={};self.hud_schedule=HudSchedule()
                 if hint:self.begin_from_map(hint,now)
             if not self.accepts_phase(phase):
-                if self.last_phase in ("match","unknown") or self.recorder.status=="recording":
+                if not managed and (self.last_phase in ("match","unknown") or self.recorder.status=="recording"):
                     self.generation+=1
                     if self.recorder.status=="recording":
                         self.recorder.finish(now,confirmed=phase=="results");self.flush(self.recorder)
@@ -678,7 +720,7 @@ class TimelineController:
                 if phase in ("menu","lobby","loading"):self.active_profile=None
                 self.last_phase=phase
                 return
-            if phase=="match" and self.last_phase in ("menu","lobby","loading","results"):
+            if not managed and phase=="match" and self.last_phase in ("menu","lobby","loading","results"):
                 # A new confirmed gameplay phase after a confirmed non-match screen.
                 if self.recorder.status in ("finished","interrupted") and (self.last_phase in ("menu","lobby","results") or now-self.recorder.last>15):
                     self.recorder=Recorder();self.session_window=None;self.active_profile=None;self.chase_history={};self.hud_schedule=HudSchedule()
@@ -690,7 +732,7 @@ class TimelineController:
                 self.last_objectives=None
                 self.recorder.observe(Observation(now))
                 if self.recorder.events:self.flush(self.recorder)
-            if game is None and self.recorder.status=="recording" and self.session_window is not None and not self.blocked():
+            if not managed and game is None and self.recorder.status=="recording" and self.session_window is not None and not self.blocked():
                 # IsWindow checks only OS window metadata. A minimized or
                 # unfocused game still exists; an actually closed one does not.
                 if not self.window_alive(self.session_window):
@@ -698,7 +740,7 @@ class TimelineController:
                     self.session_window=None
             if game and self.recorder.status=="recording":
                 hwnd=getattr(game,"hwnd",None)
-                if self.session_window is not None and hwnd!=self.session_window:
+                if not managed and self.session_window is not None and hwnd!=self.session_window:
                     # A different native game window is a real boundary,
                     # unlike opening a menu or losing focus in the same game.
                     self.recorder.finish(now);self.flush(self.recorder)

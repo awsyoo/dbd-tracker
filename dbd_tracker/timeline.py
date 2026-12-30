@@ -125,7 +125,8 @@ class StateCandidate:
 
 class Recorder:
     """Confirm coherent observations with shared boundaries, never invent unseen stages."""
-    def __init__(self):
+    def __init__(self,managed=False):
+        self.managed=managed
         self.id=None; self.started=0.; self.last=0.; self.partial=True
         self.start_candidate=None; self.intro=None; self.awaiting_hud=False; self.ended_at=None; self.end_hits=0; self.end_seen=None
         self.stable=[None]*4; self.pending=[None]*4; self.intervals={}
@@ -142,8 +143,9 @@ class Recorder:
         if kind=="recovered" or kind.startswith("recover_dying"):return
         self.events.append(Event(kind,category,self.ms(now),slot,**kwargs))
 
-    def begin(self,now,intro=None):
-        self.id=uuid.uuid4().hex; self.started=now; self.last=now; self.started_at=wall_time()
+    def begin(self,now,intro=None,match_id=None):
+        if self.managed and not match_id:raise ValueError("Managed timeline requires a session ID")
+        self.id=match_id or uuid.uuid4().hex; self.started=now; self.last=now; self.started_at=wall_time()
         self.partial=not bool(intro); self.status="recording"
         self.emit("start","match",now,payload={"partial":self.partial,"map":intro})
 
@@ -594,6 +596,7 @@ class Recorder:
         if self.status in ("finished","interrupted"):return
         if self.last_frame is not None and o.now<self.last_frame:return
         if o.end is True:
+            if self.managed:return
             # Async text can arrive for the same snapshot as the fast HUD.
             # It is independent evidence, but repeated reads of it are not.
             if self.end_seen is not None and o.now<=self.end_seen:return
@@ -613,6 +616,7 @@ class Recorder:
             if self.id and not self.awaiting_hud and o.now-self.last>=3:self.lose(o.now)
             return
         if not self.id:
+            if self.managed:return
             if all(s in ("escaped","sacrificed","dead") for s in o.states):return
             if self.start_candidate is None:self.start_candidate=o.now;return
             if o.now-self.start_candidate>10:self.start_candidate=o.now;return
@@ -643,7 +647,7 @@ class Recorder:
         self.survivor_observe(o)
         self.observe_counter(o)
         self.observe_scores(o)
-        if len(self.terminal)==4:self.finish(o.now,True)
+        if len(self.terminal)==4 and not self.managed:self.finish(o.now,True)
 
 class TimelineStore:
     def __init__(self,path):

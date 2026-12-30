@@ -32,6 +32,7 @@ class ScoreboardSnapshot:
     image: object
     at: float
     map_id: str = ""
+    match_id: str = ""
 
 
 def scoreboard_signature(image):
@@ -98,19 +99,26 @@ class ScoreboardInbox:
             self.misses+=1
             if self.misses>=2:self.active=None
 
+    @staticmethod
+    def _same(a,b):
+        if a[0] and b[0]:return a[0]==b[0]
+        return same_scoreboard(a[1],b[1])
+
     def offer(self,snapshot):
-        sig=scoreboard_signature(snapshot.image)
+        sig=(snapshot.match_id,scoreboard_signature(snapshot.image))
         with self.lock:
             self.misses=0
-            if snapshot.at<self.retry_at and self.retry_signature is not None and same_scoreboard(sig,self.retry_signature):return False
-            # Nothing on a continuously visible results screen should start
-            # another review just because the background or selection moves.
-            if self.active is not None:return False
-            if any(same_scoreboard(sig,old) for old in self.seen) or any(same_scoreboard(sig,v) for _,v in self.manual):
+            if snapshot.at<self.retry_at and self.retry_signature is not None and self._same(sig,self.retry_signature):return False
+            if self.active is not None:
+                if not sig[0] or not self.active[0] or sig[0]==self.active[0]:
+                    # Promote the initial unbound frame once the core accepts it.
+                    if sig[0] and not self.active[0] and self._same(sig,self.active):
+                        self.seen=[sig if v is self.active else v for v in self.seen]
+                        self.active=sig
+                    return False
+            if any(self._same(sig,old) for old in self.seen) or any(self._same(sig,v) for _,v in self.manual):
                 self.active=sig;return False
             if len(self.pending)>=3 or self._bytes(self.pending,self.manual)+self._estimated_bytes(snapshot)>self.max_bytes:
-                # Never evict an accepted distinct match; retry while this
-                # scoreboard remains visible and expose refusal in diagnostics.
                 self.rejected_automatic+=1;return False
             self.active=sig
             self.pending.append((snapshot,sig))
@@ -123,10 +131,10 @@ class ScoreboardInbox:
             return self.pending.pop(0)[0] if self.pending else None
 
     def offer_manual(self,snapshot):
-        sig=scoreboard_signature(snapshot.image)
+        sig=(snapshot.match_id,scoreboard_signature(snapshot.image))
         with self.lock:
-            manual=[(s,v) for s,v in self.manual if not same_scoreboard(sig,v)]
-            pending=[(s,v) for s,v in self.pending if not same_scoreboard(sig,v)]
+            manual=[(s,v) for s,v in self.manual if not self._same(sig,v)]
+            pending=[(s,v) for s,v in self.pending if not self._same(sig,v)]
             if len(manual)>=3 or self._bytes(pending,manual)+self._estimated_bytes(snapshot)>self.max_bytes:
                 self.rejected_manual+=1
                 return False
@@ -140,19 +148,19 @@ class ScoreboardInbox:
             if automatic_enabled and self.pending:return True,self.pending.pop(0)[0]
             return None
 
-    def remember_manual(self,image):
-        sig=scoreboard_signature(image)
+    def remember_manual(self,image,match_id=""):
+        sig=(match_id,scoreboard_signature(image))
         with self.lock:
-            self.pending=[(s,v) for s,v in self.pending if not same_scoreboard(sig,v)]
-            if not any(same_scoreboard(sig,v) for v in self.seen):self.seen.append(sig)
+            self.pending=[(s,v) for s,v in self.pending if not self._same(sig,v)]
+            if not any(self._same(sig,v) for v in self.seen):self.seen.append(sig)
             self.seen=self.seen[-12:]
 
     def retry(self,snapshot,now):
-        sig=scoreboard_signature(snapshot.image)
+        sig=(snapshot.match_id,scoreboard_signature(snapshot.image))
         with self.lock:
-            self.seen=[v for v in self.seen if not same_scoreboard(sig,v)]
+            self.seen=[v for v in self.seen if not self._same(sig,v)]
             self.retry_at=now+3;self.retry_signature=sig
-            if self.active is not None and same_scoreboard(sig,self.active):self.active=None
+            if self.active is not None and self._same(sig,self.active):self.active=None
 
     def clear(self,include_manual=True):
         with self.lock:
@@ -223,12 +231,13 @@ class MapFrames:
 
 class MatchScreenMonitor:
     """Dedicated lightweight title watcher and independent intro-banner worker."""
-    def __init__(self,capture,models,language,enabled,need_map,map_callback,map_snapshot,stop,monitor=None,capture_banner=None,on_scoreboard=lambda at:None):
+    def __init__(self,capture,models,language,enabled,need_map,map_callback,map_snapshot,stop,monitor=None,capture_banner=None,on_scoreboard=lambda at:None,session_id=lambda at:"",always_detect=False):
         import queue
         self.capture=capture;self.models=models;self.language=language
         self.enabled=enabled;self.need_map=need_map;self.map_callback=map_callback
         self.map_snapshot=map_snapshot;self.stop=stop;self.monitor=monitor;self.capture_banner=capture_banner;self.on_scoreboard=on_scoreboard
         self.inbox=ScoreboardInbox();self.frames=MapFrames()
+        self.session_id=session_id;self.always_detect=always_detect
         self.error="";self.workers=[]
         self.last_title=None
         self.title_scoreboard=False
@@ -265,12 +274,12 @@ class MatchScreenMonitor:
                 enabled=self.enabled()
                 if not enabled:self.inbox.absent()  # Pause delivery; never discard an already queued snapshot.
                 need_map=self.need_map()
-                if enabled or (need_map and self.capture_banner is None):
+                if enabled or self.always_detect or (need_map and self.capture_banner is None):
                     result=self.capture()
                     image,at=result if isinstance(result,tuple) else (result,time.monotonic())
                     if self.monitor and not isinstance(result,tuple):self.monitor.capture("scoreboard_watch",True,(at-start)*1000)
                     if need_map and self.capture_banner is None:self._submit_map(image,at)
-                    if enabled:
+                    if enabled or self.always_detect:
                         pass_number+=1
                         read=self._reader(self.language(),self.engines)
                         # The title is static; reuse only identical pixels,
@@ -283,8 +292,10 @@ class MatchScreenMonitor:
                             self.title_scoreboard=detect_scoreboard(image,read,wide=pass_number%3!=2)
                             self.last_title=token;last_title_check=at
                         if self.monitor:self.monitor.scan("scoreboard_watch",(time.monotonic()-at)*1000)
-                        if self.title_scoreboard and not self.stop.is_set() and self.enabled():
-                            if self.inbox.offer(ScoreboardSnapshot(image,at,self.map_snapshot(at))):self.on_scoreboard(at)
+                        if self.title_scoreboard and not self.stop.is_set():
+                            if self.always_detect:self.on_scoreboard(at)
+                            if self.enabled() and self.inbox.offer(ScoreboardSnapshot(image,at,self.map_snapshot(at),self.session_id(at))):
+                                if not self.always_detect:self.on_scoreboard(at)
                         elif not self.title_scoreboard:self.inbox.absent()
                     self.error=""
             except Exception as exc:

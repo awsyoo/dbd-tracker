@@ -2,6 +2,13 @@
 
 Recent releases and future changes. The complete historical record is available in the [Russian changelog](CHANGELOG.md). New releases require matching version sections in both files.
 
+## 0.13.5
+
+- A single game-state engine with confirmed transitions, independent capture status, match UUIDs and ordered typed events.
+- Maps, Twitch, timers, timeline, automatic recording and F9 share a match session. Capture timestamps and window epochs prevent late observations from changing a subsequent match.
+- Preserves the existing database schema; known UUIDs are stored in the existing fingerprint field. Decision diagnostics and transition tests.
+- Development candidate: real-game and regression tests gate a stable release. Existing recognition algorithms remain in place.
+
 ## 0.12.5
 
 - One independent verified-window capture service with persistent Windows Graphics Capture, a bounded fresh-frame buffer, and shared delivery to maps, F9, auto-record, timers, timeline, Twitch and calibration views.
