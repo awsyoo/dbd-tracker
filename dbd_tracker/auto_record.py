@@ -16,10 +16,10 @@ class AutoRecordGate:
             self.handled=False;self.attempts=0;self.retry_at=0.
 
     def claim(self, now, *, enabled, scoreboard, busy):
-        if not enabled or not scoreboard or busy or self.handled or self.attempts>=2 or now<self.retry_at:
+        if not enabled or not scoreboard or busy or self.handled or now<self.retry_at:
             return False
         self.attempts+=1
-        self.retry_at=now+3.
+        self.retry_at=now+(3. if self.attempts<2 else 12.)
         return True
 
     def recognized(self):

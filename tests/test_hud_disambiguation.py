@@ -30,6 +30,15 @@ class HudDisambiguationTests(unittest.TestCase):
             self.assertEqual(classify_state(self.glyph("hooked"))[0],"hooked")
             self.assertEqual(classify_state(self.glyph("sacrificed"))[0],"sacrificed")
 
+    def test_ambiguous_colored_portraits_cannot_become_hook_or_sacrifice(self):
+        from dbd_tracker.hook_timers import HudObservation
+        im=Image.new("RGB",(36,36),"#996c43")
+        for wrong in ("hooked","sacrificed"):
+            with patch("dbd_tracker.timeline_hud.references",return_value={wrong:.94}), \
+                 patch("dbd_tracker.timeline_hud.score_bank",side_effect=lambda vec,bank:bank if isinstance(bank,float) else -1), \
+                 patch("dbd_tracker.timeline_hud.classify_observation",return_value=(wrong,.94)):
+                self.assertIsNone(classify_state(im,HudObservation(None,True,False))[0])
+
     def arms(self,colour):
         im=Image.new("RGB",(126,95),"#171717")
         d=ImageDraw.Draw(im)

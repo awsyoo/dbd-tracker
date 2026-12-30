@@ -74,6 +74,15 @@ class PhaseTests(unittest.TestCase):
         with patch("dbd_tracker.game_phase.classify_state",return_value=("free",.9)),patch("dbd_tracker.game_phase.hud_objectives",return_value=(None,None,None)):
             self.assertEqual(probe(rect,capture,read,[],ExactFeatures(),False).phase,"unknown")
 
+    def test_final_screen_and_lobby_controls_override_false_hud(self):
+        rect=(0,0,1920,1080)
+        capture=lambda box:Image.new("RGB",(box[2]-box[0],box[3]-box[1]))
+        with patch("dbd_tracker.game_phase.classify_state",return_value=("free",.98)),patch("dbd_tracker.game_phase.hud_objectives",return_value=("generator",None,"killer")):
+            self.assertEqual(probe(rect,capture,Mock(return_value=lines("MATCH SCOREBOARD")),[],ExactFeatures(),
+                                   read_control=Mock(side_effect=[[],lines("CONTINUE")])).phase,"results")
+            self.assertEqual(probe(rect,capture,Mock(),[],ExactFeatures(),
+                                   read_control=Mock(side_effect=[lines("READY"),lines("BACK")])).phase,"lobby")
+
     def test_phase_does_not_start_capture_when_all_modules_disabled(self):
         root=Mock();find=Mock()
         p=PhaseController(root,Path("."),find,lambda:False,lambda:False,lambda:[],lambda:"en",Mock())

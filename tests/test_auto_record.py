@@ -20,8 +20,9 @@ class AutoRecordTests(unittest.TestCase):
         self.assertFalse(claim(10))
         g.observe("unknown")
         self.assertFalse(claim(12))
+        self.assertTrue(claim(16))
         g.observe("lobby")
-        self.assertTrue(claim(13))
+        self.assertTrue(claim(17))
         g.recognized()
         for phase in ("unknown","results","unknown"):
             g.observe(phase)
@@ -67,7 +68,7 @@ class AutoRecordTests(unittest.TestCase):
         return [replace(r,score=10000+r.slot,nickname=r.nickname or "OtherPlayer",
                         status="player" if r.status=="skip" else r.status,
                         outcome="dead" if r.role=="survivor" else "unknown",
-                        confidence=.99,uncertain=False,notes="") for r in tracker.demo_match("Tester")]
+                        confidence=.99,uncertain=False,notes="",perks=tuple(p if p is not None else "" for p in r.perks)) for r in tracker.demo_match("Tester")]
 
     def test_safe_auto_save_and_database_deduplication(self):
         rows=self.rows()
@@ -76,7 +77,7 @@ class AutoRecordTests(unittest.TestCase):
         for changed in (
             replace(rows[0],nickname="Wrong"),replace(rows[0],uncertain=True),
             replace(rows[0],score=None),replace(rows[0],outcome="unknown"),
-            replace(rows[0],confidence=.65),replace(rows[0],character="THE SPIRIT"),
+            replace(rows[0],confidence=.65),replace(rows[0],perks=(None,"","","")),replace(rows[0],character="THE SPIRIT"),
         ):
             self.assertFalse(tracker.auto_record_ready([changed,*rows[1:]],"Tester"))
         with tempfile.TemporaryDirectory() as d:

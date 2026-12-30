@@ -171,7 +171,7 @@ class JournalPanel(ttk.Frame):
             "lobby":tr("Лобби обнаружено","Lobby detected"),
             "empty":tr("Лобби есть, подписи пока не распознаны","Lobby found, no labels recognized yet"),
             "ocr_error":tr("Ошибка распознавания","OCR error"),
-            "stale":tr("Снимок устарел · проверка приостановлена","Capture stale · detection paused"),
+            "stale":tr("Снимок устарел · повторяем распознавание","Capture stale · scanning again"),
         }
         self.info.set(reasons.get(journal.reason,journal.reason)+(tr("\nОшибка вывода индикаторов Windows","\nWindows badge display error") if journal.overlay_error else ""))
         states={

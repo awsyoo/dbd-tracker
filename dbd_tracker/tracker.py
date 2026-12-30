@@ -29,7 +29,7 @@ from dbd_tracker.capture_rates import normalize_rates, interval as capture_inter
 from dbd_tracker.map_stats import canonical_map_id,map_label,map_choices
 from scripts.update_app import latest_release, validate_checkout, UpdateRateLimited
 
-VERSION = "0.11.2"
+VERSION = "0.11.3"
 FROZEN = bool(getattr(sys, "frozen", False))
 # Bundled assets are in PyInstaller's _internal directory, not beside the exe.
 ROOT = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parents[1]
@@ -1921,7 +1921,7 @@ def optional_score(value):
 def auto_record_ready(rows,my_nick,layout_verified=True):
     """Do not silently record doubtful identities, scores or outcomes.
 
-    Unknown perks remain explicitly unknown and can be edited in history.
+    Unknown perks require review while the original screenshot is available.
     """
     if not layout_verified or len(rows)!=5 or sorted(r.slot for r in rows)!=[1,2,3,4,5]:return False
     own=[r for r in rows if r.status=="self" and text_key(r.nickname)==text_key(my_nick) and r.confidence>=.80]
@@ -1929,6 +1929,7 @@ def auto_record_ready(rows,my_nick,layout_verified=True):
     for r in rows:
         role="killer" if r.slot==5 else "survivor"
         if r.role!=role or CHARACTERS.get(canonical_character(r.character),{}).get("role")!=role:return False
+        if any(perk is None for perk in r.perks):return False
         if r.uncertain or r.status not in ("self","player","anonymous") or optional_score(r.score)<0:return False
         if not r.nickname.strip() or r.confidence<.80:return False
         if role=="survivor" and (r.outcome=="unknown" or r.outcome not in OUTCOMES):return False
@@ -3215,9 +3216,8 @@ def run_gui(cfg, store, *, preview_driver=None):
     from dbd_tracker.timeline_capture import TimelineController
     try:
         timeline=TimelineController(root,store.path,DATA/"overlays"/"models",lambda:find_game_window(require_foreground=True),busy.is_set,lambda:cfg.get("timeline_enabled",False),lambda:list(timers.settings.profiles.values()),lambda:overlay.settings.game_language,captures,ocr_pool)
-        from dbd_tracker.hook_timers import timer_icon, merged_hud_references, classify_live_icon
-        hud_refs=merged_hud_references()
-        timeline.state_reader=lambda image:classify_live_icon(timer_icon(image),hud_refs)
+        from dbd_tracker.timeline_hud import classify_state
+        timeline.state_reader=classify_state
         timers.on_release=timeline.timer_release
         from dbd_tracker.game_phase import PhaseController
         def enabled_modules():
@@ -3702,7 +3702,7 @@ def run_gui(cfg, store, *, preview_driver=None):
         threading.Thread(target=save_worker,args=(rows,learning,timeline_id,saved_at,map_id),daemon=True).start()
     def review(image, rows, *, demo=False, history=None, timeline_id=None,map_id=""):
         editing_history=history is not None
-        text_only=demo or editing_history
+        text_only=image is None
         review_nick="" if editing_history else cfg["my_nickname"]
         root.deiconify()
         ui_status={k:L(v) for k,v in STATUS.items()}
@@ -3877,7 +3877,7 @@ def run_gui(cfg, store, *, preview_driver=None):
                     tile.show(r.role,r.perks[j])
                     ranked=[]
                 else:
-                    icon=ImageTk.PhotoImage(crop.resize((36,36),Image.Resampling.LANCZOS),master=win);photos.append(icon)
+                    icon=ImageTk.PhotoImage(crop.resize((48,48),Image.Resampling.LANCZOS),master=win);photos.append(icon)
                     ttk.Label(cell,image=icon).pack(side="left",padx=(0,3))
                     accepted,ranked=refs.suggest(crop,r.role)
                 value=r.perks[j]

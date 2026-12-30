@@ -89,7 +89,7 @@ def classify_state(image,obs=None):
     # A slash is stronger evidence than warm-portrait similarity. Keep
     # explicit high-confidence incapacitation/terminal symbols independent.
     special={"hooked","downed","carried","dead","escaped","sacrificed"}
-    if not ((base in special and confidence>=.85) or (best in special and s>=.85 and s-scores[runner]>=.035)) and injury_slash(image):
+    if ((obs.portrait and not obs.symbol) or not ((base in special and confidence>=.85) or (best in special and s>=.85 and s-scores[runner]>=.035))) and injury_slash(image):
         return "injured",.94
     # Require a separate, strong shape check before overriding any portrait
     # classification. Ordinary death is terminal but does not prove a Mori.
@@ -97,16 +97,27 @@ def classify_state(image,obs=None):
         return "dead",.91
     # Terminal observations cannot be undone by the recorder. Check the actual
     # silhouette when a hook or skull is the strongest reference candidate.
-    if best in ("hooked","sacrificed") and s>=.75:
+    if (best in ("hooked","sacrificed") and s>=.75) or base in ("hooked","sacrificed"):
         shape=hook_skull_shape(image)
         if shape and scores[shape]>=.75:
             return shape,min(scores[shape],.95)
+        # A warm/colored face is not a hook or death glyph. Ambiguous
+        # silhouettes are unknown, never an irreversible terminal event.
+        if obs.portrait and not obs.symbol:
+            return ("injured",.94) if injury_slash(image) else (None,max(s,confidence))
+        if shape is None and obs.symbol and not obs.portrait and best in ("hooked","sacrificed") and s>=.94 and s-scores[runner]>=.09:
+            return best,s
+        return None,max(s,confidence)
     if s>=.77 and s-scores[runner]>=.025:
-        if best!='free' or base not in ('hooked','downed','carried','dead','escaped','sacrificed'):
+        if best in ("dead","escaped","downed","carried") and obs.portrait and not obs.symbol:
+            return None,s
+        if best!="free" or (not obs.symbol and base not in special):
             return best,s
     if base=='free' and scores['injured']>=.73 and scores['injured']>=scores['free']-.025:
         # Avoid calling unresolved slashed portraits healthy.
         return None,max(scores.values())
+    if base in special and obs.portrait and not obs.symbol:return None,confidence
+    if base=="free" and obs.symbol:return None,confidence
     return base,confidence
 
 def crop(capture,box):return capture(tuple(round(v) for v in box))

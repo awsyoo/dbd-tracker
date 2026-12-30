@@ -153,6 +153,24 @@ class StateTransitions(unittest.TestCase):
         self.assertFalse(self.events("hooked"));self.assertFalse(self.events("unhook"))
         self.assertEqual(len(self.events("injured")),1)
 
+    def test_all_four_slots_ignore_ambiguous_hook_sacrifice_and_false_timer_release(self):
+        for slot in range(4):
+            r=Recorder();r.begin(0,"map")
+            def frame(t,state):
+                states=["free"]*4;states[slot]=state
+                r.observe(Observation(t,True,tuple(states),confidence=(.95,)*4))
+            for t in (.2,.4):frame(t,"free")
+            frame(1,"hooked");frame(1.2,None);frame(1.4,"hooked")
+            frame(1.6,"free");frame(1.8,"free")
+            frame(2,"sacrificed");frame(2.2,None);frame(2.4,"free")
+            self.assertFalse(r.record_timer_release(slot,"unhook",2.5,2.6,"injured",.95))
+            self.assertEqual(r.stable[slot],"free")
+            self.assertFalse(any(e.type in ("hooked","unhook","sacrificed") and e.participant_id==slot for e in r.events))
+            # A genuine, continuous hook then release must still work.
+            frame(3,"hooked");frame(3.2,"hooked")
+            frame(4,"injured");frame(4.2,"injured")
+            self.assertEqual([e.type for e in r.events if e.participant_id==slot and e.type in ("hooked","unhook")],["hooked","unhook"])
+
     def test_single_carry_flash_without_ground_or_hook_is_not_release(self):
         self.sample(1,"carried");self.two(1.2,"injured")
         self.assertFalse(self.events("carried"));self.assertFalse(self.events("released"))

@@ -249,7 +249,7 @@ class Recorder:
         return bool(previous and previous[0]==kind and abs(at-previous[1])<=4)
 
     def record_timer_release(self,slot,kind,at,seen,state,confidence):
-        """A confirmed visual timer transition, independent of OCR and HUD gaps."""
+        """Use timer evidence only when the timeline independently saw both states."""
         kind={"unhook":"unhook","revive":"recovered"}.get(kind)
         if (not kind or self.status!="recording" or not self.id or slot not in range(4)
                 or slot in self.terminal or state not in ("free","injured")
@@ -264,14 +264,16 @@ class Recorder:
                 (since is not None and since>at) or
                 ((self.state_seen[slot] or 0)>at)):
             return False
+        candidate=self.pending[slot]
+        if confidence<.85 or candidate is None or candidate.state!=state or candidate.confidence<.80 or abs(candidate.at-at)>2.:
+            return False
         if self.stable[slot]==prior:
             self.commit_state(slot,StateCandidate(state,at,confidence),confidence,source="hook_timer")
             self.pending[slot]=None;self.slot_seen[slot]=seen;self.state_unknown[slot]=False
         else:
-            # The journal may have missed the hook or already reacquired the
-            # portrait. Retain the observed release without inventing a hook.
-            self.emit(kind,"state",at,slot,confidence=confidence,source="hook_timer",payload={"previous":prior})
-            self.last_release[slot]=(kind,at)
+            # A separate timer must not invent a release without a confirmed
+            # prior hook/downed state in this participant's timeline.
+            return False
         return True
 
     def observe_state(self,o,slot,state,confirmed_terminal_count=0):
@@ -289,7 +291,7 @@ class Recorder:
         if not known:
             # A brief missed glyph does not erase positive evidence immediately.
             self.state_unknown[slot]=True
-            if self.pending[slot] and (self.pending[slot].state in TERMINAL_STATES or (self.stable[slot]=="injured" and self.pending[slot].state=="free")):
+            if self.pending[slot] and (self.pending[slot].state in TERMINAL_STATES or self.pending[slot].state=="hooked" or (self.stable[slot] in ("hooked","injured") and self.pending[slot].state in MOBILE_STATES)):
                 self.pending[slot]=None
             return
         self.slot_seen[slot]=now

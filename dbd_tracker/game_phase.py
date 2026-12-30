@@ -68,6 +68,21 @@ def probe(rect,capture,read,profiles,features,read_map=True,read_control=None,ma
     l,t,r,b=rect;w=r-l;h=b-t
     control=read_control or read
     def zone(x,y,u,v):return (round(l+w*x),round(t+h*y),round(l+w*u),round(t+h*v))
+    # When available, prioritise the final screen over portrait-like pixels
+    # in its background; do not run expensive HUD searches on results.
+    if read_control is not None:
+        ready=control(capture(zone(.75,.90,.89,.95)))
+        if keys(ready)&{"ready","unready","notready","готов","готово","неготов","неготово","play","играть","поискигры","searchingformatch","найтиматч"}:
+            evidence=phase_from_controls(ready,control(capture(zone(.035,.915,.14,.98))))
+            if evidence.phase in ("menu","lobby"):return evidence
+        right=control(capture(zone(.87,.88,.99,.99)))
+        if detect_end(right):
+            heading=read(capture(zone(.005,.025,.55,.29)))
+            evidence=phase_from_controls(right,heading=heading)
+            if evidence.scoreboard:return evidence
+            from dbd_tracker.ocr_filters import local_text_contrast
+            evidence=phase_from_controls(right,heading=read(local_text_contrast(capture(zone(.005,.025,.55,.29)))))
+            if evidence.scoreboard:return evidence
     # One snapshot, distinct visible portrait and objective evidence. A dark
     # loading screen or a random portrait-like background is not a phase.
     for profile in dict.fromkeys([*profiles,*suggested_profiles(rect)]):
@@ -113,8 +128,12 @@ def probe(rect,capture,read,profiles,features,read_map=True,read_control=None,ma
             if evidence.phase!=UNKNOWN:return evidence
     # The Continue button may be obscured, localized, or outside its usual
     # position; the exact final scoreboard heading is independent evidence.
-    heading=read(capture(zone(.005,.045,.39,.19)))
+    heading=read(capture(zone(.005,.025,.55,.29)))
     evidence=phase_from_controls((),heading=heading)
+    if not evidence.scoreboard:
+        from dbd_tracker.ocr_filters import local_text_contrast
+        improved=phase_from_controls((),heading=read(local_text_contrast(capture(zone(.005,.025,.55,.29)))))
+        if improved.scoreboard:evidence=improved
     if evidence.phase!=UNKNOWN:return evidence
     if read_map:
         map_id=read_map_banner(read,capture(region(rect,"map")))
@@ -238,23 +257,24 @@ class PhaseController:
             while True:
                 try:g,at,evidence,error=self.results.get_nowait()
                 except queue.Empty:break
-                if g==self.generation and game is not None and 0<=now-at<=(8 if evidence.scoreboard else 3) and at>=self.state.at:
-                    self.state.observe(evidence,at);self.error=error
+                if g==self.generation and game is not None and 0<=now-at<=(20 if evidence.scoreboard else 8 if evidence.phase=="lobby" else 3) and (evidence.scoreboard or at>=self.state.at):
+                    self.state.observe(evidence,now if evidence.scoreboard else at);self.error=error
                     if self.track_maps() or self.timeline_maps():
                         verified=self.state.map_id if evidence.map_id and self.state.map_at==at else None
-                        phase=evidence.phase if verified else self.state.current(at)
+                        phase=evidence.phase if verified or evidence.scoreboard else self.state.current(at)
                         self.map_visit.observe(phase,verified,at)
                     else:self.map_visit.reset()
             if not game:return
-            # An already confirmed, fresh timeline HUD is independent fast
-            # gameplay evidence. Do not spam menu/lobby OCR while fighting.
+            # A fresh HUD hint accelerates phase detection, but the independent
+            # screen scan must still run to discover the final scoreboard.
             hud_at=self.hud_hint()
-            if hud_at is not None and 0<=now-hud_at<=1.0 and hud_at>self.state.at:
+            if hud_at is not None and 0<=now-hud_at<=1.0 and hud_at>self.state.at and not self.state.scoreboard_visible(now):
                 self.state.observe(Evidence("match"),hud_at)
                 if self.track_maps() or self.timeline_maps():
                     self.map_visit.observe(self.state.current(hud_at),None,hud_at)
             if self.worker and self.worker.is_alive():return
             interval=self.scan_interval()
+            if hud_at is not None and 0<=now-hud_at<=1.0:interval=max(interval,3.)
             if now-self.last_scan<interval:return
             self.last_scan=now
             read_map=(self.state.pending=="loading" or self.state.pending_map is not None or now-self.last_map>=(.85 if (self.track_maps() or self.timeline_maps()) and not self.map_visit.map_id else 2.5)) and self.current()!="match"
@@ -267,7 +287,6 @@ class PhaseController:
                 entered=self.map_visit.entered_at
                 if entered is None or now-entered<=15:
                     read_map=read_map or now-self.last_map>=2.5
-            if hud_at is not None and 0<=now-hud_at<=1.0 and not read_map:return
             if read_map:self.last_map=now
             self.worker=threading.Thread(target=self.scan,args=(self.generation,game,list(self.profiles()),self.language(),read_map),daemon=True)
             self.worker.start()

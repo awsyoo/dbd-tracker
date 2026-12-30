@@ -60,6 +60,19 @@ class PublicLobbyTests(unittest.TestCase):
         ImageDraw.Draw(changed).rectangle((960,648,1139,684),fill=(25,25,25))
         self.assertFalse(lobby_labels_unchanged(image,changed,audit))
 
+    def test_red_emblem_does_not_hide_survivor_lobby(self):
+        ocr=LobbyOCR.__new__(LobbyOCR)
+        ocr.read_control=Mock(side_effect=["READY","","BACK"])
+        ocr.read_zone=Mock(return_value=labels("STEVE HARRINGTON","SelfPlayer",.82,.16)+
+                          labels("JAKE PARK","PlayerOne",.42,.17)+
+                          labels("JILL VALENTINE","PlayerTwo",.65,.20))
+        audit=[]
+        with patch("dbd_tracker.lobby_streamers.killer_button",return_value=True):
+            lobby,players=ocr.scan(None,CAT,"SelfPlayer",audit)
+        self.assertTrue(lobby)
+        self.assertEqual({p.nickname for p in players},{"PlayerOne","PlayerTwo"})
+        self.assertTrue(any(o.state=="self" for o in audit))
+
     def test_play_menu_never_scans_names(self):
         ocr=LobbyOCR.__new__(LobbyOCR)
         ocr.read_control=Mock(return_value="PLAY")
@@ -369,12 +382,12 @@ class LobbyExitTests(unittest.TestCase):
             self.assertEqual(worker.call_args.kwargs["target"],c._scan)
             self.scan(101.1,True,"lobby")
             self.tick(101.2)
-            self.assertEqual(c.journal.rows[0].state,"recognizing")
-            c._selected_resolver.assert_not_called()
-            # The same captured frame cannot independently confirm a nick.
+            self.assertEqual(c.journal.rows[0].state,"checking")
+            c._selected_resolver.assert_called_once()
+            # The same captured frame cannot trigger a duplicate request.
             self.scan(101.1,True,"lobby")
             self.tick(101.3)
-            c._selected_resolver.assert_not_called()
+            c._selected_resolver.assert_called_once()
             self.scan(102.1,True,"lobby")
             self.tick(102.2)
             c._selected_resolver.assert_called_once()

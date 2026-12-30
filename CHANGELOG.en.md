@@ -2,6 +2,13 @@
 
 Recent releases and future changes. The complete historical record is available in the [Russian changelog](CHANGELOG.md). New releases require matching version sections in both files.
 
+## 0.11.3
+
+- Match review displays larger original perk crops; unknown perks trigger review instead of automatic saving without the evidence.
+- Twitch lobby scanning continues, revalidates slow captures by visible labels, and checks confident names immediately while caching results for the visit.
+- Independent scoreboard detection continues even with a HUD hint; failed automatic recognition retries with backoff.
+- Timeline rejects ambiguous hook and sacrifice shapes. Timer releases require corroborating timeline evidence.
+
 ## 0.11.2
 
 - Detect the final scoreboard using its exact heading even when Continue is unreadable; tolerate slow confirmation scans.
