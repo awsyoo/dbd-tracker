@@ -10,6 +10,7 @@ class CaptureMetrics:
     captured_frames: int
     recoveries: int
     discarded_frames: int
+    watchdog_interrupts: int
     last_frame_age_ms: float | None
     last_interval_ms: float | None
     recent_fps: float | None
@@ -27,7 +28,7 @@ def _percentile(values, p):
 class MetricCounter:
     def __init__(self):
         self._lock = threading.Lock()
-        self._captured = self._recoveries = self._discarded = 0
+        self._captured = self._recoveries = self._discarded = self._interrupted = 0
         self._last = self._interval = None
         self._times = deque(maxlen=240)
         self._latencies = deque(maxlen=240)
@@ -51,6 +52,10 @@ class MetricCounter:
         with self._lock:
             self._recoveries += 1
 
+    def interrupted(self):
+        with self._lock:
+            self._interrupted += 1
+
     def discarded(self):
         """Count supervisor rejections, not native callback throttling."""
         with self._lock:
@@ -62,6 +67,6 @@ class MetricCounter:
             fps = None
             if len(self._times) >= 2 and self._times[-1] > self._times[0]:
                 fps = (len(self._times) - 1) * 1e9 / (self._times[-1] - self._times[0])
-            return CaptureMetrics(self._captured, self._recoveries, self._discarded,
+            return CaptureMetrics(self._captured, self._recoveries, self._discarded, self._interrupted,
                                   age, self._interval, fps,
                                   _percentile(self._latencies, .5), _percentile(self._latencies, .95))

@@ -121,6 +121,8 @@ class IsolatedCaptureBackend:
         try:
             self._connection.send(("read", timeout))
             message = self._receive(timeout + self.ipc_slack)
+            if self._broken:
+                raise CaptureBackendError("capture worker interrupted")
             if message == ("empty",):
                 return None
             if message[0] != "frame" or len(message) != 4:
@@ -130,6 +132,18 @@ class IsolatedCaptureBackend:
             # No second request after a lost reply; the supervisor must reopen.
             self._broken = True
             raise
+
+    def abort(self):
+        """Watchdog interruption; only the supervisor joins/closes the child."""
+        self._broken = True
+        process = self._process
+        if process is not None:
+            try:
+                if process.is_alive():
+                    process.terminate()
+            except (ValueError, OSError, AssertionError):
+                # The owning supervisor may already be closing this process.
+                pass
 
     def close(self):
         connection, self._connection = self._connection, None

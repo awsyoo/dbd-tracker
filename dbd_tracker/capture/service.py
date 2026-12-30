@@ -12,6 +12,7 @@ import time
 from dbd_tracker.capture.buffer import FrameBuffer
 from dbd_tracker.capture.frame import Frame
 from dbd_tracker.capture.metrics import MetricCounter
+from dbd_tracker.capture.watchdog import CaptureWatchdog
 from dbd_tracker.capture.window_manager import Selection, WindowStatus
 
 log = logging.getLogger("dbd_tracker.capture")
@@ -50,6 +51,7 @@ class CaptureService:
         self.max_frame_age = max_frame_age
         self.buffer = buffer if buffer is not None else FrameBuffer()
         self._metrics = MetricCounter()
+        self.watchdog = CaptureWatchdog(self._metrics.interrupted)
         self._stop = threading.Event()
         self._lifecycle = threading.Lock()
         self._status_lock = threading.Lock()
@@ -90,6 +92,7 @@ class CaptureService:
             if self._stop.is_set():
                 raise RuntimeError("Capture service already closed")
             if self._thread is None:
+                self.watchdog.start()
                 self._thread = threading.Thread(target=self._run, name="dbd-capture", daemon=True)
                 self._thread.start()
 
@@ -104,6 +107,7 @@ class CaptureService:
             thread.join(timeout)
             if thread.is_alive():
                 return False
+        self.watchdog.close()
         if self._cleanup_failed:
             self._set_status(CaptureStatus.FAILED)
             return False
@@ -126,7 +130,8 @@ class CaptureService:
             target = None
             last_at = 0
             if backend is not None:
-                backend.close()
+                with self.watchdog.guard(backend, 1.5, "close"):
+                    backend.close()
                 backend = None
 
         def recover(exc):
@@ -160,11 +165,13 @@ class CaptureService:
                         self._set_status(CaptureStatus.CONNECTING)
                         generation = self.buffer.begin(target)
                         backend = self.backend_factory()
-                        backend.open(target)
+                        with self.watchdog.guard(backend, getattr(backend, "startup_timeout", 4.) + .75, "open"):
+                            backend.open(target)
                         last_fresh = time.monotonic()
                     if self._stop.is_set():
                         break
-                    pixels = backend.read(timeout=self.period)
+                    with self.watchdog.guard(backend, self.period + getattr(backend, "ipc_slack", .25) + .5, "read"):
+                        pixels = backend.read(timeout=self.period)
                     # Do not deliver data acquired across Alt+Tab, a resize,
                     # HWND reuse or minimization.
                     current = self._resolve()
@@ -214,4 +221,5 @@ class CaptureService:
                 log.exception("Capture backend cleanup failed")
             finally:
                 self.buffer.close()
+                self.watchdog.close()
                 self._set_status(CaptureStatus.FAILED if self._cleanup_failed else CaptureStatus.STOPPED)
