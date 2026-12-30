@@ -60,6 +60,27 @@ class PublicLobbyTests(unittest.TestCase):
         ImageDraw.Draw(changed).rectangle((960,648,1139,684),fill=(25,25,25))
         self.assertFalse(lobby_labels_unchanged(image,changed,audit))
 
+    def test_visual_exit_uses_live_labels_and_ready_not_background(self):
+        from PIL import Image,ImageDraw
+        from dbd_tracker.lobby_streamers import lobby_visual_evidence
+        image=Image.new("RGB",(1280,720),(25,25,25))
+        draw=ImageDraw.Draw(image)
+        draw.text((970,655),"READY",fill="white")
+        draw.text((65,673),"BACK",fill="white")
+        draw.text((500,300),"PlayerTTV",fill="white")
+        draw.text((620,330),"SecondPlayer",fill="white")
+        rows=[Observation("PlayerTTV","YUI KIMURA","candidate",.98,(.38,.41,.47,.44)),
+              Observation("SecondPlayer","MEG THOMAS","candidate",.98,(.48,.45,.56,.48))]
+        self.assertEqual(lobby_visual_evidence(image,image.copy(),rows),"lobby")
+        changed=image.copy()
+        ImageDraw.Draw(changed).rectangle((486,290,600,320),fill=(25,25,25))
+        self.assertEqual(lobby_visual_evidence(image,changed,rows),"lobby")
+        loading=Image.new("RGB",image.size,(12,12,12))
+        self.assertEqual(lobby_visual_evidence(image,loading,rows),"departed")
+        # Main menu still has Back in the same spot.
+        ImageDraw.Draw(loading).text((65,673),"BACK",fill="white")
+        self.assertEqual(lobby_visual_evidence(image,loading,rows),"departed")
+
     def test_red_emblem_does_not_hide_survivor_lobby(self):
         ocr=LobbyOCR.__new__(LobbyOCR)
         ocr.read_control=Mock(side_effect=["READY","","BACK"])
@@ -113,7 +134,8 @@ class PublicLobbyTests(unittest.TestCase):
                 self.assertEqual([p.nickname for p in players],["PlayerTTV"])
             self.assertEqual(ocr.read_zone.call_count,2)
             ocr.scan(None,CAT,"")
-            self.assertEqual(ocr.read_zone.call_count,4)
+            self.assertEqual(ocr.read_zone.call_count,3)
+            self.assertEqual(ocr.read_zone.call_args.args[1],(.24,.28,.65,.67))
 
     def test_survivor_lobby_requires_visible_own_name(self):
         ocr=LobbyOCR.__new__(LobbyOCR)
@@ -480,6 +502,54 @@ class LobbyExitTests(unittest.TestCase):
         self.assertFalse(c.journal.active)
         c.window.hide.assert_called()
         c.window.show.assert_not_called()
+
+    def test_stable_full_roster_reuses_visual_evidence_without_ocr(self):
+        from PIL import Image
+        c=self.controller
+        rows=[Observation(f"player{i}","YUI KIMURA","candidate",.98,(.3+i*.1,.4,.35+i*.1,.42)) for i in range(4)]
+        image=Image.new("RGB",(1920,1080))
+        c.ocr=Mock();c.ocr_language="en";c.last_full_ocr=100.
+        c.visual_reference=(100.,image,tuple(rows))
+        c.latest_visual=(c.generation,c.game,101.,image)
+        with patch("dbd_tracker.lobby_streamers.time.monotonic",return_value=101.1),patch("dbd_tracker.lobby_streamers.lobby_labels_unchanged",return_value=True):
+            c._scan(c.generation,c.game,"en")
+        c.ocr.scan.assert_not_called()
+        message=c.messages.get_nowait()
+        self.assertEqual(message[0],"scan")
+        self.assertEqual(message[4],rows)
+
+    def test_independent_visual_exit_invalidates_pending_ocr(self):
+        c=self.controller
+        c.visual_reference=(100.,None,(self.observation,))
+        generation=c.generation
+        c.messages.put(("visual",generation,101.,100.,"departed"))
+        with patch("dbd_tracker.lobby_streamers.threading.Thread"):
+            self.tick(101.)
+            self.assertTrue(c.lobby)
+            c.messages.put(("visual",generation,101.5,100.,"departed"))
+            self.scan(101.6,True,"lobby")
+            self.tick(101.6)
+        self.assertFalse(c.lobby)
+        self.assertGreater(c.generation,generation)
+        self.assertEqual(c.journal.overlay_count,0)
+        c.window.hide.assert_called()
+
+    def test_visual_miss_is_not_exit_if_lobby_returns(self):
+        c=self.controller
+        c.visual_reference=(100.,None,(self.observation,))
+        with patch("dbd_tracker.lobby_streamers.threading.Thread"):
+            for now,evidence in ((101.,"departed"),(101.5,"lobby"),(102.,"departed")):
+                c.messages.put(("visual",c.generation,now,100.,evidence))
+                self.tick(now)
+        self.assertTrue(c.lobby)
+        self.assertEqual(c.visual_misses,1)
+
+    def test_early_loading_hides_before_confirmed_phase(self):
+        c=self.controller
+        c.early_exit=lambda:True
+        self.tick(101.)
+        self.assertFalse(c.lobby)
+        c.window.hide.assert_called()
 
     def test_unknown_phase_and_repeated_ocr_misses_keep_badges(self):
         c=self.controller

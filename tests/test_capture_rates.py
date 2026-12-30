@@ -58,7 +58,7 @@ class CaptureRatesTests(unittest.TestCase):
                 controller.capture_interval=lambda key=key:interval(cfg,key)
             self.assertEqual(maps.scan_interval(True),5)
             self.assertEqual(maps.scan_interval(False),5)
-            self.assertEqual(twitch.scan_interval(),1)
+            self.assertEqual(twitch.scan_interval(),.5)
             twitch.phase=lambda:"lobby"
             self.assertEqual(twitch.scan_interval(),.5)
             self.assertEqual(phases.scan_interval(),2)

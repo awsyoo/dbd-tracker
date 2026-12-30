@@ -2,6 +2,12 @@
 
 Recent releases and future changes. The complete historical record is available in the [Russian changelog](CHANGELOG.md). New releases require matching version sections in both files.
 
+## 0.11.8
+
+- Twitch uses a separate OCR engine, without waiting for map or phase recognition. Detector input and extra passes are bounded, and stable labels can be revalidated visually without rerunning OCR.
+- Partial results appear immediately; slow readings are revalidated against a fresh frame without additional OCR. An independent visual watcher checks for lobby exit about every 450 ms and removes badges on a confirmed screen change; positive loading and results evidence also disables them.
+- Configured scanning frequency applies before lobby recognition as well.
+
 ## 0.11.7
 
 - Experimental Twitch background capture is opt-in, including on upgrades. Native capture runs in a separate process with a timeout; window discovery no longer blocks the UI. Windows may show a capture border when enabled.

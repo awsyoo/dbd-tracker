@@ -5,6 +5,7 @@ from contextlib import nullcontext
 from dataclasses import dataclass, asdict
 from pathlib import Path
 from difflib import SequenceMatcher
+from functools import lru_cache
 from dbd_tracker.performance_monitor import measured_scan
 import json
 import queue
@@ -36,6 +37,7 @@ class Characters:
             elif data["role"]=="killer":
                 self.killers.update(key(name) for name in (base,data.get("en",base),data.get("ru",""),*data.get("aliases",[])) if name)
 
+    @lru_cache(maxsize=2048)
     def match(self, text):
         normalized = key(text)
         if normalized in self.names:
@@ -176,7 +178,7 @@ def preprocess(image):
     return Image.fromarray(255-m).convert("RGB")
 
 
-def label_unchanged(previous,current,box):
+def label_unchanged(previous,current,box,threshold=.76):
     """Compare bright text strokes, tolerant of small shifts and animated scenery."""
     import numpy as np
     from PIL import ImageFilter
@@ -191,11 +193,14 @@ def label_unchanged(previous,current,box):
         blur=np.asarray(crop.filter(ImageFilter.GaussianBlur(1.2)),dtype=np.float32)
         return np.maximum(gray-blur-8,0)
     a,b=strokes(previous),strokes(current)
+    norm=float(np.linalg.norm(a)*np.linalg.norm(b))
+    if norm<100:return False
+    if float(np.sum(a*b))/norm>=threshold:return True
     for dy in range(-2,3):
         for dx in range(-2,3):
+            if not (dx or dy):continue
             shifted=np.roll(b,(dy,dx),(0,1))
-            norm=float(np.linalg.norm(a)*np.linalg.norm(shifted))
-            if norm>=100 and float(np.sum(a*shifted))/norm>=.76:return True
+            if float(np.sum(a*shifted))/norm>=threshold:return True
     return False
 
 
@@ -216,6 +221,22 @@ def label_blank(image,box):
     return int(strokes.sum())<max(3,round(strokes.size*.003))
 
 
+CONTROL_BOXES=((.75,.90,.89,.95),(.045,.928,.115,.965))
+
+def lobby_visual_evidence(previous,current,rows):
+    """Compare only player text and controls, not animated lobby scenery."""
+    boxes=[o.box for o in rows if o.box and o.state!="unreadable"]
+    if not boxes or previous.size!=current.size:return "unknown"
+    labels=sum(label_unchanged(previous,current,box) for box in boxes)
+    ready,back=(label_unchanged(previous,current,box) for box in CONTROL_BOXES)
+    if labels and ready:return "lobby"
+    if labels or ready:return "unknown"
+    # Back also stays on the main menu, so it cannot independently prove a
+    # lobby. With one label, require both controls gone or positive blanks.
+    if len(boxes)>=2 or (not back and all(label_blank(current,box) for box in boxes)):
+        return "departed"
+    return "unknown"
+
 def lobby_labels_unchanged(previous,current,audit):
     return bool(audit) and all(label_unchanged(previous,current,box) for box in
         [(.75,.90,.89,.95),(.045,.928,.115,.965)]+[o.box for o in audit])
@@ -228,7 +249,7 @@ class LobbyOCR:
         # English headings remain readable even when nicknames use another script.
         self.reader=Ocr(model_folder,"en",pool).engine
         self.cyrillic_reader=None;self.model_worker=None
-        self.language=language;self.name_cache={};self.label_pass=0;self.control_cache={}
+        self.language=language;self.name_cache={};self.label_pass=0;self.control_cache={};self.control_visual={};self.refine_index=0
 
     def alternate_reader(self):
         from dbd_tracker.map_overlay import Ocr
@@ -246,24 +267,33 @@ class LobbyOCR:
     def refine(self,image,lines,catalog,my_nick):
         if image is None or not hasattr(self,"model_folder"):return lines
         from dbd_tracker.nickname_ocr import read_nickname
-        alternate=self.alternate_reader()
+        alternate=None
         w,h=image.size
         # Re-read only paired nickname lines, not the whole scene twice.
         audit=[];pair_labels(lines,catalog,my_nick,audit,survivor=True)
         targets={o.box for o in audit if o.state not in ("anonymous","self")}
         out=[]
+        # Limit additional nickname inference to one uncertain crop per frame.
+        # Rotate across uncertain rows; cached results remain available.
+        uncertain=[line for line in lines if line.box in targets and line.confidence<.95]
+        index=getattr(self,"refine_index",0)
+        selected=uncertain[index%len(uncertain)] if uncertain else None
+        self.refine_index=index+1
         for line in lines:
             if line.box in targets and line.confidence<.95:
                 l,t,r,b=line.box
                 crop=image.crop((max(0,round(l*w)-3),max(0,round(t*h)-2),min(w,round(r*w)+3),min(h,round(b*h)+2)))
-                key=(line.text, bool(alternate))
-                cached=self.name_cache.get(key)
+                token=(line.text,round(line.center,2))
+                cached=self.name_cache.get(token)
                 now=time.monotonic()
                 if cached and now-cached[0]<12:name,conf=cached[1]
-                else:
+                elif line is selected:
+                    alternate=self.alternate_reader()
                     name,conf=read_nickname(crop,line.text,line.confidence,self.reader,alternate)
                     if len(self.name_cache)>=64:self.name_cache.clear()
-                    self.name_cache[key]=(now,(name,conf))
+                    self.name_cache[token]=(now,(name,conf))
+                else:
+                    name,conf=line.text,line.confidence
                 line=Line(name,conf,line.box)
             out.append(line)
         return out
@@ -280,7 +310,10 @@ class LobbyOCR:
         elif mask:
             crop=preprocess(crop)
         arr=cv2.cvtColor(np.asarray(crop.convert("RGB")),cv2.COLOR_RGB2BGR)
-        arr=cv2.resize(arr,None,fx=scale,fy=scale,interpolation=cv2.INTER_CUBIC)
+        # Avoid blowing up the entire detector input on 1440p/4K.
+        # Small targeted nickname crops can still use their full upscale.
+        scale=min(scale,1440/max(crop.size))
+        arr=cv2.resize(arr,None,fx=scale,fy=scale,interpolation=cv2.INTER_CUBIC if scale>1 else cv2.INTER_AREA)
         reader=(self.alternate_reader() if getattr(self,"language","en")=="ru" else None) or self.reader
         result,_=reader(arr,use_cls=False,text_score=.55)
         lines=[]
@@ -301,6 +334,11 @@ class LobbyOCR:
         if cache is None:cache=self.control_cache={}
         token=(zone,crop.size,hashlib.blake2b(crop.tobytes(),digest_size=16).digest())
         if token in cache:return cache[token]
+        visual=getattr(self,"control_visual",None)
+        if visual is None:visual=self.control_visual={}
+        prior=visual.get(zone)
+        if prior and label_unchanged(prior[0],crop,(0,0,1,1),threshold=.93):
+            return prior[1]
         arr=cv2.cvtColor(np.asarray(crop.convert("RGB")),cv2.COLOR_RGB2BGR)
         result,_=self.reader(arr,use_det=False,use_cls=False)
         text=str(result[0][0]) if result and float(result[0][1])>=.65 else ""
@@ -310,7 +348,7 @@ class LobbyOCR:
                 alt,_=reader(arr,use_det=False,use_cls=False)
                 if alt and float(alt[0][1])>=.65:text=str(alt[0][0])
         if len(cache)>=48:cache.clear()
-        if text:cache[token]=text
+        if text:cache[token]=text;visual[zone]=(crop,text)
         return text
 
     def scan(self, image, catalog, my_nick, audit=None):
@@ -319,7 +357,9 @@ class LobbyOCR:
         if key(ready) in {"play","играть","поискигры","searchingformatch"}:
             self.label_pass=0;self.gate_reason="main_menu";return False,[]
         killer=killer_button(image)
-        if not killer or my_nick:
+        if getattr(self,"known_survivor",False):
+            killer=False
+        elif not killer or my_nick:
             # Public matchmaking uses a gray emblem when the countdown is
             # active. The visible killer name under Ready is an independent,
             # stronger role signal than the colour of the emblem.
@@ -362,6 +402,7 @@ class LobbyOCR:
                     zone=(max(.29,head.center-.065),max(.09,head.box[3]-.002),min(.94,head.center+.065),min(.32,head.box[3]+max(.022,h*2.1)))
                     for line in self.read_zone(image,zone,mask="local",scale=2):
                         if not any(abs(line.center-old.center)<.008 and abs(line.box[1]-old.box[1])<.006 for old in lines):lines.append(line)
+                    break
             observed=[]
             players=pair_labels(self.refine(image,lines,catalog,my_nick),catalog,my_nick,observed,survivor=True)
             if my_nick and (any(o.state=="self" for o in observed) or (observed and getattr(self,"known_survivor",False))):
@@ -383,6 +424,7 @@ class LobbyOCR:
                 self.gate_reason="survivor_identity"
                 return False,[]
             self.gate_reason="lobby"
+            getattr(self,"preview",lambda rows:None)(with_unreadable_labels(lines,observed,catalog))
             refined=self.refine(image,lines,catalog,my_nick);rows=[]
             players=pair_labels(refined,catalog,my_nick,rows)
             if audit is not None:audit.extend(with_unreadable_labels(refined,rows,catalog))
@@ -394,22 +436,15 @@ class LobbyOCR:
         # on every frame.
         compact=(.29,.34,.56,.55)
         current_pass=getattr(self,"label_pass",0)
-        fast_zone=zone if current_pass%3==2 else compact
-        lines=self.read_zone(image,fast_zone,mask=True,scale=1.7)
-        # Send the first two ordinary reads promptly when at least one
-        # label is available. On subsequent partial reads, rotate the extra
-        # OCR pass rather than running two expensive detectors per frame.
-        self.label_pass=getattr(self,"label_pass",0)+1
+        # One detector per frame; rotate the wider and contrast fallback
+        # instead of stacking two large passes on one already aging frame.
+        mode=current_pass%4
+        fast_zone=(.14,.20,.80,.75) if mode==3 else zone if mode==2 else compact
+        self.label_pass=current_pass+1
+        lines=self.read_zone(image,fast_zone,mask="local" if mode==3 else True,scale=1.7)
         observed=[]
         pair_labels(lines,catalog,my_nick,observed)
         getattr(self,"preview",lambda rows:None)(with_unreadable_labels(lines,observed,catalog))
-        if len(observed)<4 and (not observed or self.label_pass>2):
-            mode=self.label_pass%2
-            extra=self.read_zone(image,(.14,.20,.80,.75) if mode else zone,
-                                 mask=True if mode else "local",scale=1.7)
-            for line in extra:
-                if (mode or line.confidence>=.88) and not any(abs(line.center-old.center)<.008 and abs(line.box[1]-old.box[1])<.006 for old in lines):
-                    lines.append(line)
         refined=self.refine(image,lines,catalog,my_nick);rows=[]
         players=pair_labels(refined,catalog,my_nick,rows)
         if audit is not None:audit.extend(with_unreadable_labels(refined,rows,catalog))
@@ -515,7 +550,7 @@ class StreamerController:
         self.find_window=find_window
         self.blocked=blocked
         self.window_capture=window_capture;self.foreground=foreground;self.frame_wait=False;self.capture_retry_at=0;self.target_identity=None;self.exit_misses=0
-        self.capture_broker=capture_broker;self.confirmed_gameplay=confirmed_gameplay;self.ocr_pool=ocr_pool;self.phase=lambda:"unknown";self.capture_interval=lambda:1.
+        self.capture_broker=capture_broker;self.confirmed_gameplay=confirmed_gameplay;self.ocr_pool=ocr_pool;self.phase=lambda:"unknown";self.early_exit=lambda:False;self.capture_interval=lambda:1.
         self.presence=Presence()
         self.journal=LobbyJournal()
         self.members=LobbyMembership()
@@ -531,6 +566,7 @@ class StreamerController:
         self.ocr=None
         self.ocr_language=None
         self.scan_worker=None
+        self.visual_worker=None;self.last_visual=-1e9;self.visual_reference=None;self.visual_misses=0;self.visual_last_at=-1e9;self.latest_visual=None;self.last_full_ocr=-1e9
         self.network_worker=None
         self.auth_worker=None
         self.client=None
@@ -588,6 +624,7 @@ class StreamerController:
         self.last_scan_capture=None
         self.last_lobby_frame=None
         self.lobby=False;self.frame_wait=False;self.exit_misses=0
+        self.visual_reference=None;self.visual_misses=0;self.visual_last_at=-1e9;self.latest_visual=None;self.last_full_ocr=-1e9
         if self.window:self.window.hide()
 
     def changed(self):
@@ -675,7 +712,7 @@ class StreamerController:
 
     def outside_lobby(self):
         phase=self.phase()
-        if phase not in ("unknown","lobby","menu"):return True
+        if self.early_exit() or phase not in ("unknown","lobby","menu"):return True
         if phase=="lobby":return False
         if self.lobby and self.last_lobby_frame is not None and time.monotonic()-self.last_lobby_frame<12:return False
         return self.confirmed_gameplay()
@@ -691,7 +728,7 @@ class StreamerController:
 
     def scan_interval(self):
         interval=self.capture_interval()
-        return interval if self.lobby or self.phase()=="lobby" else max(1.,interval)
+        return interval
     def start(self):
         if not self.closed and self.timer is None:
             delay=75 if self.game else 250
@@ -715,6 +752,24 @@ class StreamerController:
         if self.scan_worker is None or not self.scan_worker.is_alive():self.ocr=None;self.ocr_language=None
         self.listeners.clear()
 
+    def _watch_visual(self,generation,game,reference):
+        """Cheap foreground-only exit check, independent of queued OCR."""
+        try:
+            from PIL import ImageGrab
+            def valid():
+                return not self.closed and generation==self.generation and self.settings.enabled and not self.suspended and self.find_window()==game and self.foreground(game)
+            if not valid():return
+            if self.capture_broker is not None:
+                image,_,at=self.capture_broker.capture(game,"streamers_visual",game.bbox,valid,borrow_full=True,include_timestamp=True)
+            else:
+                at=time.monotonic();image=ImageGrab.grab(bbox=game.bbox,all_screens=True)
+            if not valid():return
+            self.latest_visual=(generation,game,at,image)
+            ref_at,ref_image,rows=reference
+            evidence=lobby_visual_evidence(ref_image,image,rows)
+            if valid():self.messages.put(("visual",generation,at,ref_at,evidence))
+        except (CaptureCancelled,OSError,RuntimeError):return
+
     @measured_scan("streamers","capture_broker")
     def _scan(self,generation,game,language):
         try:
@@ -736,40 +791,66 @@ class StreamerController:
                     at=time.monotonic();image=ImageGrab.grab(bbox=game.bbox,all_screens=True)
                 if not visible():raise CaptureCancelled()
                 return image,at
-            image,captured_at=grab()
+            latest=self.latest_visual
+            if self.foreground(game) and latest and latest[0]==generation and latest[1]==game and 0<=time.monotonic()-latest[2]<.25 and (self.last_scan_capture is None or latest[2]>self.last_scan_capture):
+                captured_at,image=latest[2:]
+            else:
+                image,captured_at=grab()
+                self.messages.put(("captured",generation,captured_at))
             if not active():return
-            self.messages.put(("captured",generation,captured_at))
+            reference=self.visual_reference
+            if (reference and self.lobby and time.monotonic()-self.last_full_ocr<3
+                    and len(reference[2])==4 and all(o.state!="unreadable" for o in reference[2])
+                    and all(o.state!="candidate" or o.confidence>=.95 or o.nickname in self.members.visits for o in reference[2])
+                    and lobby_labels_unchanged(reference[1],image,reference[2])):
+                audit=list(reference[2])
+                players=[Player(o.character,o.nickname,o.box) for o in audit if o.state=="candidate"]
+                if active():self.messages.put(("scan",generation,True,players,audit,"lobby",captured_at,captured_at,set(),image))
+                return
+            self.last_full_ocr=time.monotonic()
             audit=[]
             self.ocr.confirmed_lobby=self.phase()=="lobby" or self.lobby
             self.ocr.known_survivor=self.lobby and any(o.state=="self" for o in self.roster.rows.values())
+            def fresh_frame():
+                latest=self.latest_visual
+                if latest and latest[0]==generation and latest[1]==game and 0<=time.monotonic()-latest[2]<.4:
+                    return latest[3],latest[2]
+                fresh,fresh_at=grab()
+                self.messages.put(("captured",generation,fresh_at))
+                return fresh,fresh_at
+            def verified_rows(rows,fresh):
+                verified=[o for o in rows if label_unchanged(image,fresh,o.box)]
+                if (verified and any(label_unchanged(image,fresh,box) for box in CONTROL_BOXES)
+                        and (not any(o.state=="self" for o in rows) or any(o.state=="self" for o in verified))):
+                    return verified
+                return []
             def preview(rows):
-                if active() and time.monotonic()-captured_at<4:
-                    self.messages.put(("preview",generation,captured_at,rows))
+                if not rows or not active():return
+                if time.monotonic()-captured_at<1.5:
+                    self.messages.put(("preview",generation,captured_at,rows,image))
+                else:
+                    fresh,at=fresh_frame()
+                    verified=verified_rows(rows,fresh)
+                    if verified and active():self.messages.put(("preview",generation,at,verified,fresh))
             self.ocr.preview=preview
             with (self.ocr_pool.guard(active) if self.ocr_pool is not None else nullcontext()):
                 lobby,players=self.ocr.scan(image,self.catalog,self.my_nick(),audit)
             original_at=captured_at
             vacancy_image=image
-            if lobby and audit and time.monotonic()-captured_at>=max(4.,self.capture_interval()) and active():
-                fresh,fresh_at=grab()
-                self.messages.put(("captured",generation,fresh_at))
-                # Recheck the controls independently; an animated Ready button
-                # or one moving label must not invalidate the entire roster.
-                controls=((.75,.90,.89,.95),(.045,.928,.115,.965))
-                controls_match=all(label_unchanged(image,fresh,box) for box in controls)
-                control=[]
-                if not controls_match:
-                    with (self.ocr_pool.guard(active) if self.ocr_pool is not None else nullcontext()):
-                        control=[self.ocr.read_control(fresh,box) for box in controls]
-                if controls_match or lobby_controls(control) or (self.phase()=="lobby" and any(key(x) in {"ready","unready","notready","готов","готово","неготов","неготово"} for x in control)):
-                    verified=[o for o in audit if label_unchanged(image,fresh,o.box)]
-                    if verified and (not any(o.state=="self" for o in audit) or any(o.state=="self" for o in verified)):
-                        audit=verified
-                        players=[p for p in players if any(o.nickname==p.nickname for o in audit)]
-                        captured_at=fresh_at;vacancy_image=fresh
-                # Revalidation itself is cheap; do not stop capture on a miss.
+            if lobby and audit and time.monotonic()-captured_at>=2 and active():
+                fresh,fresh_at=fresh_frame()
+                # Never run extra OCR to validate an already aging result.
+                verified=verified_rows(audit,fresh)
+                if verified:
+                    audit=verified
+                    players=[p for p in players if any(o.nickname==p.nickname for o in audit)]
+                    captured_at=fresh_at;vacancy_image=fresh
+                else:
+                    # This is an expired observation, not a new roster.
+                    if active():self.messages.put(("stale",generation,original_at))
+                    return
             missing={n for n,old in tuple(self.roster.rows.items()) if n not in {o.nickname for o in audit} and label_blank(vacancy_image,old.box)}
-            if active():self.messages.put(("scan",generation,lobby,players,audit,self.ocr.gate_reason,captured_at,original_at,missing))
+            if active():self.messages.put(("scan",generation,lobby,players,audit,self.ocr.gate_reason,captured_at,original_at,missing,vacancy_image))
         except CaptureCancelled:return
         except FrameUnavailable:self.messages.put(("frame_wait",generation))
         except Exception:self.messages.put(("scan_error",generation))
@@ -843,10 +924,30 @@ class StreamerController:
                     self.frame_wait=False
                     self.journal.capture_count+=1
                     self.journal.attempted_at=time.time()
+                elif kind=="visual":
+                    _,at,ref_at,evidence=args
+                    self.journal.capture_count+=1
+                    self.journal.attempted_at=time.time()
+                    if not self.visual_reference or self.visual_reference[0]!=ref_at or not 0<=now-at<1.5 or at<=self.visual_last_at:continue
+                    self.visual_last_at=at
+                    self.visual_misses=self.visual_misses+1 if evidence=="departed" else 0
+                    if self.visual_misses>=2:
+                        self.clear("phase_wait");self.status="phase_wait";self.last_scan=-1e9
+                    else:
+                        # Continue to authorize lookups for visually confirmed
+                        # labels while a slow OCR job is still running.
+                        if evidence=="lobby" and self.last_lobby_frame is not None:self.last_lobby_frame=max(self.last_lobby_frame,at)
+                        continue
+                elif kind=="stale":
+                    _,at=args
+                    self.journal.processed_count+=1;self.journal.stale_count+=1
+                    self.journal.scan_ms=max(0.,(now-at)*1000)
+                    self.last_scan=-1e9
                 elif kind=="preview":
-                    _,at,rows=args
+                    _,at,rows,*frames=args
                     if self.outside_lobby() or not rows or not 0<=now-at<4:continue
                     if self.last_scan_capture is not None and at<=self.last_scan_capture:continue
+                    if self.visual_misses and at<=self.visual_last_at:continue
                     # Partial observations can add reliable rows but cannot
                     # remove a player or count as a second independent frame.
                     for o in rows:
@@ -868,6 +969,8 @@ class StreamerController:
                         except Exception:pass
                     self.members.apply(self.journal)
                     self.positions={o.nickname:Player(o.character,o.nickname,o.box) for o in audit if o.box}
+                    if frames and at>=self.visual_last_at:
+                        self.visual_reference=(at,frames[0],tuple(rows));self.visual_misses=0
                     self.status="lobby"
                 elif kind=="scan":
                     _,lobby,players,audit,reason,captured_at,*original=args
@@ -887,11 +990,14 @@ class StreamerController:
                         self.notify()
                         continue
                     if self.last_scan_capture is not None and captured_at<=self.last_scan_capture:continue
+                    if self.visual_misses and captured_at<=self.visual_last_at:continue
                     self.last_scan_capture=captured_at
                     self.last_frame=now
                     if lobby:
                         self.lobby=True
-                        self.last_lobby_frame=captured_at
+                        self.last_lobby_frame=max(captured_at,self.last_lobby_frame or captured_at)
+                        if len(original)>2 and audit and captured_at>=self.visual_last_at:
+                            self.visual_reference=(captured_at,original[2],tuple(audit));self.visual_misses=0
                         self.presence.update(True,players,{o.nickname for o in audit if o.state=="candidate" and o.confidence>=.95})
                         before=set(self.roster.rows)
                         audit=self.roster.update(audit,players,now,vacant=original[1] if len(original)>1 else ())
@@ -985,6 +1091,10 @@ class StreamerController:
                     self.status="background_paused";self.journal.reason="background_paused";self.notify()
                 elif foreground and self.status=="background_paused":
                     self.status="lobby" if self.lobby else "scanning";self.journal.reason=self.status;self.last_scan=-1e9;self.notify()
+                if foreground and self.lobby and self.visual_reference and now-self.last_visual>=.45 and (self.visual_worker is None or not self.visual_worker.is_alive()):
+                    self.last_visual=now
+                    self.visual_worker=threading.Thread(target=self._watch_visual,args=(self.generation,game,self.visual_reference),daemon=True)
+                    self.visual_worker.start()
                 if not self.blocked() and can_capture and now-self.last_scan>=self.scan_interval() and (self.scan_worker is None or not self.scan_worker.is_alive()):
                     self.last_scan=now
                     if not self.lobby and self.journal.reason in ("waiting","phase_wait","paused","stale","ocr_error"):
