@@ -29,7 +29,7 @@ from dbd_tracker.capture_rates import normalize_rates, interval as capture_inter
 from dbd_tracker.map_stats import canonical_map_id,map_label,map_choices
 from scripts.update_app import latest_release, validate_checkout, UpdateRateLimited
 
-VERSION = "0.11.6"
+VERSION = "0.11.7"
 FROZEN = bool(getattr(sys, "frozen", False))
 # Bundled assets are in PyInstaller's _internal directory, not beside the exe.
 ROOT = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parents[1]
@@ -3224,7 +3224,7 @@ def run_gui(cfg, store, *, preview_driver=None):
     from dbd_tracker.lobby_streamers import StreamerController
     from dbd_tracker.streamer_view import open_streamers
     from dbd_tracker.window_capture import GameTarget, capture_window, is_foreground
-    streamers=StreamerController(root,DATA,GameTarget(lambda:find_game_window(include_minimized=True)),busy.is_set,CHARACTERS,lambda:cfg.get("my_nickname",""),store.encounter_counts,store.remember_twitch,captures,ocr_pool=ocr_pool,window_capture=capture_window,foreground=is_foreground)
+    streamers=StreamerController(root,DATA,GameTarget(lambda:find_game_window(include_minimized=True),async_refresh=True),busy.is_set,CHARACTERS,lambda:cfg.get("my_nickname",""),store.encounter_counts,store.remember_twitch,captures,ocr_pool=ocr_pool,window_capture=capture_window,foreground=is_foreground)
     from dbd_tracker.timeline_capture import TimelineController
     try:
         timeline=TimelineController(root,store.path,DATA/"overlays"/"models",lambda:find_game_window(require_foreground=True),busy.is_set,lambda:cfg.get("timeline_enabled",False),lambda:list(timers.settings.profiles.values()),lambda:overlay.settings.game_language,captures,ocr_pool)
@@ -3240,7 +3240,7 @@ def run_gui(cfg, store, *, preview_driver=None):
         phases=PhaseController(root,DATA/"overlays"/"models",lambda:find_game_window(require_foreground=True),busy.is_set,
                                lambda:any(enabled_modules()) or cfg.get("map_tracking_enabled",True) or cfg.get("auto_record_matches",True),lambda:list(timers.settings.profiles.values()),lambda:overlay.settings.game_language,captures,ocr_pool)
         overlay.phase=timers.phase=timeline.phase=phases.current
-        streamers.phase=phases.streamer_phase
+        streamers.phase=phases.current
         for module,controller in (("maps",overlay),("timers",timers),("streamers",streamers),("timeline",timeline),("phase",phases)):
             controller.capture_interval=lambda module=module:capture_interval(cfg,module)
         overlay.map_hint=timeline.map_hint=phases.map_hint

@@ -90,7 +90,8 @@ class PublicLobbyTests(unittest.TestCase):
         self.assertEqual(len(audit),4)
         self.assertEqual({p.nickname for p in players},{"FirstPlayer","SecondPlayer"})
         self.assertEqual(audit[-1].state,"anonymous")
-        self.assertEqual(len(ocr.preview.call_args.args[0]),3)
+        self.assertEqual(len(ocr.preview.call_args.args[0]),4)
+        self.assertEqual(ocr.preview.call_args.args[0][-1].state,"unreadable")
 
     def test_play_menu_never_scans_names(self):
         ocr=LobbyOCR.__new__(LobbyOCR)
@@ -343,7 +344,11 @@ class StableRosterTests(unittest.TestCase):
         self.assertEqual(set(roster.update([],[],1)),{a,b})
         self.assertEqual(set(roster.update([a],[],2)),{a,b})
         self.assertEqual(set(roster.update([a],[],3)),{a,b})
-        self.assertEqual(roster.update([a],[],6),[a])
+        self.assertEqual(set(roster.update([a],[],60)),{a,b})
+        # Only repeated positive evidence of a blank label clears it.
+        self.assertEqual(set(roster.update([a],[],61,vacant={"two"})),{a,b})
+        self.assertEqual(set(roster.update([a],[],63,vacant={"two"})),{a,b})
+        self.assertEqual(roster.update([a],[],66,vacant={"two"}),[a])
         roster.clear();self.assertEqual(roster.update([],[]),[])
 
     def test_nickname_cyrillic_and_spaces(self):
@@ -440,6 +445,7 @@ class LobbyExitTests(unittest.TestCase):
         c=self.controller
         generation=c.generation
         c.foreground=lambda game:False
+        c.settings.background_capture=True
         self.scan(101.,True,"lobby")
         self.tick(101.)
         self.assertTrue(c.lobby)
@@ -457,6 +463,7 @@ class LobbyExitTests(unittest.TestCase):
         c=self.controller
         self.scan(101.,True,"lobby")
         c.confirmed_gameplay=lambda:True
+        c.phase=lambda:"match"
         self.tick(101.)
         c.window.hide.assert_called()
         c.window.show.assert_not_called()
@@ -474,19 +481,41 @@ class LobbyExitTests(unittest.TestCase):
         c.window.hide.assert_called()
         c.window.show.assert_not_called()
 
-    def test_unknown_phase_tolerates_one_miss_then_hides_and_clears(self):
+    def test_unknown_phase_and_repeated_ocr_misses_keep_badges(self):
         c=self.controller
-        self.scan(101.)
+        for now in (101.,102.,103.,120.):
+            self.scan(now)
+            self.tick(now)
+        self.assertEqual(c.window.show.call_count,4)
+        c.window.hide.assert_not_called()
+        self.assertTrue(c.lobby)
+        self.assertTrue(c.roster.rows)
+        self.assertEqual(c.journal.overlay_count,1)
+        c.phase=lambda:"match"
+        self.tick(121.)
+        c.window.hide.assert_called()
+        self.assertFalse(c.lobby)
+
+    def test_recent_lobby_beats_single_false_hud_hint(self):
+        c=self.controller
+        c.confirmed_gameplay=lambda:True
         self.tick(101.)
         c.window.show.assert_called_once()
-        self.scan(102.)
-        self.tick(102.)
+        c.window.hide.assert_not_called()
+
+    def test_transient_focus_loss_and_busy_do_not_reset_roster(self):
+        c=self.controller
+        generation=c.generation
+        c.foreground=lambda game:False
+        self.tick(101.)
         c.window.hide.assert_called()
-        self.assertEqual(c.journal.overlay_count,0)
-        self.scan(103.)
-        self.tick(103.)
-        self.assertFalse(c.lobby)
-        self.assertFalse(c.roster.rows)
+        self.assertEqual(c.status,"background_paused")
+        c.foreground=lambda game:True
+        c.blocked=lambda:True
+        self.tick(108.)
+        c.window.show.assert_called_once()
+        self.assertEqual(c.generation,generation)
+        self.assertTrue(c.roster.rows)
 
     def test_capture_and_stale_scan_are_visible_in_journal(self):
         c=self.controller
@@ -500,17 +529,17 @@ class LobbyExitTests(unittest.TestCase):
         self.assertEqual(c.journal.reason,"stale")
         c.window.show.assert_not_called()
 
-    def test_slow_ocr_cannot_restore_expired_overlay(self):
+    def test_slow_ocr_cannot_remove_existing_overlay(self):
         c=self.controller
         self.scan(100.,True,"lobby")
         self.tick(106.)
-        c.window.show.assert_not_called()
-        c.window.hide.assert_called()
-        self.assertEqual(c.journal.overlay_count,0)
+        c.window.show.assert_called_once()
+        c.window.hide.assert_not_called()
+        self.assertEqual(c.journal.overlay_count,1)
         self.assertEqual(c.last_lobby_frame,100.)
         self.scan(107.,True,"lobby")
         self.tick(107.)
-        c.window.show.assert_called_once()
+        self.assertEqual(c.window.show.call_count,2)
 
     def test_confirmed_lobby_retains_badges_during_ocr_gap(self):
         c=self.controller
@@ -521,3 +550,28 @@ class LobbyExitTests(unittest.TestCase):
         self.assertEqual(c.window.show.call_count,3)
         self.assertTrue(c.lobby)
         self.assertTrue(c.roster.rows)
+
+
+class PersistentBadgeTests(unittest.TestCase):
+    def test_badges_for_every_detected_player_even_without_status_or_offline(self):
+        from dbd_tracker.streamer_window import StreamerWindow
+        from dbd_tracker.lobby_streamers import Player
+        w=StreamerWindow(Mock())
+        players={name:Player("YUI KIMURA",name,(.3+i*.15,.4,.35+i*.15,.42)) for i,name in enumerate(("one","two","three"))}
+        with patch("dbd_tracker.streamer_window.Badge") as badge:
+            self.assertEqual(w.show((0,0,1920,1080),players,{"one":("offline","one"),"two":("checking","")},False),3)
+            self.assertEqual(len(w.badges),3)
+            self.assertEqual([c.args[0] for c in badge.return_value.show.call_args_list],["·","…","…"])
+
+    def test_failed_badge_does_not_hide_other_players(self):
+        from dbd_tracker.streamer_window import StreamerWindow
+        from dbd_tracker.lobby_streamers import Player
+        w=StreamerWindow(Mock())
+        players={name:Player("YUI KIMURA",name,(.3+i*.15,.4,.35+i*.15,.42)) for i,name in enumerate(("one","two"))}
+        bad,good=Mock(),Mock()
+        bad.show.side_effect=OSError("native failure")
+        with patch("dbd_tracker.streamer_window.Badge",side_effect=[bad,good]):
+            self.assertEqual(w.show((0,0,1920,1080),players,{},True),1)
+            self.assertTrue(w.last_error)
+            good.show.assert_called_once()
+            good.hide.assert_not_called()

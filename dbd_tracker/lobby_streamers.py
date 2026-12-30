@@ -124,6 +124,22 @@ def pair_labels(lines, catalog, my_nick="", audit=None, survivor=False):
     return unique
 
 
+def with_unreadable_labels(lines,observations,catalog,survivor=False):
+    """Draw a neutral placeholder at a recognized header even before nickname OCR."""
+    result=list(observations)
+    for head in lines:
+        char=catalog.match(head.text) if head.confidence>=.88 else None
+        h=head.box[3]-head.box[1]
+        if not char or not .005<=h<=.034 or not .12<=head.center<=(.92 if survivor else .82):continue
+        if any(abs(head.center-(o.box[0]+o.box[2])/2)<.035 and -.005<=o.box[1]-head.box[3]<=.035 for o in result):continue
+        width=max(.025,(head.box[2]-head.box[0])*.70)
+        box=(max(0,head.center-width/2),head.box[3]+h*.12,min(1,head.center+width/2),head.box[3]+h*1.0)
+        name=f"@unreadable:{key(char)}:{round(head.center*25)}"
+        result.append(Observation(name,char,"unreadable",head.confidence,box))
+        if len(result)>=4:break
+    return result[:4]
+
+
 def lobby_controls(lines):
     keys = {key(s) for s in lines}
     if keys & {"play","играть","поискигры","searchingformatch"}:return False
@@ -181,6 +197,23 @@ def label_unchanged(previous,current,box):
             norm=float(np.linalg.norm(a)*np.linalg.norm(shifted))
             if norm>=100 and float(np.sum(a*shifted))/norm>=.76:return True
     return False
+
+
+def label_blank(image,box):
+    """Positive evidence of an empty label location, not just missed OCR."""
+    import numpy as np
+    from PIL import ImageFilter
+    if not box:return False
+    w,h=image.size
+    l,t,r,b=box
+    crop=image.crop((max(0,round(l*w)-4),max(0,round(t*h)-3),min(w,round(r*w)+4),min(h,round(b*h)+3))).convert("RGB")
+    if crop.width<6 or crop.height<5:return False
+    pixels=np.asarray(crop,dtype=np.float32)
+    low=pixels.min(axis=2)
+    gray=np.asarray(crop.convert("L"),dtype=np.float32)
+    base=np.asarray(crop.convert("L").filter(ImageFilter.GaussianBlur(1.2)),dtype=np.float32)
+    strokes=(gray-base>9)&(low>65)&(pixels.max(axis=2)-low<65)
+    return int(strokes.sum())<max(3,round(strokes.size*.003))
 
 
 def lobby_labels_unchanged(previous,current,audit):
@@ -318,8 +351,8 @@ class LobbyOCR:
             lines=self.read_zone(image,(.29,.09,.94,.32),mask=True if mode%2==0 else "local",scale=1.4)
             initial=[]
             pair_labels(lines,catalog,my_nick,initial,survivor=True)
-            if my_nick and any(o.state=="self" for o in initial):
-                getattr(self,"preview",lambda rows:None)(initial)
+            if my_nick and (any(o.state=="self" for o in initial) or getattr(self,"known_survivor",False)):
+                getattr(self,"preview",lambda rows:None)(with_unreadable_labels(lines,initial,catalog,True))
             if image is not None and len(initial)<4 and mode%2==1:
                 # Recover a missed nickname directly beneath a recognized header.
                 for head in tuple(lines):
@@ -331,8 +364,8 @@ class LobbyOCR:
                         if not any(abs(line.center-old.center)<.008 and abs(line.box[1]-old.box[1])<.006 for old in lines):lines.append(line)
             observed=[]
             players=pair_labels(self.refine(image,lines,catalog,my_nick),catalog,my_nick,observed,survivor=True)
-            if my_nick and any(o.state=="self" for o in observed):
-                if audit is not None:audit.extend(observed)
+            if my_nick and (any(o.state=="self" for o in observed) or (observed and getattr(self,"known_survivor",False))):
+                if audit is not None:audit.extend(with_unreadable_labels(lines,observed,catalog,True))
                 self.gate_reason="lobby"
                 return True,players
             if observed:
@@ -350,7 +383,10 @@ class LobbyOCR:
                 self.gate_reason="survivor_identity"
                 return False,[]
             self.gate_reason="lobby"
-            return True,pair_labels(self.refine(image,lines,catalog,my_nick),catalog,my_nick,audit)
+            refined=self.refine(image,lines,catalog,my_nick);rows=[]
+            players=pair_labels(refined,catalog,my_nick,rows)
+            if audit is not None:audit.extend(with_unreadable_labels(refined,rows,catalog))
+            return True,players
         self.gate_reason="lobby"
         zone=(.24,.28,.65,.67)
         # Most killer-lobby labels are concentrated around the campsite.
@@ -366,7 +402,7 @@ class LobbyOCR:
         self.label_pass=getattr(self,"label_pass",0)+1
         observed=[]
         pair_labels(lines,catalog,my_nick,observed)
-        getattr(self,"preview",lambda rows:None)(observed)
+        getattr(self,"preview",lambda rows:None)(with_unreadable_labels(lines,observed,catalog))
         if len(observed)<4 and (not observed or self.label_pass>2):
             mode=self.label_pass%2
             extra=self.read_zone(image,(.14,.20,.80,.75) if mode else zone,
@@ -374,7 +410,10 @@ class LobbyOCR:
             for line in extra:
                 if (mode or line.confidence>=.88) and not any(abs(line.center-old.center)<.008 and abs(line.box[1]-old.box[1])<.006 for old in lines):
                     lines.append(line)
-        return True,pair_labels(self.refine(image,lines,catalog,my_nick),catalog,my_nick,audit)
+        refined=self.refine(image,lines,catalog,my_nick);rows=[]
+        players=pair_labels(refined,catalog,my_nick,rows)
+        if audit is not None:audit.extend(with_unreadable_labels(refined,rows,catalog))
+        return True,players
 
 
 class LobbyRoster:
@@ -384,32 +423,35 @@ class LobbyRoster:
     @staticmethod
     def close(a,b):
         return abs((a.box[0]+a.box[2]-b.box[0]-b.box[2])/2)<.035 and abs(a.box[1]-b.box[1])<.045
-    def update(self,audit,players,now=None):
+    def update(self,audit,players,now=None,vacant=()):
         now=time.monotonic() if now is None else now
         current={o.nickname:o for o in audit if o.box}
         for name,old in list(self.rows.items()):
             if name in current:self.misses[name]=0;self.missing_since.pop(name,None);self.replacements.pop(name,None);continue
             replacements=[o for o in current.values() if self.close(old,o)]
+            if old.state=="unreadable" and any(o.state!="unreadable" for o in replacements):
+                self.rows.pop(name);self.misses.pop(name,None);self.missing_since.pop(name,None);self.replacements.pop(name,None)
+                continue
             # OCR changing one or two glyphs in the same label is more likely
             # a missed read; require repeated alternatives before replacement.
-            self.misses[name]=self.misses.get(name,0)+1
-            first=self.missing_since.setdefault(name,now)
-            different=next((o for o in replacements if o.confidence>=.88 and SequenceMatcher(None,key(name),key(o.nickname)).ratio()<.65),None)
+            if name in vacant:
+                self.misses[name]=self.misses.get(name,0)+1
+                first=self.missing_since.setdefault(name,now)
+            else:
+                self.misses[name]=0;self.missing_since.pop(name,None);first=now
+            different=next((o for o in replacements if o.state!="unreadable" and o.confidence>=.88 and (o.character!=old.character or SequenceMatcher(None,key(name),key(o.nickname)).ratio()<.65)),None)
             old_replacement=self.replacements.get(name)
             if different:
                 hits=1+old_replacement[1] if old_replacement and old_replacement[0]==different.nickname else 1
                 self.replacements[name]=(different.nickname,hits)
             else:hits=0;self.replacements.pop(name,None)
-            if hits>=2 or (replacements and any(o.character!=old.character for o in replacements)) or (self.misses[name]>=3 and now-first>=5):
+            if hits>=2 or (self.misses[name]>=3 and now-first>=5):
                 self.rows.pop(name);self.misses.pop(name,None);self.missing_since.pop(name,None);self.replacements.pop(name,None)
             elif replacements:
                 for o in replacements:
                     current.pop(o.nickname,None)
-        self.rows.update(current)
-        # At most four labels. Any new fully observed roster wins over stale positions.
-        if len(self.rows)>4:
-            for name in list(self.rows):
-                if name not in current and len(self.rows)>4:self.rows.pop(name);self.misses.pop(name,None);self.missing_since.pop(name,None)
+        for name,o in current.items():
+            if name in self.rows or len(self.rows)<4:self.rows[name]=o
         return list(self.rows.values())
 
 
@@ -436,6 +478,7 @@ class Settings:
     badge_x: float=0.0
     badge_y: float=0.0
     badge_scale: int=100
+    background_capture: bool=False
 
     @classmethod
     def load(cls,path):
@@ -452,7 +495,7 @@ class Settings:
                 v=raw.get(key)
                 return v if type(v) in (int,float) and low<=v<=high else default
             return cls(enabled,client,raw.get("show_offline") is not False,
-                       raw.get("language") if raw.get("language") in ("en","ru") else "en",provider,bounded("badge_x",-.15,.15,0.),bounded("badge_y",-.15,.15,0.),int(bounded("badge_scale",70,150,100)))
+                       raw.get("language") if raw.get("language") in ("en","ru") else "en",provider,bounded("badge_x",-.15,.15,0.),bounded("badge_y",-.15,.15,0.),int(bounded("badge_scale",70,150,100)),raw.get("background_capture") is True)
         except (OSError,ValueError,TypeError,KeyError,AttributeError):
             return cls()
 
@@ -471,7 +514,7 @@ class StreamerController:
         self.my_nick=my_nick
         self.find_window=find_window
         self.blocked=blocked
-        self.window_capture=window_capture;self.foreground=foreground;self.frame_wait=False
+        self.window_capture=window_capture;self.foreground=foreground;self.frame_wait=False;self.capture_retry_at=0;self.target_identity=None;self.exit_misses=0
         self.capture_broker=capture_broker;self.confirmed_gameplay=confirmed_gameplay;self.ocr_pool=ocr_pool;self.phase=lambda:"unknown";self.capture_interval=lambda:1.
         self.presence=Presence()
         self.journal=LobbyJournal()
@@ -544,7 +587,7 @@ class StreamerController:
         self.last_frame=0
         self.last_scan_capture=None
         self.last_lobby_frame=None
-        self.lobby=False;self.frame_wait=False
+        self.lobby=False;self.frame_wait=False;self.exit_misses=0
         if self.window:self.window.hide()
 
     def changed(self):
@@ -631,13 +674,20 @@ class StreamerController:
         self.status="connect";self.notify()
 
     def outside_lobby(self):
-        return self.phase() not in ("unknown","lobby","menu") or self.confirmed_gameplay()
+        phase=self.phase()
+        if phase not in ("unknown","lobby","menu"):return True
+        if phase=="lobby":return False
+        if self.lobby and self.last_lobby_frame is not None and time.monotonic()-self.last_lobby_frame<12:return False
+        return self.confirmed_gameplay()
 
     def lobby_visible(self,now):
         if not self.lobby or self.outside_lobby() or self.frame_wait:return False
         if self.phase()=="lobby" and (self.game is None or self.foreground(self.game)):return True
-        return (self.gate_misses<2 and self.last_lobby_frame is not None
+        return (self.last_lobby_frame is not None
                 and 0<=now-self.last_lobby_frame<=max(5.,2.5*self.capture_interval()))
+
+    def badges_visible(self):
+        return bool(self.lobby and self.positions and not self.outside_lobby())
 
     def scan_interval(self):
         interval=self.capture_interval()
@@ -675,8 +725,9 @@ class StreamerController:
                 self.ocr=LobbyOCR(self.home/"models",language,self.ocr_pool) if self.ocr_pool is not None else LobbyOCR(self.home/"models",language);self.ocr_language=language
             if not active():return
             def grab():
-                if self.window_capture is not None and not self.foreground(game):
-                    try:return self.window_capture(game,active)
+                if not self.foreground(game):
+                    if not self.settings.background_capture or self.window_capture is None:raise FrameUnavailable("Background capture disabled")
+                    try:return self.window_capture(game,lambda:active() and self.settings.background_capture and not self.foreground(game))
                     except (OSError,RuntimeError,ImportError) as exc:raise FrameUnavailable(str(exc)) from exc
                 def visible():return active() and self.foreground(game)
                 if self.capture_broker is not None:
@@ -689,15 +740,16 @@ class StreamerController:
             if not active():return
             self.messages.put(("captured",generation,captured_at))
             audit=[]
-            self.ocr.confirmed_lobby=self.phase()=="lobby"
+            self.ocr.confirmed_lobby=self.phase()=="lobby" or self.lobby
+            self.ocr.known_survivor=self.lobby and any(o.state=="self" for o in self.roster.rows.values())
             def preview(rows):
                 if active() and time.monotonic()-captured_at<4:
-                    self.messages.put(("preview",generation,captured_at,
-                                       [o for o in rows if o.confidence>=.95]))
+                    self.messages.put(("preview",generation,captured_at,rows))
             self.ocr.preview=preview
             with (self.ocr_pool.guard(active) if self.ocr_pool is not None else nullcontext()):
                 lobby,players=self.ocr.scan(image,self.catalog,self.my_nick(),audit)
             original_at=captured_at
+            vacancy_image=image
             if lobby and audit and time.monotonic()-captured_at>=max(4.,self.capture_interval()) and active():
                 fresh,fresh_at=grab()
                 self.messages.put(("captured",generation,fresh_at))
@@ -714,9 +766,10 @@ class StreamerController:
                     if verified and (not any(o.state=="self" for o in audit) or any(o.state=="self" for o in verified)):
                         audit=verified
                         players=[p for p in players if any(o.nickname==p.nickname for o in audit)]
-                        captured_at=fresh_at
+                        captured_at=fresh_at;vacancy_image=fresh
                 # Revalidation itself is cheap; do not stop capture on a miss.
-            if active():self.messages.put(("scan",generation,lobby,players,audit,self.ocr.gate_reason,captured_at,original_at))
+            missing={n for n,old in tuple(self.roster.rows.items()) if n not in {o.nickname for o in audit} and label_blank(vacancy_image,old.box)}
+            if active():self.messages.put(("scan",generation,lobby,players,audit,self.ocr.gate_reason,captured_at,original_at,missing))
         except CaptureCancelled:return
         except FrameUnavailable:self.messages.put(("frame_wait",generation))
         except Exception:self.messages.put(("scan_error",generation))
@@ -766,9 +819,9 @@ class StreamerController:
             # visible lobby controls establish the next lobby independently.
             phase=self.phase()
             if phase=="menu" and self.last_phase!="menu" and self.lobby:
-                self.clear("main_menu")
+                # A confirmed phase transition by itself is insufficient if
+                # our own lobby controls were more recently visible.
                 self.last_scan=-1e9
-                self.notify()
             if phase=="lobby" and self.last_phase!="lobby":self.last_scan=-1e9
             self.last_phase=phase
             # Invalidate queued scans and network results before applying them.
@@ -797,11 +850,15 @@ class StreamerController:
                     # Partial observations can add reliable rows but cannot
                     # remove a player or count as a second independent frame.
                     for o in rows:
+                        if o.state!="unreadable":
+                            for name,old in tuple(self.roster.rows.items()):
+                                if old.state=="unreadable" and self.roster.close(old,o):
+                                    self.roster.rows.pop(name,None)
                         if o.nickname not in self.roster.rows and (len(self.roster.rows)>=4 or any(self.roster.close(old,o) for old in self.roster.rows.values())):continue
                         self.roster.rows[o.nickname]=o
-                        if o.state=="candidate":
+                        if o.state=="candidate" and o.confidence>=.95:
                             self.presence.visible[o.nickname]=Player(o.character,o.nickname,o.box)
-                    self.lobby=True;self.gate_misses=0;self.last_lobby_frame=at
+                    self.lobby=True;self.gate_misses=0;self.exit_misses=0;self.last_lobby_frame=at
                     audit=list(self.roster.rows.values())
                     self.members.update((o.nickname for o in audit if o.state=="candidate"),self.presence.visible)
                     self.journal.scan(audit,self.presence.visible)
@@ -837,11 +894,11 @@ class StreamerController:
                         self.last_lobby_frame=captured_at
                         self.presence.update(True,players,{o.nickname for o in audit if o.state=="candidate" and o.confidence>=.95})
                         before=set(self.roster.rows)
-                        audit=self.roster.update(audit,players,now)
+                        audit=self.roster.update(audit,players,now,vacant=original[1] if len(original)>1 else ())
                         self.members.departed(before-set(self.roster.rows))
                         players=[Player(o.character,o.nickname,o.box) for o in audit if o.state=="candidate"]
                         self.presence.visible.update({p.nickname:p for p in players if p.nickname in self.members.visits})
-                        self.gate_misses=0
+                        self.gate_misses=0;self.exit_misses=0
                         self.members.update((p.nickname for p in players),self.presence.visible)
                         self.journal.scan(audit,self.presence.visible)
                         count_names={o.nickname for o in audit if o.state in ("candidate","unsupported")
@@ -862,13 +919,15 @@ class StreamerController:
                         if not self.lobby:
                             self.journal.reason=reason
                             self.status="scanning"
-                        if reason=="main_menu" or (self.gate_misses>=3 and self.phase()!="lobby"):
+                        all_blank=bool(self.roster.rows and len(original)>1 and set(self.roster.rows)<=original[1])
+                        self.exit_misses=self.exit_misses+1 if reason=="main_menu" or (reason=="lobby_controls" and all_blank) else 0
+                        if (reason=="main_menu" and self.exit_misses>=2) or self.exit_misses>=4 or (self.phase()=="menu" and reason=="main_menu"):
                             self.clear(reason)
                             self.last_frame=now
                             self.journal.freeze(reason,observed=True);self.status="main_menu" if reason=="main_menu" else "scanning"
-                        # Tolerate a transient miss, but never keep stale badges indefinitely.
+                        # An OCR miss alone is not an exit from the lobby.
                 elif kind=="frame_wait":
-                    self.frame_wait=True
+                    self.frame_wait=True;self.capture_retry_at=now+8
                     self.journal.reason="frame_wait";self.status="frame_wait"
                 elif kind=="scan_error":
                     self.journal.processed_count+=1
@@ -894,41 +953,49 @@ class StreamerController:
                     self.members.finished(batch,{n:("error","") for n in batch})
                     if self.journal.active:self.members.apply(self.journal)
                 self.notify()
-            active=self.settings.enabled and not self.suspended and not self.blocked() and sys.platform=="win32" and not self.outside_lobby()
+            active=self.settings.enabled and not self.suspended and sys.platform=="win32" and not self.outside_lobby()
             if not self.settings.enabled and (self.scan_worker is None or not self.scan_worker.is_alive()):
                 self.ocr=None;self.ocr_language=None
             game=self.find_window() if active else None
             if game!=self.game:
-                # Foreground loss is not departure. A confirmed change of
-                # phase is, so discard the visit cache before the next lobby.
-                confirmed_exit=self.outside_lobby()
-                self.clear("waiting" if not game else "scanning",preserve=not confirmed_exit);self.game=game
-                self.last_scan=-1e9
-                self.status="scanning" if game else "waiting"
-                if game and self.phase()=="lobby" and self.roster.rows:
-                    self.lobby=True
-                    self.journal.scan(list(self.roster.rows.values()),self.members.visits)
-                    self.members.apply(self.journal)
-                    self.positions={o.nickname:Player(o.character,o.nickname,o.box) for o in self.roster.rows.values()}
+                if game:
+                    identity=getattr(game,"hwnd",id(game))
+                    if self.target_identity is not None and identity!=self.target_identity:
+                        self.clear("scanning")
+                    self.target_identity=identity
+                    self.last_scan=-1e9
+                    self.capture_retry_at=0
+                    if not self.lobby:self.status="scanning"
+                    elif self.positions:self.journal.active=True;self.journal.reason="lobby"
+                self.game=game
                 self.notify()
             if not game:
                 reason=("disabled" if not self.settings.enabled else "phase_wait" if self.outside_lobby()
                         else "paused" if self.suspended or self.blocked() else "waiting")
                 if self.journal.reason!=reason:
-                    self.journal.freeze(reason)
+                    if self.lobby and active:self.journal.reason=reason
+                    else:self.journal.freeze(reason)
                     self.notify()
             if game:
                 # OCR may be queued behind another module. Do not destroy a
                 # confirmed lobby solely because the current scan is slow.
-                if now-self.last_scan>=self.scan_interval() and (self.scan_worker is None or not self.scan_worker.is_alive()):
+                foreground=self.foreground(game)
+                can_capture=foreground or (self.settings.background_capture and now>=self.capture_retry_at)
+                if not foreground and not self.settings.background_capture and self.status!="background_paused":
+                    self.status="background_paused";self.journal.reason="background_paused";self.notify()
+                elif foreground and self.status=="background_paused":
+                    self.status="lobby" if self.lobby else "scanning";self.journal.reason=self.status;self.last_scan=-1e9;self.notify()
+                if not self.blocked() and can_capture and now-self.last_scan>=self.scan_interval() and (self.scan_worker is None or not self.scan_worker.is_alive()):
                     self.last_scan=now
                     if not self.lobby and self.journal.reason in ("waiting","phase_wait","paused","stale","ocr_error"):
                         self.journal.freeze("scanning")
                         self.status="scanning";self.notify()
                     self.scan_worker=threading.Thread(target=self._scan,args=(self.generation,game,self.settings.language),daemon=True)
                     self.scan_worker.start()
+                if foreground and self.frame_wait:
+                    self.frame_wait=False;self.capture_retry_at=0;self.last_scan=-1e9
                 visible=self.lobby_visible(now)
-                batch=self.members.pending(self.presence.visible) if visible else {}
+                batch=self.members.pending(self.presence.visible) if visible and not self.blocked() and (foreground or self.settings.background_capture) else {}
                 auth_busy=self.auth_worker and self.auth_worker.is_alive()
                 if batch and not auth_busy and now>=self.retry_at and (self.network_worker is None or not self.network_worker.is_alive()):
                     self.members.started(batch)
@@ -942,17 +1009,17 @@ class StreamerController:
                         self.status="client_id";self.retry_at=now+30
                         self.members.finished(batch,{n:("error","") for n in batch})
                         self.members.apply(self.journal);self.notify()
-                if visible and self.foreground(game) and self.journal.active and self.positions:
+                if self.badges_visible() and foreground:
                     from dbd_tracker.streamer_window import StreamerWindow
                     if self.window is None:self.window=StreamerWindow(self.root)
                     indicators={row.nickname:(row.state,row.channel) for row in self.journal.rows}
                     try:
                         count=self.window.show(game.bbox,self.positions,indicators,self.settings.show_offline,
                                          {r.nickname:r.meetings for r in self.journal.rows},self.settings)
-                        if self.journal.overlay_error or count!=self.journal.overlay_count:
-                            self.journal.overlay_error=False;self.journal.overlay_count=count;self.notify()
+                        failed=getattr(self.window,"last_error",False) is True
+                        if self.journal.overlay_error!=failed or count!=self.journal.overlay_count:
+                            self.journal.overlay_error=failed;self.journal.overlay_count=count;self.notify()
                     except (OSError,RuntimeError):
-                        self.window.hide()
                         if not self.journal.overlay_error:
                             self.journal.overlay_error=True;self.journal.overlay_count=0;self.notify()
                 else:
@@ -961,6 +1028,6 @@ class StreamerController:
                         self.journal.overlay_count=0;self.notify()
             elif self.window:self.window.hide()
         except Exception:
-            self.status="ocr_error";self.clear();self.notify()
+            self.status="ocr_error";self.notify()
         finally:
             self.start()

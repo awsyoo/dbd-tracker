@@ -75,7 +75,7 @@ class LobbyJournal:
         self.rows=tuple(replace(row,state=outcomes.get(row.nickname,("unknown",""))[0],
                                 channel=outcomes.get(row.nickname,("unknown",""))[1],
                                 checked_at=now,refreshing=False)
-                        if self.active and row.nickname in names and row.state not in ("recognizing","queued","anonymous","self","unsupported","ambiguous_ocr")
+                        if self.active and row.nickname in names and row.state not in ("recognizing","queued","anonymous","self","unsupported","ambiguous_ocr","unreadable")
                         else row for row in self.rows)
 
     def freeze(self,reason="paused",observed=False):
@@ -140,7 +140,7 @@ class LobbyMembership:
         rows=[]
         for row in journal.rows:
             n=row.nickname
-            if row.state in ("anonymous","self","unsupported","ambiguous_ocr"):
+            if row.state in ("anonymous","self","unsupported","ambiguous_ocr","unreadable"):
                 rows.append(replace(row,meetings=self.meetings.get(n) if row.state=="unsupported" else None));continue
             if n in self.results:
                 state,channel,checked=self.results[n]

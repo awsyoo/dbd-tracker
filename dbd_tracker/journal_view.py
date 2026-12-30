@@ -159,6 +159,7 @@ class JournalPanel(ttk.Frame):
         self.signature=signature
         self.count.set(f"{len(journal.rows)}/4")
         reasons={
+            "background_paused":tr("Фоновый захват выключен · вернись в DBD","Background capture off · return to DBD"),
             "frame_wait":tr("Нет свежего кадра DBD · повторяем захват","No fresh DBD frame · retrying capture"),
             "waiting":tr("Ожидание окна DBD","Waiting for DBD window"),
             "scanning":tr("Игра обнаружена · проверяем лобби","Game detected · scanning lobby"),
@@ -176,6 +177,7 @@ class JournalPanel(ttk.Frame):
         }
         self.info.set(reasons.get(journal.reason,journal.reason)+(tr("\nОшибка вывода индикаторов Windows","\nWindows badge display error") if journal.overlay_error else ""))
         states={
+            "unreadable":("◌",theme.MUTED,tr("Ник ещё не прочитан","Nickname not yet read")),
             "recognizing":("◌",theme.MUTED,tr("Подпись распознана · ждём подтверждения","Label found · confirming")),
             "queued":("◌",theme.MUTED,tr("Ник подтверждён · ожидание запроса","Name confirmed · queued")),
             "checking":("◷",theme.UNCERTAIN_TEXT,tr("Выполняется запрос Twitch","Twitch lookup in progress")),
@@ -211,7 +213,7 @@ class JournalPanel(ttk.Frame):
             cursor="hand2" if url else ""
             # Keep the prior result visible while a background refresh is running.
             icon.configure(text=glyph,fg=color,bg=theme.MISSING_BG if item.state.startswith("live") else theme.FIELD,cursor=cursor)
-            shown=item.nickname if len(item.nickname)<=24 else item.nickname[:23]+"…"
+            shown=tr("Ник не прочитан","Nickname not read") if item.state=="unreadable" else item.nickname if len(item.nickname)<=24 else item.nickname[:23]+"…"
             nick.configure(text=shown+(f" ({item.meetings})" if item.meetings is not None else ""),fg=theme.TEXT,cursor=cursor)
             detail.configure(text=("@"+item.channel+(" ↗" if url else "")) if item.channel else item.character.title(),
                              fg=LINK_COLOR if url else theme.MUTED,cursor=cursor,takefocus=1 if url else 0,
@@ -221,11 +223,11 @@ class JournalPanel(ttk.Frame):
             if item.channel:parts.append("@"+item.channel)
             if url:parts.append(tr("Нажми, чтобы открыть трансляцию","Click to open stream"))
             if item.meetings is not None:parts.append(tr("Прошлых матчей: ","Previous matches: ")+str(item.meetings))
-            if item.state not in ("anonymous","self","ambiguous_ocr"):
+            if item.state not in ("anonymous","self","ambiguous_ocr","unreadable"):
                 parts.append(tr("Варианты: ","Variants: ")+(", ".join(candidates(item.nickname)) or "—"))
             parts.append(tr("Уверенность OCR: ","OCR confidence: ")+f"{item.confidence:.0%}")
             if item.checked_at:parts.append(tr("Проверено: ","Checked: ")+moment(item.checked_at))
-            tip.text="\n".join(parts);nick_tip.text=item.nickname+"\n"+meaning+(("\n"+tr("Открыть трансляцию","Open stream")) if url else "")
+            tip.text="\n".join(parts);nick_tip.text=shown+"\n"+meaning+(("\n"+tr("Открыть трансляцию","Open stream")) if url else "")
         bits=[]
         if journal.attempted_at:bits.append(tr("Кадр ","Frame ")+moment(journal.attempted_at))
         bits.append(tr("захвачено: ","captured: ")+str(journal.capture_count))

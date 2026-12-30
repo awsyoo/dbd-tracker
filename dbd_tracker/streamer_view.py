@@ -37,6 +37,7 @@ def open_streamers(parent,controller,language):
     settings=controller.settings
     enabled=tk.BooleanVar(master=page,value=settings.enabled)
     offline=tk.BooleanVar(master=page,value=settings.show_offline)
+    background=tk.BooleanVar(master=page,value=settings.background_capture)
     client_id=tk.StringVar(master=page,value=settings.client_id)
     lang=tk.StringVar(master=page,value=settings.language)
     providers={"decapi":tr("DecAPI · без авторизации","DecAPI · no sign-in"),
@@ -51,16 +52,22 @@ def open_streamers(parent,controller,language):
             messagebox.showerror("Twitch",tr("Некорректный Client ID.","Invalid Client ID."),parent=page)
             return False
         cfg=controller.settings
-        before=(cfg.enabled,cfg.show_offline,cfg.client_id,cfg.language,cfg.provider)
-        cfg.enabled=enabled.get();cfg.show_offline=offline.get()
+        before=(cfg.enabled,cfg.show_offline,cfg.client_id,cfg.language,cfg.provider,cfg.background_capture)
+        cfg.enabled=enabled.get();cfg.show_offline=offline.get();cfg.background_capture=background.get()
         if not value or CLIENT.fullmatch(value):cfg.client_id=value
         cfg.language=lang.get();cfg.provider=mode()
-        if before!=(cfg.enabled,cfg.show_offline,cfg.client_id,cfg.language,cfg.provider):
+        after=(cfg.enabled,cfg.show_offline,cfg.client_id,cfg.language,cfg.provider,cfg.background_capture)
+        if any(before[i]!=after[i] for i in (0,2,3,4)):
             controller.changed()
+        elif before!=after:
+            cfg.save(controller.path);controller.notify()
         return True
     ttk.Label(settings_panel,text=tr("Настройки","Settings"),style="Section.TLabel").pack(anchor="w")
     ttk.Checkbutton(settings_panel,text=tr("Включить определение стримеров","Enable streamer detection"),variable=enabled,command=save).pack(anchor="w",pady=(4,2))
-    ttk.Checkbutton(settings_panel,text=tr("Показывать каналы вне эфира","Show offline channels"),variable=offline,command=save).pack(anchor="w",pady=(2,12))
+    ttk.Checkbutton(settings_panel,text=tr("Показывать TV для каналов вне эфира","Show TV for offline channels"),variable=offline,command=save).pack(anchor="w",pady=(2,12))
+    ttk.Checkbutton(settings_panel,text=tr("Фоновый захват окна (эксперимент)","Background window capture (experimental)"),variable=background,command=save).pack(anchor="w",pady=(0,2))
+    warning=ttk.Label(settings_panel,text=tr("Windows может показывать жёлтую рамку. При выключении захват работает в активном окне DBD.","Windows may display a yellow border. When disabled, capture runs in the active DBD window."),style="Muted.TLabel",wraplength=320)
+    warning.pack(anchor="w",pady=(0,10));wraps.append(warning)
     row=ttk.Frame(settings_panel);row.pack(fill="x",pady=(0,10))
     ttk.Label(row,text=tr("Язык игры","Game language")).pack(side="left",padx=(0,12))
     selector=ttk.Combobox(row,textvariable=lang,state="readonly",values=("en","ru"),width=8);selector.pack(side="left")
@@ -90,6 +97,7 @@ def open_streamers(parent,controller,language):
     status_label.pack(anchor="w",fill="x",pady=(8,10));wraps.append(status_label)
     statuses={
         "disabled":tr("Выключено","Disabled"),
+        "background_paused":tr("Фоновый захват выключен · вернись в DBD","Background capture off · return to DBD"),
         "frame_wait":tr("Нет свежего кадра DBD · повторяем захват","No fresh DBD frame · retrying capture"),
         "waiting":tr("Ожидание окна DBD","Waiting for DBD window"),
         "main_menu":tr("Ожидание лобби","Waiting for lobby"),

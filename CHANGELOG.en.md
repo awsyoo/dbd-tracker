@@ -2,6 +2,11 @@
 
 Recent releases and future changes. The complete historical record is available in the [Russian changelog](CHANGELOG.md). New releases require matching version sections in both files.
 
+## 0.11.7
+
+- Experimental Twitch background capture is opt-in, including on upgrades. Native capture runs in a separate process with a timeout; window discovery no longer blocks the UI. Windows may show a capture border when enabled.
+- Lobby badges appear before Twitch replies, survive temporary OCR misses and change on confirmed roster updates. Unreadable labels and hidden offline marks retain a neutral indicator.
+
 ## 0.11.6
 
 - An independent scoreboard watcher retains the actual frame as soon as the MATCH SCOREBOARD heading is detected, including while the UI is busy. Processing resumes when the app is free, without requiring phase detection or the Continue button.

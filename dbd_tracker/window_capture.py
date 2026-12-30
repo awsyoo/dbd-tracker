@@ -21,31 +21,47 @@ def is_foreground(game):
 
 class GameTarget:
     """Automatically select a verified game window; retain its identity when minimized."""
-    def __init__(self,find):
+    def __init__(self,find,async_refresh=False):
         self.find=find
         self.game=None
         self.checked=-1e9
         self.lock=threading.Lock()
+        self.async_refresh=async_refresh
+        self.worker=None
+
+    def _refresh(self):
+        # Never hold the selection lock while querying native window metadata.
+        old=self.game
+        selected=old
+        try:
+            selected=self.find()
+            from ctypes import wintypes
+            u=ctypes.windll.user32
+            u.IsIconic.argtypes=[wintypes.HWND]
+            if old and old.hwnd==selected.hwnd and u.IsIconic(selected.hwnd):
+                selected=old
+        except RuntimeError:
+            from ctypes import wintypes
+            u=ctypes.windll.user32
+            u.IsWindow.argtypes=u.IsIconic.argtypes=[wintypes.HWND]
+            if not old or not u.IsWindow(old.hwnd) or not u.IsIconic(old.hwnd):
+                selected=None
+        except Exception:
+            selected=None
+        with self.lock:self.game=selected
 
     def __call__(self):
         with self.lock:
             now=time.monotonic()
-            if now-self.checked<.75:return self.game
+            if now-self.checked<.75 or (self.worker and self.worker.is_alive()):
+                return self.game
             self.checked=now
-            try:
-                selected=self.find()
-                from ctypes import wintypes
-                u=ctypes.windll.user32
-                u.IsIconic.argtypes=[wintypes.HWND]
-                if not (self.game and self.game.hwnd==selected.hwnd and u.IsIconic(selected.hwnd)):
-                    self.game=selected
-            except RuntimeError:
-                from ctypes import wintypes
-                u=ctypes.windll.user32
-                u.IsWindow.argtypes=u.IsIconic.argtypes=[wintypes.HWND]
-                if not self.game or not u.IsWindow(self.game.hwnd) or not u.IsIconic(self.game.hwnd):
-                    self.game=None
-            return self.game
+            if self.async_refresh:
+                self.worker=threading.Thread(target=self._refresh,daemon=True)
+                self.worker.start()
+                return self.game
+        self._refresh()
+        return self.game
 
 
 def client_crop(image,game):
@@ -72,13 +88,13 @@ def client_crop(image,game):
     raise FrameUnavailable("Window geometry changed")
 
 
-def capture_window(game,valid,timeout=1.4):
+def _capture_native(game,valid,timeout=1.4):
     """Return one fresh window frame, or report no frame without reading the desktop."""
     from windows_capture import WindowsCapture
     from PIL import Image
     ready=threading.Event()
     result=[]
-    capture=WindowsCapture(window_hwnd=game.hwnd,cursor_capture=False,draw_border=None)
+    capture=WindowsCapture(window_hwnd=game.hwnd,cursor_capture=False,draw_border=False)
 
     @capture.event
     def on_frame_arrived(frame,control):
@@ -103,3 +119,47 @@ def capture_window(game,valid,timeout=1.4):
     image=client_crop(image,game)
     if max(image.convert("L").getextrema())<20:raise FrameUnavailable("Empty DBD frame")
     return image,at
+
+
+def _capture_child(game,connection,timeout):
+    """Run any native start/stop or driver stall outside the Tk process."""
+    try:
+        image,at=_capture_native(game,lambda:True,timeout)
+        connection.send((image.size,image.tobytes(),at))
+    except Exception:
+        try:connection.send(None)
+        except (OSError,EOFError):pass
+    finally:connection.close()
+
+
+def capture_window(game,valid,timeout=3.5):
+    """Bounded, isolated Windows capture. Never block Tk on native code."""
+    import multiprocessing
+    from PIL import Image
+    if not valid():raise FrameUnavailable("Window capture cancelled")
+    context=multiprocessing.get_context("spawn")
+    receiver,sender=context.Pipe(duplex=False)
+    worker=context.Process(target=_capture_child,args=(game,sender,min(1.5,timeout)),daemon=True)
+    started=False
+    try:
+        worker.start();started=True;sender.close()
+        deadline=time.monotonic()+timeout
+        while valid() and time.monotonic()<deadline:
+            if receiver.poll(.05):
+                try:result=receiver.recv()
+                except EOFError:break
+                if result is not None and valid():
+                    size,pixels,at=result
+                    return Image.frombytes("RGB",size,pixels),at
+                break
+            if not worker.is_alive():break
+        raise FrameUnavailable("No fresh DBD frame")
+    finally:
+        receiver.close();sender.close()
+        if started:
+            worker.join(.05)
+            if worker.is_alive():
+                worker.terminate();worker.join(.25)
+            if worker.is_alive():
+                worker.kill();worker.join(.25)
+            if not worker.is_alive():worker.close()

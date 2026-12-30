@@ -2,7 +2,6 @@
 import ctypes
 import sys
 import tkinter as tk
-import time
 from dbd_tracker.overlay_window import native_window, KEY
 from dbd_tracker.twitch_api import advertises, unverified_advertisement
 
@@ -13,7 +12,7 @@ LABELS={"live_dbd":("TV","#ad2439"),"live":("TV","#ad2439"),
         "no_channel":("×","#38383d"),"unknown":("?","#765a2c"),"error":("!","#765a2c"),
         "anonymous":("–","#38383d"),"self":("–","#38383d"),"unsupported":("?","#38383d"),
         "ambiguous_ocr":("?","#765a2c"),"interrupted":("?","#765a2c")}
-PENDING={"recognizing","queued","checking"}
+PENDING={"recognizing","queued","checking","unreadable"}
 
 
 
@@ -80,33 +79,42 @@ class Badge:
 class StreamerWindow:
     def __init__(self,root):
         self.root=root
-        self.badges={}
+        self.badges={};self.last_error=False
 
     def show(self,rect,players,statuses,offline,meetings=None,settings=None):
         meetings=meetings or {}
         l,t,r,b=rect;w=r-l;h=b-t
         used=set()
-        for nick,(kind,login) in statuses.items():
-            if nick not in players:continue
-            if kind=="offline" and not offline and meetings.get(nick) is None:continue
-            if kind not in LABELS and kind not in PENDING:continue
+        self.last_error=False
+        shown=0
+        for nick,player in players.items():
+            kind,login=statuses.get(nick,("recognizing",""))
+            if kind not in LABELS and kind not in PENDING:kind="recognizing"
             used.add(nick)
-            if nick not in self.badges:self.badges[nick]=Badge(self.root)
+            try:
+                if nick not in self.badges:self.badges[nick]=Badge(self.root)
+            except (OSError,RuntimeError,tk.TclError):
+                self.last_error=True;continue
             box=players[nick].box
             if kind in PENDING:
-                text="◴◷◶◵"[int(time.monotonic()*5)%4];color="#38383d"
+                text="…";color="#38383d"
             else:text,color=LABELS[kind]
             if kind in ("live","live_dbd","live_cached","live_dbd_cached") and not advertises(nick):text+="?"
             if unverified_advertisement(nick,kind):text="TV?"
-            if kind=="offline" and not offline:text=""
+            if kind=="offline" and not offline:text="·"
             if meetings.get(nick) is not None:
                 text=(text+" " if text else "")+f"({meetings[nick]})"
             # Tiny gap and vertical alignment, no overlay over the nickname.
             x,y=badge_anchor(rect,box,getattr(settings,"badge_x",0.),getattr(settings,"badge_y",0.))
-            self.badges[nick].show(text,color,x,y,r,left=l,top=t,bottom=b,scale=getattr(settings,"badge_scale",100))
+            try:
+                self.badges[nick].show(text,color,x,y,r,left=l,top=t,bottom=b,scale=getattr(settings,"badge_scale",100))
+                shown+=1
+            except (OSError,RuntimeError,tk.TclError):
+                # One failed native window must not blank every other player.
+                self.last_error=True
         for nick in set(self.badges)-used:
             self.badges.pop(nick).destroy()
-        return len(used)
+        return shown
 
     def hide(self):
         for badge in self.badges.values():badge.hide()
