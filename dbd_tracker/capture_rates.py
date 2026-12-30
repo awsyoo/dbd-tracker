@@ -11,11 +11,11 @@ class Rate:
     en: str
 
 RATES={
-    "phase":Rate(1.2,.5,4,"Этап игры","Game phase"),
-    "maps":Rate(1.3,.2,4,"Карты","Maps"),
-    "timers":Rate(6.7,1,12,"Таймеры","Hook timers"),
-    "streamers":Rate(1,.2,4,"Стримеры Twitch","Twitch streamers"),
-    "timeline":Rate(5,.5,10,"Хронология","Timeline"),
+    "phase":Rate(4,.5,4,"Этап игры","Game phase"),
+    "maps":Rate(4,.2,4,"Карты","Maps"),
+    "timers":Rate(10,1,12,"Таймеры","Hook timers"),
+    "streamers":Rate(3,.2,4,"Стримеры Twitch","Twitch streamers"),
+    "timeline":Rate(10,.5,10,"Хронология","Timeline"),
 }
 
 def parse_rate(value, spec):

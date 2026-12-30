@@ -10,8 +10,8 @@ class CaptureRateView(ttk.Frame):
         self.ru=ru
         self.fields={};self.sliders={}
         self.columnconfigure(1,weight=1)
-        ttk.Label(self,text="Частота захвата, кадров/с" if ru else "Capture rate, frames/s",style="Section.TLabel").grid(row=0,column=0,columnspan=3,sticky="w")
-        ttk.Label(self,text=("Максимальная частота для каждого модуля. При ожидании, ошибке или долгой обработке захват может происходить реже. Низкие значения могут пропускать короткие события. F9 не ограничивается." if ru else "Maximum rate per module. Idle scans, errors and slow processing may reduce the actual rate. Low rates can miss short events. F9 is not limited."),wraplength=480,justify="left",style="Muted.TLabel").grid(row=1,column=0,columnspan=3,sticky="ew",pady=(5,12))
+        ttk.Label(self,text="Частота анализа, кадров/с" if ru else "Analysis rate, frames/s",style="Section.TLabel").grid(row=0,column=0,columnspan=3,sticky="w")
+        ttk.Label(self,text=("Максимальная частота анализа для каждого модуля. Общий источник кадров работает независимо. При ожидании, ошибке или долгой обработке анализ происходит реже. Низкие значения могут пропускать короткие события. F9 не ограничивается." if ru else "Maximum analysis rate per module. The shared capture source runs independently. Idle scans, errors and slow processing may reduce the actual rate. Low rates can miss short events. F9 is not limited."),wraplength=480,justify="left",style="Muted.TLabel").grid(row=1,column=0,columnspan=3,sticky="ew",pady=(5,12))
         values=normalize_rates(config.get("capture_fps"))
         for row,(key,spec) in enumerate(RATES.items(),2):
             ttk.Label(self,text=spec.ru if ru else spec.en).grid(row=row,column=0,sticky="w",pady=7,padx=(0,12))

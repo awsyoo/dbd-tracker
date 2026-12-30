@@ -13,10 +13,15 @@
   "map_tracking_enabled": true,
   "chase_merge_gap": 5,
   "capture_fps": {
-    "phase": 1.2,
-    "maps": 1.3,
-    "timers": 6.7,
-    "streamers": 1.0,
-    "timeline": 5.0
+    "phase": 4,
+    "maps": 4,
+    "timers": 10,
+    "streamers": 3,
+    "timeline": 10
+  },
+  "capture": {
+    "backend": "wgc",
+    "fps": 12,
+    "background": false
   }
 }

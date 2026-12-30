@@ -29,7 +29,7 @@ COLUMNS = {
 }
 COLUMNS = {k: v.split() for k, v in COLUMNS.items()}
 PREFERENCES = ("my_nickname", "language", "auto_review_min_confidence", "auto_check_updates", "auto_check_catalog",
-               "timeline_enabled", "auto_record_matches", "map_tracking_enabled", "capture_fps", "ui_animations", "chase_merge_gap")
+               "timeline_enabled", "auto_record_matches", "map_tracking_enabled", "capture_fps", "capture", "ui_animations", "chase_merge_gap")
 LAYOUT = {
     "settings.json": {"x": (0, 1), "y": (0, 1), "size": (10, 65), "opacity": (15, 100)},
     "hook-timers.json": {"scale": (70, 130), "opacity": (30, 100), "profiles": None},
@@ -43,6 +43,7 @@ def _number(value, low, high):
 
 def clean_preferences(value):
     from dbd_tracker.capture_rates import normalize_rates
+    from dbd_tracker.capture.config import normalize_capture
     if not isinstance(value, dict) or set(value) - set(PREFERENCES):
         raise ValueError("Invalid preferences")
     out = dict(value)
@@ -58,6 +59,9 @@ def clean_preferences(value):
         elif k == "capture_fps":
             if not isinstance(v, dict): raise ValueError("Invalid capture rates")
             out[k] = normalize_rates(v)
+        elif k == "capture":
+            if not isinstance(v, dict): raise ValueError("Invalid capture settings")
+            out[k] = normalize_capture(v)
         elif type(v) is not bool: raise ValueError("Invalid preference")
     return out
 

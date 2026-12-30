@@ -26,6 +26,8 @@ from PIL import Image
 from dbd_tracker.localization import EN, language_of, translate
 from dbd_tracker import desktop_theme as theme
 from dbd_tracker.capture_rates import normalize_rates, interval as capture_interval
+from dbd_tracker.capture.config import normalize_capture
+from dbd_tracker.capture.window_manager import GameWindow, select_game_window, find_game_window
 from dbd_tracker.map_stats import canonical_map_id,map_label,map_choices
 from scripts.update_app import latest_release, validate_checkout, UpdateRateLimited
 
@@ -51,7 +53,7 @@ APP_HOME = choose_home()
 DATA = APP_HOME / "data"
 CONFIG = APP_HOME / "config.json"
 DEFAULT_CONFIG = {"my_nickname": "", "spreadsheet_id": "", "service_account_file": "",
-                  "auto_review_min_confidence": 0.80, "language": "en", "auto_check_updates": True, "auto_check_catalog": True, "ui_animations": True, "auto_sync_google": False, "timeline_enabled": False, "auto_record_matches": True, "map_tracking_enabled": True, "capture_fps": normalize_rates()}
+                  "auto_review_min_confidence": 0.80, "language": "en", "auto_check_updates": True, "auto_check_catalog": True, "ui_animations": True, "auto_sync_google": False, "timeline_enabled": False, "auto_record_matches": True, "map_tracking_enabled": True, "capture_fps": normalize_rates(), "capture": normalize_capture(None)}
 
 # Perk names are identifiers only; source: DBD Toolbox, patch 10.3.2b (2026-12-19).
 # No game images, descriptions, or match data are bundled.
@@ -514,6 +516,7 @@ def config(path=None, require_nick=True):
     cfg["timeline_enabled"]=cfg.get("timeline_enabled") is True
     cfg["map_tracking_enabled"]=cfg.get("map_tracking_enabled") is not False
     cfg["capture_fps"]=normalize_rates(cfg.get("capture_fps"))
+    cfg["capture"]=normalize_capture(cfg.get("capture"))
     from dbd_tracker.timeline_view import normalize_chase_gap
     cfg["chase_merge_gap"]=normalize_chase_gap(cfg.get("chase_merge_gap",5))
     if require_nick and not cfg["my_nickname"]:
@@ -538,6 +541,7 @@ def validate_settings(cfg, home=None):
     out["timeline_enabled"]=out.get("timeline_enabled") is True
     out["map_tracking_enabled"]=out.get("map_tracking_enabled") is not False
     out["capture_fps"]=normalize_rates(out.get("capture_fps"))
+    out["capture"]=normalize_capture(out.get("capture"))
     from dbd_tracker.timeline_view import normalize_chase_gap
     out["chase_merge_gap"]=normalize_chase_gap(out.get("chase_merge_gap",5))
     nick = out.get("my_nickname", "").strip()
@@ -561,7 +565,7 @@ def validate_settings(cfg, home=None):
     out["service_account_file"] = key
     return out
 
-def settings_dialog(parent,cfg,transfer=None,catalog_check=None,catalog_status=None):
+def settings_dialog(parent,cfg,transfer=None,catalog_check=None,catalog_status=None,capture_status=None):
     import tkinter as tk
     from tkinter import ttk,filedialog,messagebox
     L=lambda text:translate(language_of(cfg),text)
@@ -576,6 +580,9 @@ def settings_dialog(parent,cfg,transfer=None,catalog_check=None,catalog_status=N
     from dbd_tracker.capture_rate_view import CaptureRateView
     rates=CaptureRateView(notebook,cfg,language_of(cfg))
     notebook.add(rates,text="Производительность" if language_of(cfg)=="ru" else "Performance")
+    from dbd_tracker.capture.settings_view import CaptureSettingsView
+    capture_page=CaptureSettingsView(notebook,cfg,language_of(cfg),capture_status)
+    notebook.add(capture_page,text="Захват игры" if language_of(cfg)=="ru" else "Game capture")
     ttk.Label(frame,text=L("Настройки"),style="Heading.TLabel").grid(row=0,column=0,columnspan=2,sticky="w",pady=(0,17))
     nickname=tk.StringVar(master=win,value=cfg.get("my_nickname",""))
     sheet=tk.StringVar(master=win,value=cfg.get("spreadsheet_id",""))
@@ -636,7 +643,7 @@ def settings_dialog(parent,cfg,transfer=None,catalog_check=None,catalog_status=N
         ttk.Button(data_page,text="Экспорт и импорт…" if ru else "Export and import…",command=transfer_data,style="Accent.TButton").pack(anchor="w")
     def commit(event=None):
         try:
-            result=validate_settings({**cfg,"my_nickname":nickname.get(),"spreadsheet_id":sheet.get(),"service_account_file":key.get(),"language":"ru" if lang.get()=="Русский" else "en","auto_check_updates":auto_update.get(),"auto_check_catalog":auto_catalog.get(),"auto_sync_google":auto_sync.get(),"auto_record_matches":auto_record.get(),"timeline_enabled":timeline_enabled.get(),"map_tracking_enabled":map_tracking.get(),"chase_merge_gap":chase_gap.get(),"ui_animations":animations.get(),"capture_fps":rates.values()})
+            result=validate_settings({**cfg,"my_nickname":nickname.get(),"spreadsheet_id":sheet.get(),"service_account_file":key.get(),"language":"ru" if lang.get()=="Русский" else "en","auto_check_updates":auto_update.get(),"auto_check_catalog":auto_catalog.get(),"auto_sync_google":auto_sync.get(),"auto_record_matches":auto_record.get(),"timeline_enabled":timeline_enabled.get(),"map_tracking_enabled":map_tracking.get(),"chase_merge_gap":chase_gap.get(),"ui_animations":animations.get(),"capture_fps":rates.values(),"capture":capture_page.values()})
             save_config(result)
         except (ValueError,OSError) as exc:
             messagebox.showerror("DBD Tracker",translate("ru" if lang.get()=="Русский" else "en",str(exc)),parent=win)
@@ -2953,132 +2960,6 @@ def sync_google(store,cfg):
     call("POST",base+":batchUpdate",json={"requests":requests})
     return "Google Таблица обновлена."
 
-@dataclass(frozen=True)
-class GameWindow:
-    hwnd: int
-    title: str
-    window_class: str
-    executable: str
-    bbox: tuple[int, int, int, int]
-
-def select_game_window(windows, foreground):
-    candidates = []
-    for window in windows:
-        name = re.sub(r"[^a-z0-9]", "", window.title.casefold())
-        executable = window.executable.replace("\\", "/").rsplit("/", 1)[-1].casefold()
-        game_executable = (executable.startswith("deadbydaylight") and executable.endswith(".exe"))
-        game_title = name.startswith("deadbydaylight")
-        unreal_window = "unrealwindow" in window.window_class.casefold()
-        x1,y1,x2,y2 = window.bbox
-        width,height = x2-x1,y2-y1
-        if width < 1000 or height < 600:
-            continue
-        # Prefer a verified DBD executable. If Windows denies its path, use the
-        # game's Unreal window class and compact title as a fallback.
-        if not game_executable and not (game_title and unreal_window):
-            continue
-        # Real game clients are either Unreal windows or have the game's title.
-        # This avoids splash screens and the separate launcher when possible.
-        rank = (int(game_executable and unreal_window),
-                int(game_executable and game_title),
-                int(game_executable),
-                int(window.hwnd == foreground),
-                int(game_title),
-                width*height)
-        candidates.append((rank, window))
-    if not candidates:
-        return None
-    return max(candidates, key=lambda item: item[0])[1]
-
-def find_game_window(require_foreground=False, include_minimized=False):
-    if sys.platform != "win32":
-        raise RuntimeError("Захват окна работает только на Windows.")
-    from ctypes import wintypes
-    u = ctypes.windll.user32
-    k = ctypes.windll.kernel32
-    # Explicit pointer-sized signatures are important on 64-bit Windows.
-    u.GetForegroundWindow.restype = wintypes.HWND
-    u.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
-    u.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
-    u.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
-    u.ClientToScreen.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.POINT)]
-    u.IsWindowVisible.argtypes = [wintypes.HWND]
-    u.IsIconic.argtypes = [wintypes.HWND]
-    u.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
-    u.GetWindowThreadProcessId.restype = wintypes.DWORD
-    k.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
-    k.OpenProcess.restype = wintypes.HANDLE
-    k.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
-    k.QueryFullProcessImageNameW.restype = wintypes.BOOL
-    k.CloseHandle.argtypes = [wintypes.HANDLE]
-    k.CloseHandle.restype = wintypes.BOOL
-    foreground = u.GetForegroundWindow()
-    windows = []
-    executable_cache = {}
-
-    def get_process_name(hwnd):
-        pid = wintypes.DWORD()
-        u.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-        if not pid.value:
-            return ""
-        if pid.value not in executable_cache:
-            path = ""
-            # PROCESS_QUERY_LIMITED_INFORMATION: only query executable path.
-            # No memory access, injection, game-file access or process modification.
-            handle = k.OpenProcess(0x1000, False, pid.value)
-            if handle:
-                try:
-                    buffer = ctypes.create_unicode_buffer(32768)
-                    length = wintypes.DWORD(len(buffer))
-                    if k.QueryFullProcessImageNameW(handle, 0, buffer, ctypes.byref(length)):
-                        path = buffer.value
-                finally:
-                    k.CloseHandle(handle)
-            executable_cache[pid.value] = path
-        return executable_cache[pid.value]
-
-    callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
-
-    @callback_type
-    def visit(hwnd, lparam):
-        try:
-            if not u.IsWindowVisible(hwnd) or (u.IsIconic(hwnd) and not include_minimized):
-                return True
-            title = ctypes.create_unicode_buffer(512)
-            cls = ctypes.create_unicode_buffer(256)
-            u.GetWindowTextW(hwnd, title, len(title))
-            u.GetClassNameW(hwnd, cls, len(cls))
-            rect = wintypes.RECT()
-            pt = wintypes.POINT(0, 0)
-            if not u.GetClientRect(hwnd, ctypes.byref(rect)) or not u.ClientToScreen(hwnd, ctypes.byref(pt)):
-                return True
-            if rect.right < 1000 or rect.bottom < 600:
-                return True
-            # All candidate windows are inspected only as OS metadata; no
-            # screenshot is taken until a specific DBD window has been selected.
-            bbox = (pt.x, pt.y, pt.x+rect.right, pt.y+rect.bottom)
-            windows.append(GameWindow(hwnd, title.value, cls.value, get_process_name(hwnd), bbox))
-        except Exception:
-            # One invalid/stale handle must not prevent checking other windows.
-            pass
-        return True
-
-    if require_foreground:
-        # For continuous overlays, only the foreground window can possibly
-        # qualify. Never enumerate unrelated processes/windows on every poll.
-        if not foreground:return None
-        visit(foreground,0)
-    else:
-        u.EnumWindows.argtypes = [callback_type, wintypes.LPARAM]
-        u.EnumWindows.restype = wintypes.BOOL
-        u.EnumWindows(visit, 0)
-    selected = select_game_window(windows, foreground)
-    if require_foreground:
-        return selected if selected is not None and selected.hwnd == foreground else None
-    if selected is None:
-        active = next((w.title for w in windows if w.hwnd == foreground), "(не определено)")
-        raise RuntimeError("Не найдено видимое окно DBD. Не сворачивай игру. Активное окно: " + active[:100])
-    return selected
 
 def capture_game(require_foreground=False,crop_region=None,grab=None):
     from PIL import ImageGrab
@@ -3241,26 +3122,38 @@ def run_gui(cfg, store, *, preview_driver=None):
     from dbd_tracker.overlay_view import open_overlay
     from dbd_tracker.hook_timers import TimerController
     from dbd_tracker.hook_timer_view import open_timers
-    from dbd_tracker.capture_broker import CaptureBroker
+    from dbd_tracker.capture.adapter import CaptureAdapter
+    from dbd_tracker.capture.service import CaptureService
+    from dbd_tracker.capture.window_manager import WindowManager
+    from dbd_tracker.capture.backends.wgc import WGCBackend
+    from dbd_tracker.capture.backends.gdi import GDIBackend
     from dbd_tracker.recognition_cache import OCRPool
-    from dbd_tracker.runtime_worker import ScreenCapture
-    native_capture=ScreenCapture() if sys.platform=="win32" and preview_driver is None else None
-    captures=CaptureBroker(grab=native_capture.grab if native_capture else None,close_grab=native_capture.close if native_capture else None)
+    capture_settings=normalize_capture(cfg.get("capture"))
+    backend_type=WGCBackend if capture_settings["backend"]=="wgc" else GDIBackend
+    def background_allowed():
+        # Preserve the existing Twitch opt-in. The experimental GDI backend
+        # remains foreground-only even when that preference is enabled.
+        return capture_settings["backend"]=="wgc" and (
+            normalize_capture(cfg.get("capture"))["background"]
+            or (streamers.settings.enabled and streamers.settings.background_capture))
+    manager=WindowManager(allow_background=background_allowed)
+    service=CaptureService(manager,lambda:backend_type(fps=capture_settings["fps"]),fps=capture_settings["fps"])
+    captures=CaptureAdapter(service)
+    def capture_status():
+        return {**asdict(service.metrics()),"status":service.status.value,
+                "backend":capture_settings["backend"],"target":service.selection().target,
+                "buffer_bytes":service.buffer.bytes_retained}
     ocr_pool=OCRPool()
-    # UI transactions serialize saving/review, not independent live detection.
     live_blocked=stop.is_set
-    def game_frame(require_foreground=False,crop_region=None):
-        grab=(lambda **kwargs:native_capture.grab(**kwargs,lock_timeout=3)) if native_capture else None
-        return capture_game(require_foreground,crop_region,grab)
-    overlay=OverlayController(root,DATA,lambda:find_game_window(require_foreground=True),live_blocked,captures,ocr_pool)
-    timers=TimerController(root,DATA,lambda:find_game_window(require_foreground=True),live_blocked,captures)
+    foreground_window=lambda:captures.find_window(require_foreground=True)
+    overlay=OverlayController(root,DATA,foreground_window,live_blocked,captures,ocr_pool)
+    timers=TimerController(root,DATA,foreground_window,live_blocked,captures)
     from dbd_tracker.lobby_streamers import StreamerController
     from dbd_tracker.streamer_view import open_streamers
-    from dbd_tracker.window_capture import GameTarget, capture_window, is_foreground
-    streamers=StreamerController(root,DATA,GameTarget(lambda:find_game_window(include_minimized=True),async_refresh=True),live_blocked,CHARACTERS,lambda:cfg.get("my_nickname",""),store.encounter_counts,store.remember_twitch,captures,ocr_pool=OCRPool(),window_capture=capture_window,foreground=is_foreground)
+    streamers=StreamerController(root,DATA,lambda:captures.find_window(require_foreground=False),live_blocked,CHARACTERS,lambda:cfg.get("my_nickname",""),store.encounter_counts,store.remember_twitch,captures,ocr_pool=OCRPool(),window_capture=captures.background_capture,foreground=captures.is_foreground)
     from dbd_tracker.timeline_capture import TimelineController
     try:
-        timeline=TimelineController(root,store.path,DATA/"overlays"/"models",lambda:find_game_window(require_foreground=True),live_blocked,lambda:cfg.get("timeline_enabled",False),lambda:list(timers.settings.profiles.values()),lambda:overlay.settings.game_language,captures,ocr_pool)
+        timeline=TimelineController(root,store.path,DATA/"overlays"/"models",foreground_window,live_blocked,lambda:cfg.get("timeline_enabled",False),lambda:list(timers.settings.profiles.values()),lambda:overlay.settings.game_language,captures,ocr_pool)
         from dbd_tracker.timeline_hud import classify_state
         timeline.state_reader=classify_state
         timers.on_release=timeline.timer_release
@@ -3270,7 +3163,7 @@ def run_gui(cfg, store, *, preview_driver=None):
                     timers.settings.enabled and not timers.calibrating,
                     streamers.settings.enabled and not streamers.suspended,
                     timeline.enabled())
-        phases=PhaseController(root,DATA/"overlays"/"models",lambda:find_game_window(require_foreground=True),live_blocked,
+        phases=PhaseController(root,DATA/"overlays"/"models",foreground_window,live_blocked,
                                lambda:any(enabled_modules()) or cfg.get("map_tracking_enabled",True) or cfg.get("auto_record_matches",True),lambda:list(timers.settings.profiles.values()),lambda:overlay.settings.game_language,captures,ocr_pool)
         overlay.phase=timers.phase=timeline.phase=phases.current
         streamers.phase=phases.current
@@ -3289,20 +3182,18 @@ def run_gui(cfg, store, *, preview_driver=None):
         streamers.confirmed_gameplay=timeline.confirmed_gameplay
         phases.hud_hint=lambda:timeline.last_observation.now if timeline.confirmed_gameplay() and not timeline.recorder.gap and sum(s is not None for s in timeline.recorder.stable)>=3 else None
         timeline.window_alive=lambda hwnd:bool(ctypes.windll.user32.IsWindow(ctypes.c_void_p(hwnd)))
-        # A confirmed independent phase now gates lobby checks; timeline is not required.
-        captures.can_share=lambda:sum(on and phases.allows(module) for on,module in zip(enabled_modules(),("maps","timers","streamers","timeline")))>=1
     except Exception:
         shutdown_gui(root,stop,(overlay,timers,streamers,captures))
         raise
     from dbd_tracker.map_overlay import region as overlay_region
     screen_monitor=MatchScreenMonitor(
-        lambda:game_frame(require_foreground=True),DATA/"overlays"/"models",
+        lambda:captures.watch("scoreboard_watch"),DATA/"overlays"/"models",
         lambda:overlay.settings.game_language,
         lambda:cfg.get("auto_record_matches",True),
         lambda:cfg.get("map_tracking_enabled",True) and (not phases.map_visit.map_id or phases.current() in ("unknown","loading","lobby") or phases.map_visit.last_scoreboard_at>=phases.map_visit.confirmed_at),
         lambda map_id,at,verified:events.put(("map_evidence",map_id,at,verified)),
         lambda at:phases.map_visit.at_capture(at) if cfg.get("map_tracking_enabled",True) else "",
-        stop,captures.monitor,capture_banner=lambda:game_frame(require_foreground=True,crop_region=lambda rect:overlay_region(rect,"map")),on_scoreboard=lambda at:events.put(("scoreboard_seen",at)))
+        stop,captures.monitor,capture_banner=lambda:captures.watch("map_watch",lambda rect:overlay_region(rect,"map")),on_scoreboard=lambda at:events.put(("scoreboard_seen",at)))
     live_timeline_window=None
     timeline_page=None
     def toggle_timeline(enabled):
@@ -3387,7 +3278,7 @@ def run_gui(cfg, store, *, preview_driver=None):
             if wizard:
                 from dbd_tracker.setup_wizard import open_setup
                 changed,try_demo=open_setup(root,cfg,validate_settings,save_config)
-            else:changed=settings_dialog(root,cfg,transfer,check_catalog,catalog_status)
+            else:changed=settings_dialog(root,cfg,transfer,check_catalog,catalog_status,capture_status)
             if changed:
                 cfg.clear();cfg.update(changed)
                 if not cfg.get("map_tracking_enabled",True):
@@ -4298,26 +4189,32 @@ def run_gui(cfg, store, *, preview_driver=None):
             for msg in hotkey_messages(u,stop,msg):
                 if msg.message==0x0312 and msg.wParam==1:
                     if manual_capture_lock.acquire(blocking=False):
-                        try:threading.Thread(target=capture_worker,daemon=True,name="dbd-f9-capture").start()
+                        try:
+                            request=captures.begin_key()
+                            threading.Thread(target=capture_worker,args=(request,),daemon=True,name="dbd-f9-capture").start()
                         except RuntimeError as exc:
                             manual_capture_lock.release()
                             events.put(("manual_capture_error",str(exc)))
+                    else:
+                        events.put(("manual_capture_error","F9 capture is already in progress"))
                 elif msg.message==0x0312 and msg.wParam==2:
                     events.put(("overlay_toggle",))
         finally:
             u.UnregisterHotKey(None,1)
             if overlay_key:u.UnregisterHotKey(None,2)
-    def capture_worker():
+    def capture_worker(request):
         if stop.is_set():
             manual_capture_lock.release();return
         started=time.perf_counter()
         try:
             from dbd_tracker.auto_record import ScoreboardSnapshot
-            at=time.monotonic()
-            image=game_frame()
-            captures.monitor.capture("scoreboard",True,(time.perf_counter()-started)*1000)
+            frame=captures.key_frame(request)
+            at=frame.captured_at
+            image=frame.image()
+            captures.monitor.capture("scoreboard",False,(time.perf_counter()-started)*1000)
             map_id=phases.map_visit.at_capture(at) if cfg.get("map_tracking_enabled",True) else ""
-            screen_monitor.inbox.offer_manual(ScoreboardSnapshot(image,at,map_id))
+            if not screen_monitor.inbox.offer_manual(ScoreboardSnapshot(image,at,map_id)):
+                raise RuntimeError("Очередь F9 заполнена. Заверши предыдущие проверки." if language_of(cfg)=="ru" else "F9 queue is full; finish previous reviews.")
             events.put(("manual_captured",))
         except Exception as exc:events.put(("manual_capture_error",str(exc)))
         finally:manual_capture_lock.release()
@@ -4367,8 +4264,9 @@ def run_gui(cfg, store, *, preview_driver=None):
         now=time.monotonic();ui_heartbeat=now
         if now-last_health>=30:
             last_health=now
-            runtime_log.info("heartbeat phase=%s ui_busy=%s queue=%s native=%s shared=%s",
-                             phases.current(),busy.is_set(),events.qsize(),captures.stats()["native_grabs"],captures.stats()["shared_grabs"])
+            m=service.metrics()
+            runtime_log.info("heartbeat phase=%s ui_busy=%s queue=%s capture=%s frames=%s deliveries=%s recoveries=%s rejected_manual=%s rejected_auto=%s",
+                             phases.current(),busy.is_set(),events.qsize(),service.status.value,m.captured_frames,captures.stats()["shared_grabs"],m.recoveries,screen_monitor.inbox.rejected_manual,screen_monitor.inbox.rejected_automatic)
         try:
             # Never starve the Tk scheduler with an endless producer queue.
             deadline=time.monotonic()+.025
@@ -4522,6 +4420,7 @@ def run_gui(cfg, store, *, preview_driver=None):
         return None
     try:store.export(DATA,language_of(cfg))
     except (OSError,sqlite3.Error) as exc:status.set(L("CSV не обновлён: ")+str(exc));notify("csv_error")
+    captures.start()
     hotkey_worker=threading.Thread(target=hotkey_loop,daemon=True,name="dbd-hotkeys")
     hotkey_worker.start()
     root.after(100,pump)

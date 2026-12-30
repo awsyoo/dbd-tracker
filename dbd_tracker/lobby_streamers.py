@@ -1065,7 +1065,7 @@ class StreamerController:
             game=self.find_window() if active else None
             if game!=self.game:
                 if game:
-                    identity=getattr(game,"hwnd",id(game))
+                    identity=(getattr(game,"hwnd",id(game)),getattr(game,"pid",None))
                     if self.target_identity is not None and identity!=self.target_identity:
                         self.clear("scanning")
                     self.target_identity=identity

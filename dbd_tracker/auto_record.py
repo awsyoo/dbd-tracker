@@ -239,6 +239,7 @@ class MatchScreenMonitor:
     def _run(self):
         import time
         pass_number=0
+        last_title_check=float("-inf")
         while not self.stop.is_set():
             start=time.monotonic()
             try:
@@ -259,9 +260,9 @@ class MatchScreenMonitor:
                         title=image.crop((0,round(h*.015),round(w*.50),round(h*.29)))
                         import hashlib
                         token=hashlib.blake2b(title.tobytes(),digest_size=16).digest()
-                        if token!=self.last_title or pass_number%3==0:
+                        if token!=self.last_title or at-last_title_check>=2.25:
                             self.title_scoreboard=detect_scoreboard(image,read,wide=pass_number%3!=2)
-                            self.last_title=token
+                            self.last_title=token;last_title_check=at
                         if self.monitor:self.monitor.scan("scoreboard_watch",(time.monotonic()-at)*1000)
                         if self.title_scoreboard and not self.stop.is_set() and self.enabled():
                             if self.inbox.offer(ScoreboardSnapshot(image,at,self.map_snapshot(at))):self.on_scoreboard(at)
@@ -270,7 +271,7 @@ class MatchScreenMonitor:
             except Exception as exc:
                 self.error=str(exc)[:160]
                 self.inbox.absent()
-            self.stop.wait(max(.05,.75-(time.monotonic()-start)))
+            self.stop.wait(max(.05,.25-(time.monotonic()-start)))
 
     def _map_capture(self):
         import time
@@ -284,7 +285,7 @@ class MatchScreenMonitor:
                     if self.monitor and not isinstance(result,tuple):self.monitor.capture("map_watch",True,(at-start)*1000)
                     self.frames.offer(image,at)
                 except Exception:pass
-            self.stop.wait(max(.05,.4-(time.monotonic()-start)))
+            self.stop.wait(max(.05,.25-(time.monotonic()-start)))
 
     def _maps(self):
         import time
