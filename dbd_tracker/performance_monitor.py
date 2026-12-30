@@ -5,7 +5,7 @@ import os
 import threading
 import time
 
-MODULES=("phase","maps","timers","streamers","timeline","scoreboard")
+MODULES=("phase","maps","timers","streamers","timeline","scoreboard","scoreboard_watch","map_watch")
 
 _cv_lock=threading.Lock()
 _cv_configured=False

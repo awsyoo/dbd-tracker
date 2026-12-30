@@ -73,6 +73,9 @@ def navigation_icon(key,color,master,*,unread=False,marker=None):
     elif key=="notifications":
         line([(3,13),(5,10),(5,7),(6,4),(9,3),(12,4),(13,7),(13,10),(15,13),(3,13)])
         line([(7,15),(9,16),(11,15)]);line([(9,1.8),(9,3)])
+    elif key=="updates":
+        d.arc((3*scale,3*scale,15*scale,15*scale),start=35,end=320,fill=color,width=4)
+        line([(15,3),(15,8),(10,8)])
     elif key=="changelog":
         line([(4,2.5),(11,2.5),(14.5,6),(14.5,15.5),(4,15.5),(4,2.5)])
         line([(11,2.5),(11,6),(14.5,6)]);line([(6.5,9),(12,9)]);line([(6.5,12),(11,12)])
@@ -119,8 +122,11 @@ class Workspace:
         ttk.Label(brand,text="DBD Tracker",style="Brand.TLabel").pack(side="left")
         self.navigation=ttk.Frame(self.sidebar,style="Sidebar.TFrame");self.navigation.pack(fill="x")
         self.tools=ttk.Frame(self.sidebar,style="Sidebar.TFrame");self.tools.pack(side="bottom",fill="x",before=self.navigation)
-        self.version=ttk.Label(self.tools,text=f"v{version}",style="SidebarMuted.TLabel")
-        self.version.pack(side="bottom",anchor="w",padx=10,pady=(12,1))
+        self.footer=ttk.Frame(self.tools,style="Sidebar.TFrame")
+        self.footer.pack(side="bottom",fill="x",padx=5,pady=(9,1))
+        self.version=ttk.Label(self.footer,text=f"v{version}",style="SidebarMuted.TLabel")
+        self.version.pack(side="left",padx=5)
+        self.update_button=None
         separator=tk.Frame(self.frame,bg=theme.LINE,width=1);separator.pack(side="left",fill="y")
         main=ttk.Frame(self.frame);main.pack(side="left",fill="both",expand=True)
         header=ttk.Frame(main,padding=(20,10));header.pack(fill="x");self.header=header
@@ -140,6 +146,20 @@ class Workspace:
         self.content=ttk.Frame(main);self.content.pack(fill="both",expand=True)
         root.bind("<Control-k>",lambda _:self.open_palette(),add="+")
         root.bind("<Control-K>",lambda _:self.open_palette(),add="+")
+
+    def install_updates(self,action):
+        from dbd_tracker.journal_view import HoverTip
+        self.update_icon=navigation_icon("updates",theme.MUTED,self.root)
+        self.update_button=ttk.Button(self.footer,image=self.update_icon,compound="image",
+                                      style="Toolbar.TButton",takefocus=True,command=lambda:self.run_shortcut(action))
+        self.update_button.pack(side="right")
+        self.update_tip=HoverTip(self.update_button)
+        self.update_tip.text=self.L("Проверить обновления")
+
+    def set_update_checking(self,checking):
+        if self.update_button is not None:
+            self.update_button.state(["disabled"] if checking else ["!disabled"])
+            self.update_tip.text=self.L("Проверка обновлений..." if checking else "Проверить обновления")
 
     def install_notifications(self,action):
         self.notification_icons=(navigation_icon("notifications",theme.MUTED,self.root),
@@ -255,6 +275,7 @@ class Workspace:
         self.shortcut.configure(text="F9  ·  "+self.L("Запись матча"))
         self.set_notification_count(self.notification_count)
         self.set_changelog_unread(self.changelog_unread)
+        if self.update_button is not None:self.update_tip.text=self.L("Проверить обновления")
 
     def open_palette(self):
         if self.palette is not None and self.palette.winfo_exists():

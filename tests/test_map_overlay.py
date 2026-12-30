@@ -111,6 +111,10 @@ class MapOverlayTests(unittest.TestCase):
                 c.tick()
                 self.assertEqual(c.state.current,"rpdeastwing")
                 self.assertIsNone(c.manual)
+                proof=c.last_verified_map
+                self.assertEqual(proof[0],"rpdeastwing")
+                c.finish_match()
+                self.assertEqual(c.last_verified_map,proof)
                 # Disabling automatic detection really does stop subsequent reads.
                 c.settings.automatic=False
                 c.last_scan=0
@@ -130,7 +134,7 @@ class MapOverlayTests(unittest.TestCase):
             with patch("PIL.ImageGrab.grab",return_value=image) as grab:
                 c._scan(c.generation,rect,"en",True)
                 grab.assert_called_once_with(bbox=bounds,all_screens=True)
-            self.assertEqual(c.results.get_nowait(),(c.generation,"coaltower",True,""))
+            self.assertEqual(c.results.get_nowait()[:4],(c.generation,"coaltower",True,""))
             for call,box in zip(c.ocr.read.call_args_list,(region(rect,"map"),region(rect,"end"))):
                 self.assertEqual(call.args[0].size,(box[2]-box[0],box[3]-box[1]))
 

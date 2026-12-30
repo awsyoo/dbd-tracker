@@ -85,3 +85,80 @@ class AutoRecordTests(unittest.TestCase):
             self.assertTrue(store.add(rows,"Tester"))
             self.assertFalse(store.add(rows,"Tester"))
             self.assertEqual(len(store.list_matches()),1)
+
+
+class IndependentScoreboardTests(unittest.TestCase):
+    def image(self,other=False):
+        from PIL import Image,ImageDraw
+        im=Image.new("RGB",(1280,720),"#202020")
+        d=ImageDraw.Draw(im)
+        for i in range(5):
+            y=180+i*70
+            name=("DIFFERENT NAME" if other else "PLAYER NAME")+str(i)
+            d.text((185,y),name,fill="white")
+            d.text((470,y+25),("99999" if other else "12345"),fill="white")
+        return im
+
+    def test_header_detected_without_phase_continue_or_hud(self):
+        from dbd_tracker.auto_record import detect_scoreboard
+        from unittest.mock import Mock
+        for title in ("MATCH SCOREBOARD","ТАБЛИЦА РЕЗУЛЬТАТОВ","MATCH SCOREBOARD 1"):
+            read=Mock(return_value=[(title,.96)])
+            self.assertTrue(detect_scoreboard(self.image(),read))
+            read.assert_called_once()
+        self.assertFalse(detect_scoreboard(self.image(),Mock(return_value=[("MATCH RESULTS",.99)])))
+        self.assertFalse(detect_scoreboard(self.image(),Mock(return_value=[("MATCH DETAILS",.99),("SCOREBOARD",.99)])))
+
+    def test_retains_original_frame_distinguishes_matches_and_manual_dedup(self):
+        from dbd_tracker.auto_record import ScoreboardInbox,ScoreboardSnapshot
+        q=ScoreboardInbox()
+        image=self.image()
+        first=ScoreboardSnapshot(image,10,"coaltower")
+        self.assertTrue(q.offer(first))
+        self.assertFalse(q.offer(ScoreboardSnapshot(image.copy(),11)))
+        self.assertFalse(q.offer(ScoreboardSnapshot(self.image(True),12,"bloodlodge")))
+        q.absent();q.absent()
+        self.assertTrue(q.offer(ScoreboardSnapshot(self.image(True),20,"bloodlodge")))
+        # UI stays busy until later; the actual original frame/map survive.
+        self.assertIs(q.claim(),first)
+        self.assertIs(first.image,image)
+        self.assertEqual(q.claim().map_id,"bloodlodge")
+        self.assertIsNone(q.claim())
+        q.retry(first,30)
+        q.absent();q.absent()
+        self.assertFalse(q.offer(ScoreboardSnapshot(image,31)))
+        self.assertTrue(q.offer(ScoreboardSnapshot(image,34)))
+        q.remember_manual(image)
+        self.assertIsNone(q.claim())
+        self.assertFalse(q.offer(ScoreboardSnapshot(image,35)))
+
+    def test_map_snapshot_uses_capture_time_not_processing_time(self):
+        from dbd_tracker.map_stats import MapVisit
+        v=MapVisit()
+        v.observe("lobby",None,1)
+        self.assertTrue(v.note_map("coaltower",2,confirmed=True))
+        v.observe("match",None,4)
+        v.observe("results",None,40)
+        # Later HUD and even a new lobby cannot erase the map of an earlier image.
+        self.assertEqual(v.scoreboard_map(39),"coaltower")
+        v.observe("lobby",None,50)
+        v.observe("lobby",None,51)
+        self.assertTrue(v.note_map("bloodlodge",60,confirmed=True))
+        self.assertEqual(v.scoreboard_map(39),"coaltower")
+        self.assertEqual(v.scoreboard_map(55),"")
+        self.assertEqual(v.scoreboard_map(61),"bloodlodge")
+
+    def test_watcher_keeps_detected_frame_before_ui_claim(self):
+        from dbd_tracker.auto_record import MatchScreenMonitor
+        from unittest.mock import Mock
+        stop=Mock()
+        stop.is_set.side_effect=[False,False,True]
+        source=self.image()
+        monitor=MatchScreenMonitor(Mock(return_value=source),Path("."),lambda:"en",
+            lambda:True,lambda:False,Mock(),lambda at:"coaltower",stop)
+        monitor._reader=Mock(return_value=Mock(return_value=[("MATCH SCOREBOARD",.98)]))
+        monitor._run()
+        snapshot=monitor.inbox.claim()
+        self.assertIs(snapshot.image,source)
+        self.assertEqual(snapshot.map_id,"coaltower")
+        monitor.capture.assert_called_once()

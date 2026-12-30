@@ -29,7 +29,7 @@ from dbd_tracker.capture_rates import normalize_rates, interval as capture_inter
 from dbd_tracker.map_stats import canonical_map_id,map_label,map_choices
 from scripts.update_app import latest_release, validate_checkout, UpdateRateLimited
 
-VERSION = "0.11.5"
+VERSION = "0.11.6"
 FROZEN = bool(getattr(sys, "frozen", False))
 # Bundled assets are in PyInstaller's _internal directory, not beside the exe.
 ROOT = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parents[1]
@@ -3067,14 +3067,14 @@ def find_game_window(require_foreground=False, include_minimized=False):
         raise RuntimeError("Не найдено видимое окно DBD. Не сворачивай игру. Активное окно: " + active[:100])
     return selected
 
-def capture_game(require_foreground=False):
+def capture_game(require_foreground=False,crop_region=None):
     from PIL import ImageGrab
     selected = find_game_window(require_foreground=True) if require_foreground else find_game_window()
     if selected is None:raise RuntimeError("Игра больше не на переднем плане. / Game is no longer in the foreground.")
     # Read only the selected game's visible client rectangle, including negative
     # coordinates when its display is left/above the Windows primary monitor.
     # If another window covers the game, OCR validation will refuse a bad capture.
-    image=ImageGrab.grab(bbox=selected.bbox, all_screens=True)
+    image=ImageGrab.grab(bbox=crop_region(selected.bbox) if crop_region else selected.bbox, all_screens=True)
     if require_foreground and find_game_window(require_foreground=True)!=selected:
         raise RuntimeError("Окно игры сменилось. / Game window changed.")
     return image
@@ -3143,8 +3143,7 @@ def run_gui(cfg, store, *, preview_driver=None):
     events=queue.Queue()
     busy=threading.Event()
     capture_lock=threading.Lock()
-    from dbd_tracker.auto_record import AutoRecordGate
-    auto_gate=AutoRecordGate()
+    from dbd_tracker.auto_record import MatchScreenMonitor
     stop=threading.Event()
     reader=None
     stats_window=None
@@ -3261,6 +3260,15 @@ def run_gui(cfg, store, *, preview_driver=None):
     except Exception:
         shutdown_gui(root,stop,(overlay,timers,streamers,captures))
         raise
+    from dbd_tracker.map_overlay import region as overlay_region
+    screen_monitor=MatchScreenMonitor(
+        lambda:capture_game(require_foreground=True),DATA/"overlays"/"models",
+        lambda:overlay.settings.game_language,
+        lambda:cfg.get("auto_record_matches",True),
+        lambda:cfg.get("map_tracking_enabled",True) and (not phases.map_visit.map_id or phases.current() in ("unknown","loading","lobby")),
+        lambda map_id,at,verified:events.put(("map_evidence",map_id,at,verified)),
+        lambda at:phases.map_visit.at_capture(at) if cfg.get("map_tracking_enabled",True) else "",
+        stop,captures.monitor,capture_banner=lambda:capture_game(require_foreground=True,crop_region=lambda rect:overlay_region(rect,"map")))
     live_timeline_window=None
     timeline_page=None
     def toggle_timeline(enabled):
@@ -3348,7 +3356,8 @@ def run_gui(cfg, store, *, preview_driver=None):
             else:changed=settings_dialog(root,cfg,transfer,check_catalog,catalog_status)
             if changed:
                 cfg.clear();cfg.update(changed)
-                if not cfg.get("map_tracking_enabled",True):phases.map_visit.reset()
+                if not cfg.get("map_tracking_enabled",True):
+                    phases.map_visit.reset();overlay.last_verified_map=None;overlay.automatic_map=None
                 timeline.sync_enabled()
                 if live_timeline_window is not None and live_timeline_window.winfo_exists():live_timeline_window.refresh_live()
                 reader=None
@@ -3626,6 +3635,7 @@ def run_gui(cfg, store, *, preview_driver=None):
             if manual: messagebox.showinfo("DBD Tracker",L("Для обновления из приложения установи трекер через git clone."),parent=root)
             return
         update_checking=True
+        workspace.set_update_checking(True)
         if manual:status.set(L("Проверка обновлений..."))
         rate_limit_message=L("Лимит GitHub исчерпан. Скачай обновление со страницы релизов или повтори позже.")
         def worker():
@@ -4168,6 +4178,7 @@ def run_gui(cfg, store, *, preview_driver=None):
     workspace.add_tool("google","Google Sheets",manual_sync,("sync","синхронизация"),visible=False)
     workspace.add_tool("setup","Первичная настройка",lambda:edit_settings(True),("setup","wizard","onboarding","первый запуск"),visible=False)
     workspace.add_tool("updates","Обновления",lambda:check_updates(True),("update","version"),visible=False)
+    workspace.install_updates(lambda:check_updates(True))
     open_overview_page()
     def recognize(image,automatic=False):
         nonlocal reader
@@ -4176,9 +4187,11 @@ def run_gui(cfg, store, *, preview_driver=None):
         try:
             if reader is None: reader=Reader(cfg)
             rows=reader.read(image)
+            if not automatic:screen_monitor.inbox.remember_manual(image)
             events.put(("recognized",reader.review_image,rows,automatic,reader.layout_verified))
             reader.review_image=None
         except Exception as exc:
+            if automatic:events.put(("auto_recognition_failed",))
             events.put(("notice","recognition_error"))
             events.put(("complete",L("Ошибка распознавания: ")+L(str(exc)),False))
         finally:captures.monitor.scan("scoreboard",(time.perf_counter()-started)*1000)
@@ -4214,8 +4227,9 @@ def run_gui(cfg, store, *, preview_driver=None):
     capture_map=""
     capture_at=None
     capture_automatic=False
+    capture_snapshot=None
     def pump():
-        nonlocal update_checking,catalog_checking,pending_update,capture_map,capture_at,update_tag,capture_automatic
+        nonlocal update_checking,catalog_checking,pending_update,capture_map,capture_at,update_tag,capture_automatic,capture_snapshot
         if stop.is_set():captures.close();return
         captures.prune(busy.is_set())
         try:
@@ -4223,16 +4237,30 @@ def run_gui(cfg, store, *, preview_driver=None):
                 e=events.get_nowait()
                 if e[0]=="capture_request":
                     capture_automatic=e[1]
-                    capture_at=time.monotonic()
-                    capture_map=""
+                    capture_snapshot=e[2] if capture_automatic else None
+                    capture_at=capture_snapshot.at if capture_snapshot else time.monotonic()
+                    capture_map=capture_snapshot.map_id if capture_snapshot and cfg.get("map_tracking_enabled",True) else ""
                     if cfg.get("map_tracking_enabled",True):
                         # Snapshot verified OCR before finish_match hides/resets the overlay.
-                        capture_map=phases.map_visit.scoreboard_map(capture_at,overlay.automatic_map)
+                        capture_map=phases.map_visit.scoreboard_map(capture_at,overlay.last_verified_map or overlay.automatic_map) or capture_map
                     # Remove our own overlay before grabbing the scoreboard.
-                    overlay.finish_match()
-                    timers.finish_match()
-                    streamers.finish_match()
-                    root.after(120,lambda automatic=capture_automatic:threading.Thread(target=capture_worker,args=(automatic,),daemon=True).start())
+                    # A queued old result must not dismantle the live
+                    # overlays of a later trial.
+                    if not capture_snapshot or (time.monotonic()-capture_at<15 and phases.current() not in ("loading","lobby","menu","match")):
+                        overlay.finish_match()
+                        timers.finish_match()
+                        streamers.finish_match()
+                    if capture_snapshot:
+                        # The exact detected frame is already retained. Never
+                        # recapture a different screen after focus or phase changes.
+                        events.put(("image",capture_snapshot.image,True))
+                    else:
+                        root.after(120,lambda automatic=capture_automatic:threading.Thread(target=capture_worker,args=(automatic,),daemon=True).start())
+                elif e[0]=="map_evidence":
+                    if cfg.get("map_tracking_enabled",True):
+                        phases.map_visit.note_map(e[1],e[2],confirmed=e[3])
+                elif e[0]=="auto_recognition_failed":
+                    if capture_snapshot:screen_monitor.inbox.retry(capture_snapshot,time.monotonic())
                 elif e[0]=="overlay_toggle":
                     overlay.toggle_visibility();timers.toggle_visibility();streamers.toggle_visibility()
                 elif e[0]=="overlay_key_error":
@@ -4243,9 +4271,11 @@ def run_gui(cfg, store, *, preview_driver=None):
                 elif e[0]=="recognized":
                     rows=e[2]
                     automatic,layout_verified=e[3:5]
-                    auto_gate.recognized()
+                    if cfg.get("map_tracking_enabled",True):
+                        # A banner OCR job can finish during scoreboard OCR.
+                        capture_map=phases.map_visit.scoreboard_map(capture_at,overlay.last_verified_map or overlay.automatic_map) or capture_map
                     timeline_id=None
-                    if cfg.get("timeline_enabled",False) and len(rows)==5:
+                    if cfg.get("timeline_enabled",False) and len(rows)==5 and timeline.recorder.started<=capture_at and timeline.recorder.last<=capture_at:
                         try:
                             intro=timeline.recorder.intro
                             session=timeline.recorder.id
@@ -4275,6 +4305,7 @@ def run_gui(cfg, store, *, preview_driver=None):
                         if manual:notify("catalog_current")
                 elif e[0]=="update":
                     update_checking=False
+                    workspace.set_update_checking(False)
                     _,tag,error,manual=e
                     if error:
                         notify("update_error")
@@ -4297,19 +4328,18 @@ def run_gui(cfg, store, *, preview_driver=None):
                     finish(e[1],e[2])
                     if not e[2] and not capture_automatic:
                         root.deiconify()
-                    capture_automatic=False
+                    capture_automatic=False;capture_snapshot=None
         except queue.Empty:
             pass
-        if not busy.is_set():
-            auto_gate.observe(phases.current())
-            # The phase controller already samples the screen. No new polling
-            # or OCR loop is created for automatic recording.
+        # Capturing the screen never waits for the GUI. Only presenting or
+        # saving its retained snapshot waits until the current operation ends.
+        if cfg.get("auto_record_matches",True) and not busy.is_set() and root.grab_current() is None:
             with capture_lock:
-                if auto_gate.claim(time.monotonic(),enabled=cfg.get("auto_record_matches",True),
-                                   scoreboard=phases.scoreboard_visible(),
-                                   busy=busy.is_set() or root.grab_current() is not None):
-                    busy.set()
-                    events.put(("capture_request",True))
+                if not busy.is_set():
+                    snapshot=screen_monitor.inbox.claim()
+                    if snapshot:
+                        busy.set()
+                        events.put(("capture_request",True,snapshot))
         if offer_update():return
         root.after(100,pump)
     if preview_driver is not None:
@@ -4317,14 +4347,14 @@ def run_gui(cfg, store, *, preview_driver=None):
             root.update_idletasks()
             preview_driver(root,open_demo,edit_settings)
         finally:
-            shutdown_gui(root,stop,(overlay,timers,streamers,timeline,phases,captures))
+            shutdown_gui(root,stop,(overlay,timers,streamers,timeline,phases,screen_monitor,captures))
         return None
     try:store.export(DATA,language_of(cfg))
     except (OSError,sqlite3.Error) as exc:status.set(L("CSV не обновлён: ")+str(exc));notify("csv_error")
     hotkey_worker=threading.Thread(target=hotkey_loop,daemon=True,name="dbd-hotkeys")
     hotkey_worker.start()
     root.after(100,pump)
-    phases.start();overlay.start();timers.start();streamers.start();timeline.start()
+    phases.start();overlay.start();timers.start();streamers.start();timeline.start();screen_monitor.start()
     if first_demo:root.after(400,open_demo)
     if cfg.get("spreadsheet_id") and cfg.get("auto_sync_google",False):
         root.after(400,manual_sync)
@@ -4334,7 +4364,7 @@ def run_gui(cfg, store, *, preview_driver=None):
     try:
         root.mainloop()
     finally:
-        shutdown_gui(root,stop,(overlay,timers,streamers,timeline,phases,captures))
+        shutdown_gui(root,stop,(overlay,timers,streamers,timeline,phases,screen_monitor,captures))
         hotkey_worker.join(timeout=.25)
     return update_tag
 

@@ -265,6 +265,7 @@ EN = {
     "В Google Таблице есть матчи, отсутствующие в локальной базе. Восстанови свою базу или используй новую таблицу.": "Google Sheets contains matches missing from the local history. Restore your database or use a new spreadsheet.",
     "Автоматически проверять обновления": "Automatically check for updates",
     "Обновления": "Updates",
+    "Проверить обновления": "Check for updates",
     "Проверка обновлений...": "Checking for updates...",
     "Установлена последняя версия.": "You have the latest version.",
     "Доступна версия {tag}. Установить и перезапустить трекер?": "Version {tag} is available. Install it and restart the tracker?",

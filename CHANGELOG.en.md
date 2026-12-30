@@ -2,6 +2,12 @@
 
 Recent releases and future changes. The complete historical record is available in the [Russian changelog](CHANGELOG.md). New releases require matching version sections in both files.
 
+## 0.11.6
+
+- An independent scoreboard watcher retains the actual frame as soon as the MATCH SCOREBOARD heading is detected, including while the UI is busy. Processing resumes when the app is free, without requiring phase detection or the Continue button.
+- Independent map-banner scanner and capture-time map association for F9 and automatic recording.
+- A check-for-updates icon with a tooltip is now next to the version in the sidebar footer.
+
 ## 0.11.5
 
 - Twitch selects the DBD window automatically, uses Windows window capture when unfocused, and waits for fresh frames if the game stops rendering. Badges appear only over the active game.

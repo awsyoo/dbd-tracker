@@ -230,7 +230,7 @@ class OverlayController:
         self.find_window=find_window;self.blocked=blocked;self.state=DetectionState();self.capture_broker=capture_broker;self.ocr_pool=ocr_pool
         self.phase=lambda:"unknown";self.capture_interval=lambda:.8;self.last_phase="unknown";self.map_hint=lambda:None;self.on_map_detected=lambda map_id,now:None
         self.generation=0;self.results=queue.Queue();self.worker=None;self.timer=None;self.ocr=None;self.ocr_language=None
-        self.last_scan=0.;self.last_end_scan=0.;self.retry_at=0.;self.error="";self.game=None;self.automatic_map=None;self.window=None;self.preview_until=0.;self.manual=None
+        self.last_scan=0.;self.last_end_scan=0.;self.retry_at=0.;self.error="";self.game=None;self.automatic_map=None;self.last_verified_map=None;self.window=None;self.preview_until=0.;self.manual=None
         self.listeners=[];self.closed=False;self.suspended=False
     def save(self):
         self.settings.save(self.path)
@@ -286,8 +286,11 @@ class OverlayController:
             end_box=region(rect,"end") if check_end else None
             bounds=tuple((min if i<2 else max)(map_box[i],end_box[i]) for i in range(4)) if end_box else map_box
             if not active():return
-            shot=(self.capture_broker.capture(game,"maps",bounds,active)[0] if self.capture_broker is not None
-                  else ImageGrab.grab(bbox=bounds,all_screens=True))
+            if self.capture_broker is not None:
+                shot,_,captured_at=self.capture_broker.capture(game,"maps",bounds,active,include_timestamp=True)
+            else:
+                captured_at=time.monotonic()
+                shot=ImageGrab.grab(bbox=bounds,all_screens=True)
             def crop(box):return shot.crop(tuple(v-bounds[i%2] for i,v in enumerate(box)))
             if not active():return
             with (self.ocr_pool.guard(active) if self.ocr_pool is not None else nullcontext()):
@@ -299,7 +302,7 @@ class OverlayController:
                 with (self.ocr_pool.guard(active) if self.ocr_pool is not None else nullcontext()):
                     end=read_end_label(self.ocr.read,crop(end_box))
             if not active():return
-            self.results.put((generation,map_id,end,""))
+            self.results.put((generation,map_id,end,"",captured_at))
         except CaptureCancelled:return
         except Exception as exc:self.results.put((generation,None,False,str(exc)[:180]))
         finally:
@@ -314,7 +317,7 @@ class OverlayController:
         now=time.monotonic()
         try:
             while True:
-                try:generation,map_id,end,error=self.results.get_nowait()
+                try:generation,map_id,end,error,*stamp=self.results.get_nowait()
                 except queue.Empty:break
                 if generation!=self.generation:continue
                 self.error=error;self.retry_at=now+3 if error else 0.
@@ -324,7 +327,10 @@ class OverlayController:
                     confirmed=(map_id is not None and self.state.current==map_id and
                                self.state.pending==map_id and self.state.hits>=2)
                     if confirmed and (self.state.hits==2 or self.state.current!=old):
-                        self.automatic_map=(map_id,now);self.on_map_detected(map_id,now)
+                        captured_at=stamp[0] if stamp else now
+                        self.automatic_map=(map_id,captured_at)
+                        self.last_verified_map=self.automatic_map
+                        self.on_map_detected(map_id,captured_at)
                     if self.state.current!=old or confirmed:self.manual=None
                 self.notify()
             phase=self.phase()

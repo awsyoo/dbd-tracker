@@ -20,20 +20,27 @@ class MapVisit:
     def __init__(self):self.reset()
     def reset(self):
         self.phase="unknown";self.map_id="";self.at=None;self.entered_at=None
-        self.boundary_at=-1e9;self.map_sample_at=-1e9;self.confirmed_at=-1e9;self.pending_map="";self.map_hits=0
+        self.boundary_at=-1e9;self.map_sample_at=-1e9;self.confirmed_at=-1e9;self.pending_map="";self.map_hits=0;self.history=[]
     def _clear_map(self,now):
+        if self.map_id:
+            self.history.append((self.map_id,self.confirmed_at,now))
+            self.history=self.history[-4:]
         self.map_id="";self.pending_map="";self.map_hits=0
         self.boundary_at=now;self.map_sample_at=-1e9;self.confirmed_at=-1e9
     def note_map(self,map_id,now,confirmed=False):
         """Each capture votes independently; later HUD frames cannot erase a vote."""
-        if not canonical_map_id(map_id) or now<self.boundary_at or now<self.map_sample_at:return False
+        if not canonical_map_id(map_id) or now<self.boundary_at:return False
+        if now<self.map_sample_at and (not confirmed or now<self.confirmed_at):return False
         if not confirmed:
             if now==self.map_sample_at:return False
             self.map_hits=self.map_hits+1 if map_id==self.pending_map and now-self.map_sample_at<=20 else 1
             self.pending_map=map_id;self.map_sample_at=now
             if self.map_hits<2:return False
+        if self.map_id and self.map_id!=map_id:self._clear_map(now)
         self.map_sample_at=now;self.pending_map=map_id;self.map_hits=max(2,self.map_hits)
-        self.map_id=map_id;self.confirmed_at=now
+        # Preserve the first confirmation time across later reads of the same map.
+        if self.map_id!=map_id:self.confirmed_at=now
+        self.map_id=map_id
         if self.phase in ("unknown","menu","lobby") or (self.phase=="results" and self.at is not None and now>self.at):
             self.phase="loading";self.entered_at=now
         self.at=max(now,self.at if self.at is not None else now)
@@ -44,18 +51,26 @@ class MapVisit:
             if map_id:self.note_map(map_id,now,confirmed=True)
             return
         if self.at is not None and now-self.at>5400:self.reset()
-        if phase in ("menu","lobby") or (phase=="loading" and self.phase in ("match","results") and map_id!=self.map_id):
+        if (phase in ("menu","lobby") and phase!=self.phase) or (phase=="loading" and self.phase in ("match","results") and map_id!=self.map_id):
             self._clear_map(now)
         if phase!=self.phase:self.entered_at=now
         self.phase=phase;self.at=now
         if phase in ("loading","match") and canonical_map_id(map_id):self.note_map(map_id,now,confirmed=True)
     def scoreboard_map(self,now,overlay_detection=None):
         """Snapshot before overlay cleanup; only automatic detection can be supplied."""
-        if overlay_detection and self.phase not in ("menu","lobby"):
+        if overlay_detection:
             map_id,at=overlay_detection
-            if self.boundary_at<=at<=now and at>=self.confirmed_at:
+            if self.boundary_at<at<=now and at>=self.confirmed_at:
                 self.note_map(map_id,at,confirmed=True)
-        return self.candidate(now,scoreboard=True)
+        # A stored screenshot can precede the latest phase observation or
+        # even the next lobby. Resolve by the actual capture timestamp.
+        return self.at_capture(now)
+    def at_capture(self,now):
+        if self.map_id and self.boundary_at<=self.confirmed_at<=now and now-self.confirmed_at<=5400:
+            return self.map_id
+        for map_id,start,end in reversed(self.history):
+            if start<=now<end and now-start<=5400:return map_id
+        return ""
     def candidate(self,now,scoreboard=False):
         if self.at is None or not self.map_id:return ""
         age=now-self.at
