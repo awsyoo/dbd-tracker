@@ -9,8 +9,9 @@ class CaptureCancelled(RuntimeError):
 
 
 class CaptureBroker:
-    def __init__(self, grab=None, clock=time.monotonic, max_age=.13, can_share=lambda:True):
+    def __init__(self, grab=None, clock=time.monotonic, max_age=.13, can_share=lambda:True, close_grab=None):
         self._grab=grab
+        self._close_grab=close_grab
         self._clock=clock
         self.max_age=max_age
         self.can_share=can_share
@@ -33,7 +34,9 @@ class CaptureBroker:
         inside the lock, since a worker may have waited for another capture.
         """
         started=time.perf_counter()
-        with self._lock:
+        if not self._lock.acquire(timeout=.5):
+            raise CaptureCancelled("Capture queue busy")
+        try:
             def check():
                 if self._closed or not valid():
                     self._frame=None
@@ -77,6 +80,9 @@ class CaptureBroker:
             self.monitor.capture(consumer,native,(time.perf_counter()-started)*1000)
             return (result,native,captured_at) if include_timestamp else (result,native)
 
+        finally:
+            self._lock.release()
+
     def prune(self, blocked=False):
         """Release the one cached image promptly without blocking the UI."""
         if not self._lock.acquire(blocking=False):return
@@ -88,6 +94,7 @@ class CaptureBroker:
     def close(self):
         self._closed=True
         self.prune(True)
+        if self._close_grab is not None:self._close_grab()
 
     def stats(self):
         native,shared=self._counts

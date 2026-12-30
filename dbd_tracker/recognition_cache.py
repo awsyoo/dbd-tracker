@@ -38,10 +38,12 @@ class LockedEngine:
     def __call__(self,*args,**kwargs):
         # RapidOCR may mutate internal buffers; do not use one instance
         # simultaneously from different overlay workers.
-        with self.lock:
+        if not self.lock.acquire(timeout=10):raise CaptureCancelled("OCR queue busy")
+        try:
             valid=getattr(self.local,"valid",None)
             if valid is not None and not valid():raise CaptureCancelled("OCR cancelled")
             return self.engine(*args,**kwargs)
+        finally:self.lock.release()
 
 
 class OCRPool:

@@ -29,7 +29,7 @@ from dbd_tracker.capture_rates import normalize_rates, interval as capture_inter
 from dbd_tracker.map_stats import canonical_map_id,map_label,map_choices
 from scripts.update_app import latest_release, validate_checkout, UpdateRateLimited
 
-VERSION = "0.11.10"
+VERSION = "0.11.11"
 FROZEN = bool(getattr(sys, "frozen", False))
 # Bundled assets are in PyInstaller's _internal directory, not beside the exe.
 ROOT = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parents[1]
@@ -1761,10 +1761,10 @@ class Reader:
         global cv2
         from dbd_tracker.performance_monitor import configure_opencv
         cv2=configure_opencv()
-        from rapidocr_onnxruntime import RapidOCR
+        from dbd_tracker.runtime_worker import make_ocr
         self.cfg = cfg
         self.references = PerkReferences()
-        self.ocr = RapidOCR(intra_op_num_threads=2, inter_op_num_threads=2)
+        self.ocr = make_ocr(intra_op_num_threads=2, inter_op_num_threads=2)
         self._cyrillic=None
         self._cyrillic_attempted=False
 
@@ -1775,8 +1775,8 @@ class Reader:
             keys=model.with_suffix(".txt")
             if model.is_file():
                 try:
-                    from rapidocr_onnxruntime import RapidOCR
-                    self._cyrillic=RapidOCR(intra_op_num_threads=2,inter_op_num_threads=1,rec_model_path=str(model),**({"rec_keys_path":str(keys)} if keys.is_file() else {}))
+                    from dbd_tracker.runtime_worker import make_ocr
+                    self._cyrillic=make_ocr(intra_op_num_threads=2,inter_op_num_threads=1,rec_model_path=str(model),**({"rec_keys_path":str(keys)} if keys.is_file() else {}))
                 except Exception:
                     pass
         return self._cyrillic
@@ -3080,14 +3080,14 @@ def find_game_window(require_foreground=False, include_minimized=False):
         raise RuntimeError("Не найдено видимое окно DBD. Не сворачивай игру. Активное окно: " + active[:100])
     return selected
 
-def capture_game(require_foreground=False,crop_region=None):
+def capture_game(require_foreground=False,crop_region=None,grab=None):
     from PIL import ImageGrab
     selected = find_game_window(require_foreground=True) if require_foreground else find_game_window()
     if selected is None:raise RuntimeError("Игра больше не на переднем плане. / Game is no longer in the foreground.")
     # Read only the selected game's visible client rectangle, including negative
     # coordinates when its display is left/above the Windows primary monitor.
     # If another window covers the game, OCR validation will refuse a bad capture.
-    image=ImageGrab.grab(bbox=crop_region(selected.bbox) if crop_region else selected.bbox, all_screens=True)
+    image=(grab or ImageGrab.grab)(bbox=crop_region(selected.bbox) if crop_region else selected.bbox, all_screens=True)
     if require_foreground and find_game_window(require_foreground=True)!=selected:
         raise RuntimeError("Окно игры сменилось. / Game window changed.")
     return image
@@ -3153,6 +3153,17 @@ def run_gui(cfg, store, *, preview_driver=None):
             return
         cfg.clear();cfg.update(first)
         root.deiconify()
+    import logging
+    from logging.handlers import RotatingFileHandler
+    runtime_log=logging.getLogger("dbd_tracker.runtime")
+    if not runtime_log.handlers and preview_driver is None:
+        try:
+            DATA.mkdir(parents=True,exist_ok=True)
+            handler=RotatingFileHandler(DATA/"runtime.log",maxBytes=512*1024,backupCount=2,encoding="utf-8")
+            handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+            runtime_log.addHandler(handler);runtime_log.setLevel(logging.INFO);runtime_log.propagate=False
+        except OSError:pass
+    runtime_log.info("Tracker %s started",VERSION)
     events=queue.Queue()
     busy=threading.Event()
     capture_lock=threading.Lock()
@@ -3232,16 +3243,24 @@ def run_gui(cfg, store, *, preview_driver=None):
     from dbd_tracker.hook_timer_view import open_timers
     from dbd_tracker.capture_broker import CaptureBroker
     from dbd_tracker.recognition_cache import OCRPool
-    captures=CaptureBroker();ocr_pool=OCRPool()
-    overlay=OverlayController(root,DATA,lambda:find_game_window(require_foreground=True),busy.is_set,captures,ocr_pool)
-    timers=TimerController(root,DATA,lambda:find_game_window(require_foreground=True),lambda:False,captures)
+    from dbd_tracker.runtime_worker import ScreenCapture
+    native_capture=ScreenCapture() if sys.platform=="win32" and preview_driver is None else None
+    captures=CaptureBroker(grab=native_capture.grab if native_capture else None,close_grab=native_capture.close if native_capture else None)
+    ocr_pool=OCRPool()
+    # UI transactions serialize saving/review, not independent live detection.
+    live_blocked=stop.is_set
+    def game_frame(require_foreground=False,crop_region=None):
+        grab=(lambda **kwargs:native_capture.grab(**kwargs,lock_timeout=3)) if native_capture else None
+        return capture_game(require_foreground,crop_region,grab)
+    overlay=OverlayController(root,DATA,lambda:find_game_window(require_foreground=True),live_blocked,captures,ocr_pool)
+    timers=TimerController(root,DATA,lambda:find_game_window(require_foreground=True),live_blocked,captures)
     from dbd_tracker.lobby_streamers import StreamerController
     from dbd_tracker.streamer_view import open_streamers
     from dbd_tracker.window_capture import GameTarget, capture_window, is_foreground
-    streamers=StreamerController(root,DATA,GameTarget(lambda:find_game_window(include_minimized=True),async_refresh=True),busy.is_set,CHARACTERS,lambda:cfg.get("my_nickname",""),store.encounter_counts,store.remember_twitch,captures,ocr_pool=OCRPool(),window_capture=capture_window,foreground=is_foreground)
+    streamers=StreamerController(root,DATA,GameTarget(lambda:find_game_window(include_minimized=True),async_refresh=True),live_blocked,CHARACTERS,lambda:cfg.get("my_nickname",""),store.encounter_counts,store.remember_twitch,captures,ocr_pool=OCRPool(),window_capture=capture_window,foreground=is_foreground)
     from dbd_tracker.timeline_capture import TimelineController
     try:
-        timeline=TimelineController(root,store.path,DATA/"overlays"/"models",lambda:find_game_window(require_foreground=True),busy.is_set,lambda:cfg.get("timeline_enabled",False),lambda:list(timers.settings.profiles.values()),lambda:overlay.settings.game_language,captures,ocr_pool)
+        timeline=TimelineController(root,store.path,DATA/"overlays"/"models",lambda:find_game_window(require_foreground=True),live_blocked,lambda:cfg.get("timeline_enabled",False),lambda:list(timers.settings.profiles.values()),lambda:overlay.settings.game_language,captures,ocr_pool)
         from dbd_tracker.timeline_hud import classify_state
         timeline.state_reader=classify_state
         timers.on_release=timeline.timer_release
@@ -3251,7 +3270,7 @@ def run_gui(cfg, store, *, preview_driver=None):
                     timers.settings.enabled and not timers.calibrating,
                     streamers.settings.enabled and not streamers.suspended,
                     timeline.enabled())
-        phases=PhaseController(root,DATA/"overlays"/"models",lambda:find_game_window(require_foreground=True),busy.is_set,
+        phases=PhaseController(root,DATA/"overlays"/"models",lambda:find_game_window(require_foreground=True),live_blocked,
                                lambda:any(enabled_modules()) or cfg.get("map_tracking_enabled",True) or cfg.get("auto_record_matches",True),lambda:list(timers.settings.profiles.values()),lambda:overlay.settings.game_language,captures,ocr_pool)
         overlay.phase=timers.phase=timeline.phase=phases.current
         streamers.phase=phases.current
@@ -3277,13 +3296,13 @@ def run_gui(cfg, store, *, preview_driver=None):
         raise
     from dbd_tracker.map_overlay import region as overlay_region
     screen_monitor=MatchScreenMonitor(
-        lambda:capture_game(require_foreground=True),DATA/"overlays"/"models",
+        lambda:game_frame(require_foreground=True),DATA/"overlays"/"models",
         lambda:overlay.settings.game_language,
         lambda:cfg.get("auto_record_matches",True),
         lambda:cfg.get("map_tracking_enabled",True) and (not phases.map_visit.map_id or phases.current() in ("unknown","loading","lobby") or phases.map_visit.last_scoreboard_at>=phases.map_visit.confirmed_at),
         lambda map_id,at,verified:events.put(("map_evidence",map_id,at,verified)),
         lambda at:phases.map_visit.at_capture(at) if cfg.get("map_tracking_enabled",True) else "",
-        stop,captures.monitor,capture_banner=lambda:capture_game(require_foreground=True,crop_region=lambda rect:overlay_region(rect,"map")),on_scoreboard=lambda at:events.put(("scoreboard_seen",at)))
+        stop,captures.monitor,capture_banner=lambda:game_frame(require_foreground=True,crop_region=lambda rect:overlay_region(rect,"map")),on_scoreboard=lambda at:events.put(("scoreboard_seen",at)))
     live_timeline_window=None
     timeline_page=None
     def toggle_timeline(enabled):
@@ -3610,19 +3629,50 @@ def run_gui(cfg, store, *, preview_driver=None):
         status.set(msg);busy.clear()
         refresh_personal_stats();refresh_players();refresh_perk_analysis();refresh_characters();refresh_overview();refresh_history()
         beep(ok)
-    def sync_worker(prefix=""):
-        try:
-            store.export(DATA,language_of(cfg))
-            msg=L(sync_google(store,cfg))
-            events.put(("notice","sync_success" if cfg.get("spreadsheet_id") else "sync_unconfigured"))
-            events.put(("complete",prefix+msg,True))
-        except Exception as exc:
-            events.put(("notice","sync_error"))
-            events.put(("complete",prefix+L("Синхронизация не удалась. Данные в SQLite сохранены; повтори позже. ")+L(str(exc))[:300],False))
+    sync_lock=threading.Lock()
+    sync_pending=False
+    sync_running=False
+    def sync_worker():
+        nonlocal sync_pending,sync_running
+        while not stop.is_set():
+            with sync_lock:sync_pending=False
+            try:
+                msg=L(sync_google(store,dict(cfg)))
+                events.put(("notice","sync_success" if cfg.get("spreadsheet_id") else "sync_unconfigured"))
+                events.put(("sync_complete",msg,True))
+            except Exception as exc:
+                events.put(("notice","sync_error"))
+                events.put(("sync_complete",L("Синхронизация не удалась. Данные в SQLite сохранены; повтори позже. ")+L(str(exc))[:300],False))
+            with sync_lock:
+                if not sync_pending or stop.is_set():
+                    sync_running=False
+                    return
+        with sync_lock:sync_running=False
+    def request_sync():
+        nonlocal sync_pending,sync_running
+        with sync_lock:
+            sync_pending=True
+            if sync_running:return
+            sync_running=True
+            try:threading.Thread(target=sync_worker,daemon=True,name="dbd-google-sync").start()
+            except RuntimeError:
+                sync_running=False
+                raise
     def manual_sync():
         if not busy.is_set():
             busy.set();status.set(L("Синхронизация..."))
-            threading.Thread(target=sync_worker,daemon=True).start()
+            def prepare():
+                try:
+                    store.export(DATA,language_of(cfg))
+                    events.put(("sync_prepared",True,""))
+                    try:request_sync()
+                    except RuntimeError:
+                        events.put(("notice","sync_error"))
+                        events.put(("sync_complete",L("Синхронизация не удалась."),False))
+                except Exception as exc:
+                    events.put(("notice","sync_error"))
+                    events.put(("sync_prepared",False,str(exc)[:200]))
+            threading.Thread(target=prepare,daemon=True,name="dbd-sync-prepare").start()
     def check_catalog(manual=False):
         nonlocal catalog_checking
         if catalog_checking:return
@@ -3722,15 +3772,15 @@ def run_gui(cfg, store, *, preview_driver=None):
             prefix=L("Матч сохранён: участников {participants}, ников {named}. ").format(participants=participants,named=named) if added else L("Этот матч уже сохранён; итог обновлён при наличии новых данных. ")
             if own.role=="unknown":prefix+=L("Своя роль не определена. ")
             prefix+=L("Перков определено: {count}/20. ").format(count=sum(v is not None for r in rows for v in r.perks))+learning_warning
+            try:
+                store.export(DATA,language_of(cfg))
+                events.put(("complete",prefix+L("Данные сохранены локально."),True))
+            except Exception as exc:
+                events.put(("notice","csv_error"))
+                events.put(("complete",prefix+L("CSV не обновлён: ")+str(exc),False))
             if cfg.get("auto_sync_google",False):
-                sync_worker(prefix)
-            else:
-                try:
-                    store.export(DATA,language_of(cfg))
-                    events.put(("complete",prefix+L("Данные сохранены локально."),True))
-                except Exception as exc:
-                    events.put(("notice","csv_error"))
-                    events.put(("complete",prefix+L("CSV не обновлён: ")+str(exc),False))
+                try:request_sync()
+                except RuntimeError:events.put(("notice","sync_error"))
         except Exception as exc:
             events.put(("notice","post_save_error" if saved else "match_error"))
             events.put(("complete",L("Ошибка сохранения: ")+L(str(exc)),False))
@@ -4264,7 +4314,7 @@ def run_gui(cfg, store, *, preview_driver=None):
         try:
             from dbd_tracker.auto_record import ScoreboardSnapshot
             at=time.monotonic()
-            image=capture_game()
+            image=game_frame()
             captures.monitor.capture("scoreboard",True,(time.perf_counter()-started)*1000)
             map_id=phases.map_visit.at_capture(at) if cfg.get("map_tracking_enabled",True) else ""
             screen_monitor.inbox.offer_manual(ScoreboardSnapshot(image,at,map_id))
@@ -4296,12 +4346,34 @@ def run_gui(cfg, store, *, preview_driver=None):
             try:store.export(DATA,language_of(cfg))
             except (OSError,sqlite3.Error):pass
             refresh_history();refresh_overview();refresh_personal_stats()
+    last_health=0.
+    ui_heartbeat=time.monotonic()
+    def watch_ui():
+        warned=False
+        while not stop.wait(5):
+            lag=time.monotonic()-ui_heartbeat
+            if lag>=15 and not warned:
+                runtime_log.warning("UI heartbeat delayed %.1fs ui_busy=%s",lag,busy.is_set())
+                warned=True
+            elif lag<15 and warned:
+                runtime_log.info("UI heartbeat restored")
+                warned=False
+    if preview_driver is None:threading.Thread(target=watch_ui,daemon=True,name="dbd-ui-watch").start()
     def pump_once():
+        nonlocal last_health,ui_heartbeat
         nonlocal update_checking,catalog_checking,pending_update,capture_map,capture_at,update_tag,capture_automatic,capture_snapshot,dispatching
         if stop.is_set():captures.close();return
-        captures.prune(busy.is_set())
+        captures.prune()
+        now=time.monotonic();ui_heartbeat=now
+        if now-last_health>=30:
+            last_health=now
+            runtime_log.info("heartbeat phase=%s ui_busy=%s queue=%s native=%s shared=%s",
+                             phases.current(),busy.is_set(),events.qsize(),captures.stats()["native_grabs"],captures.stats()["shared_grabs"])
         try:
-            while True:
+            # Never starve the Tk scheduler with an endless producer queue.
+            deadline=time.monotonic()+.025
+            for _ in range(64):
+                if time.monotonic()>=deadline:break
                 e=events.get_nowait()
                 dispatching=e[0]
                 if e[0]=="capture_request":
@@ -4401,6 +4473,11 @@ def run_gui(cfg, store, *, preview_driver=None):
                 elif e[0]=="installer_error":
                     busy.clear()
                     status.set(L("Обновление не удалось: ")+e[1][:220]);notify("update_error")
+                elif e[0]=="sync_prepared":
+                    busy.clear()
+                    if not e[1]:status.set(L("Синхронизация не удалась. ")+e[2])
+                elif e[0]=="sync_complete":
+                    if not busy.is_set():status.set(e[1])
                 elif e[0]=="complete":
                     finish(e[1],e[2])
                     if not e[2] and not capture_automatic:
@@ -4431,6 +4508,7 @@ def run_gui(cfg, store, *, preview_driver=None):
             if dispatching in ("capture_request","image","recognized","auto_recognition_failed"):
                 if capture_snapshot and capture_automatic:screen_monitor.inbox.retry(capture_snapshot,time.monotonic())
                 capture_snapshot=None;capture_automatic=False;busy.clear()
+            runtime_log.warning("UI dispatch %s interrupted (%s)",dispatching,type(exc).__name__)
             status.set(L("Ошибка обработки: ")+str(exc)[:200])
             dispatching=""
         finally:

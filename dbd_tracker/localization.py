@@ -245,6 +245,8 @@ EN = {
     "Ошибка обработки: ": "Processing failed: ",
     "Кадр F9 получен. Ожидает распознавания.": "F9 frame captured. Waiting for recognition.",
     "Ошибка захвата F9: ": "F9 capture failed: ",
+    "Синхронизация не удалась.": "Sync failed.",
+    "Синхронизация не удалась. ": "Sync failed. ",
     "Синхронизация не удалась. Данные в SQLite сохранены; повтори позже. ": "Sync failed. Data is saved locally in SQLite; try again later. ",
     "Проверь: ": "Check: ",
     "Игрок": "Player", "Я": "Me", "Аноним": "Anonymous", "Бот": "Bot", "Пропустить": "Skip",

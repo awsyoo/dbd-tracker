@@ -212,15 +212,15 @@ class Ocr:
     def __init__(self, model_folder, language, pool=None):
         from dbd_tracker.performance_monitor import configure_opencv
         configure_opencv()
-        from rapidocr_onnxruntime import RapidOCR
+        from dbd_tracker.runtime_worker import make_ocr
         kwargs={"intra_op_num_threads":1,"inter_op_num_threads":1}
         if language=="ru":
             model=Path(model_folder)/"cyrillic.onnx";keys=Path(model_folder)/"cyrillic.txt"
             if not model.is_file():raise RuntimeError("Russian OCR requires a local Cyrillic model")
             kwargs.update(rec_model_path=str(model))
             if keys.is_file():kwargs.update(rec_keys_path=str(keys))
-        self.engine=(pool.get((str(Path(model_folder).resolve()),language),lambda:RapidOCR(**kwargs))
-                     if pool is not None else RapidOCR(**kwargs))
+        self.engine=(pool.get((str(Path(model_folder).resolve()),language),lambda:make_ocr(**kwargs))
+                     if pool is not None else make_ocr(**kwargs))
     def read(self,image):
         import cv2
         import numpy as np

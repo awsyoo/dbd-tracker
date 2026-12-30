@@ -489,7 +489,7 @@ class TimerController:
         try:
             from PIL import ImageGrab
             if generation!=self.generation or self.blocked() or self.find_window()!=game:return
-            discover=not profiles or (self.settings.profile_mode=="auto" and self.active is None and self.auto_profile is None) or (self.hud_misses>=3 and not self._has_active_timer(time.monotonic()))
+            discover=not profiles or (self.hud_misses>=3 and not self._has_active_timer(time.monotonic()))
             centres={role:p.centres(game.bbox) for role,p in profiles.items()}
             boxes={role:[core_box(c) for c in cs] for role,cs in centres.items()}
             bar_boxes={role:[bar_box(c) for c in cs] for role,cs in centres.items()} if self.settings.hook_stage else {}

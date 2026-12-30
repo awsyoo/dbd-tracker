@@ -2,6 +2,12 @@
 
 Recent releases and future changes. The complete historical record is available in the [Russian changelog](CHANGELOG.md). New releases require matching version sections in both files.
 
+## 0.11.11
+
+- Live map, HUD, Twitch and match phase detection continue during results review, saving and synchronization.
+- Windows visible-window capture and OCR run in recoverable processes with bounded waits. A stalled worker is restarted on the next request; queues cannot block other consumers indefinitely.
+- Google Sheets synchronization no longer blocks captured matches. UI event processing is bounded per tick. Added a local `data/runtime.log` with no screenshots or player names.
+
 ## 0.11.10
 
 - Hook-release timers can find the four HUD portraits without manual calibration. Automatic acquisition requires recognized portraits and independent objective evidence; saved calibration remains available.
