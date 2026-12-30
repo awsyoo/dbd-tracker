@@ -104,6 +104,12 @@ class ScoreboardInbox:
         if a[0] and b[0]:return a[0]==b[0]
         return same_scoreboard(a[1],b[1])
 
+    @staticmethod
+    def _same_image(a,b):
+        # An F9 snapshot can be an arbitrary in-game frame. It must not
+        # suppress a later scoreboard just because the match UUID is equal.
+        return (not a[0] or not b[0] or a[0]==b[0]) and same_scoreboard(a[1],b[1])
+
     def offer(self,snapshot):
         sig=(snapshot.match_id,scoreboard_signature(snapshot.image))
         with self.lock:
@@ -116,7 +122,7 @@ class ScoreboardInbox:
                         self.seen=[sig if v is self.active else v for v in self.seen]
                         self.active=sig
                     return False
-            if any(self._same(sig,old) for old in self.seen) or any(self._same(sig,v) for _,v in self.manual):
+            if any(self._same(sig,old) for old in self.seen) or any(self._same_image(sig,v) for _,v in self.manual):
                 self.active=sig;return False
             if len(self.pending)>=3 or self._bytes(self.pending,self.manual)+self._estimated_bytes(snapshot)>self.max_bytes:
                 self.rejected_automatic+=1;return False
@@ -133,8 +139,8 @@ class ScoreboardInbox:
     def offer_manual(self,snapshot):
         sig=(snapshot.match_id,scoreboard_signature(snapshot.image))
         with self.lock:
-            manual=[(s,v) for s,v in self.manual if not self._same(sig,v)]
-            pending=[(s,v) for s,v in self.pending if not self._same(sig,v)]
+            manual=[(s,v) for s,v in self.manual if not self._same_image(sig,v)]
+            pending=[(s,v) for s,v in self.pending if not self._same_image(sig,v)]
             if len(manual)>=3 or self._bytes(pending,manual)+self._estimated_bytes(snapshot)>self.max_bytes:
                 self.rejected_manual+=1
                 return False

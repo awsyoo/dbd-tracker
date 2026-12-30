@@ -7,6 +7,10 @@ generation and monotonically increasing sequence identify the original sample.
 Menu, search, lobby, loading, match_start, match and results are independent of
 capture availability and recognition/storage status.
 
+Legacy detector adapters map rule strength to confidence (verified or ordinary
+positive evidence), not a calibrated probability. Stage 3 will provide
+detector-specific calibrated evidence.
+
 Positive phase evidence requires two distinct frames, except a verified
 scoreboard. Unknown/missing HUD and lost capture never imply a match boundary.
 HUD after results may be spectating and is not accepted as a new match without

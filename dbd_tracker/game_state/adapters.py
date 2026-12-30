@@ -22,7 +22,8 @@ class StateBridge:
         # Identity is resolved in the owner thread from the original frame
         # interval, never from the time the detector completed.
         s=self.engine.session_for(getattr(at,"stamp",None))
-        o=Observation.from_time(kind,at,source,match_id=s.match_id if s else None,**kwargs)
+        o=Observation.from_time(kind,at,source,match_id=s.match_id if s else None,
+                                confidence=1. if kwargs.get("verified") else .8,**kwargs)
         return self.engine.observe(o)
     def phase(self,evidence,at):
         try:phase=P(evidence.phase)

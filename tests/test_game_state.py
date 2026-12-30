@@ -111,6 +111,16 @@ class GameStateTests(unittest.TestCase):
                 if p==P.RESULTS and observed in (P.MATCH_START,P.MATCH):self.assertIsNone(target)
         self.assertTrue(allows(P.LOADING,"maps"))
         self.assertFalse(allows(P.RESULTS,"timeline"))
+    def test_f9_gameplay_does_not_discard_distinct_scoreboard(self):
+        from PIL import ImageDraw
+        box=ScoreboardInbox();a=Image.new("RGB",(120,100))
+        b=a.copy();ImageDraw.Draw(b).rectangle((15,25,35,65),fill="white")
+        mid=uuid4().hex
+        self.assertTrue(box.offer_manual(ScoreboardSnapshot(a,1,"",mid)))
+        self.assertTrue(box.offer(ScoreboardSnapshot(b,2,"",mid)))
+        self.assertEqual(box.claim_request()[0],False)
+        self.assertEqual(box.claim_request()[0],True)
+
     def test_identical_scoreboards_distinct_sessions(self):
         box=ScoreboardInbox();im=Image.new("RGB",(120,100))
         a,b=uuid4().hex,uuid4().hex
