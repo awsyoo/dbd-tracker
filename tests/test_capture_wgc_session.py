@@ -126,6 +126,19 @@ if __name__ == "__main__":
 
 class ServiceProcessRecoveryTests(unittest.TestCase):
     def test_external_child_termination_recovers_without_service_restart(self):
+        # Other GUI suites create Tk interpreters. Their cyclic garbage must
+        # not be finalized by a service thread during this non-GUI process
+        # test. Run the full assertion set in a fresh interpreter.
+        from pathlib import Path
+        import subprocess
+        root=Path(__file__).resolve().parents[1]
+        code=("import sys; sys.path.insert(0,'tests'); "
+              "from test_capture_wgc_session import ServiceProcessRecoveryTests; "
+              "ServiceProcessRecoveryTests()._assert_recovery()")
+        result=subprocess.run([sys.executable,"-c",code],cwd=root,capture_output=True,text=True,timeout=45)
+        self.assertEqual(result.returncode,0,result.stdout+"\n"+result.stderr)
+
+    def _assert_recovery(self):
         from dbd_tracker.capture.service import CaptureService
         from dbd_tracker.capture.window_manager import WindowManager, Selection, WindowStatus
         from dbd_tracker.capture.adapter import CaptureAdapter
