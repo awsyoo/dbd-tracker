@@ -9,6 +9,25 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 UPSTREAM = "https://github.com/awsyoo/dbd-tracker.git"
 RELEASE_API = "https://api.github.com/repos/awsyoo/dbd-tracker/releases/latest"
+RELEASE_PAGE = "https://github.com/awsyoo/dbd-tracker/releases"
+MANIFEST_NAME = "update-manifest.json"
+
+
+class UpdateRateLimited(RuntimeError):
+    """GitHub API is unavailable and verified fallback metadata is missing."""
+
+
+def fallback_tag(get):
+    # GitHub redirects /latest only to a published stable release. Never
+    # follow an arbitrary Location or infer a version from scraped page text.
+    response = get(RELEASE_PAGE + "/latest", timeout=10, allow_redirects=False)
+    location = response.headers.get("Location", "")
+    prefix = RELEASE_PAGE + "/tag/"
+    if response.status_code in (301, 302, 303, 307, 308) and location.startswith(prefix):
+        tag = location[len(prefix):]
+        if re.fullmatch(r"v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)", tag):
+            return tag
+    raise UpdateRateLimited("GitHub API limit; official release could not be verified. Open the Releases page.")
 
 
 def version_tuple(value):
@@ -23,6 +42,9 @@ def latest_release(current, get=None):
         import requests
         get = requests.get
     response = get(RELEASE_API, timeout=10, headers={"Accept": "application/vnd.github+json"})
+    if response.status_code in (403, 429):
+        tag = fallback_tag(get)
+        return tag if version_tuple(tag) > version_tuple(current) else None
     if response.status_code == 404:
         return None
     response.raise_for_status()

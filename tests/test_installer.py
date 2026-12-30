@@ -5,7 +5,8 @@ import unittest
 from unittest.mock import Mock, patch
 
 from dbd_tracker import tracker
-from scripts import build_installer, windows_update
+from scripts import build_installer, windows_update, release_manifest, update_app
+import json
 
 
 class InstallerTests(unittest.TestCase):
@@ -49,6 +50,28 @@ class InstallerTests(unittest.TestCase):
         self.assertIsNone(windows_update.latest_installer("0.9.0",self.release(assets=[])))
         with self.assertRaises(ValueError):
             windows_update.latest_installer("0.9.0",self.release({**self.asset,"digest":None}))
+
+    def test_rate_limited_api_uses_official_manifest(self):
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/self.name
+            path.write_bytes(self.payload)
+            manifest=release_manifest.write_manifest(path,self.tag)
+            metadata=Mock(status_code=200)
+            metadata.json.return_value=json.loads(manifest.read_text())
+            redirect=Mock(status_code=302,headers={"Location":update_app.RELEASE_PAGE+"/tag/"+self.tag})
+            for code in (403,429):
+                get=Mock(side_effect=[Mock(status_code=code),redirect,metadata])
+                release=windows_update.latest_installer("0.9.0",get)
+                self.assertEqual(release,windows_update.latest_installer("0.9.0",self.release()))
+                self.assertEqual(get.call_args.args[0],f"{windows_update.RELEASES}/{self.tag}/update-manifest.json")
+            for invalid in (Mock(status_code=404),Mock(status_code=200)):
+                if invalid.status_code==200:invalid.json.return_value={"tag_name":self.tag,"assets":[]}
+                get=Mock(side_effect=[Mock(status_code=403),redirect,invalid])
+                with self.assertRaises(update_app.UpdateRateLimited):
+                    windows_update.latest_installer("0.9.0",get)
+            get=Mock(side_effect=[Mock(status_code=403),redirect])
+            self.assertIsNone(windows_update.latest_installer("9.0.0",get))
+            self.assertEqual(get.call_count,2)
 
     def test_verified_download_and_rollback_on_mismatch(self):
         release=windows_update.latest_installer("0.9.0",self.release())

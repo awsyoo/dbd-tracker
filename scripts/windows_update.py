@@ -6,7 +6,7 @@ import re
 import shutil
 import tempfile
 
-from scripts.update_app import RELEASE_API, version_tuple
+from scripts.update_app import RELEASE_API, MANIFEST_NAME, UpdateRateLimited, fallback_tag, version_tuple
 
 RELEASES = "https://github.com/awsyoo/dbd-tracker/releases/download"
 MAX_INSTALLER_BYTES = 1024 * 1024 * 1024
@@ -26,10 +26,30 @@ def latest_installer(current, get=None):
         import requests
         get = requests.get
     response = get(RELEASE_API, timeout=10, headers={"Accept": "application/vnd.github+json"})
+    if response.status_code in (403, 429):
+        tag = fallback_tag(get)
+        if version_tuple(tag) <= version_tuple(current):
+            return None
+        response = get(f"{RELEASES}/{tag}/{MANIFEST_NAME}", timeout=10)
+        if response.status_code != 200:
+            raise UpdateRateLimited("GitHub API limit; verified installer metadata unavailable. Open the Releases page.")
+        try:
+            release = response.json()
+            if release.get("tag_name") != tag:
+                raise ValueError("Release tag mismatch")
+            installer = verified_release(current, release)
+            if installer is None:
+                raise ValueError("Missing installer")
+            return installer
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise UpdateRateLimited("GitHub API limit; invalid installer metadata. Open the Releases page.") from exc
     if response.status_code == 404:
         return None
     response.raise_for_status()
-    release = response.json()
+    return verified_release(current, response.json())
+
+
+def verified_release(current, release):
     tag = release.get("tag_name", "")
     if release.get("draft") or release.get("prerelease") or not tag.startswith("v"):
         return None

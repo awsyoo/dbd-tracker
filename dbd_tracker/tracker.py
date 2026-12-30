@@ -27,9 +27,9 @@ from dbd_tracker.localization import EN, language_of, translate
 from dbd_tracker import desktop_theme as theme
 from dbd_tracker.capture_rates import normalize_rates, interval as capture_interval
 from dbd_tracker.map_stats import canonical_map_id,map_label,map_choices
-from scripts.update_app import latest_release, validate_checkout
+from scripts.update_app import latest_release, validate_checkout, UpdateRateLimited
 
-VERSION = "0.11.0"
+VERSION = "0.11.1"
 FROZEN = bool(getattr(sys, "frozen", False))
 # Bundled assets are in PyInstaller's _internal directory, not beside the exe.
 ROOT = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parents[1]
@@ -3614,6 +3614,7 @@ def run_gui(cfg, store, *, preview_driver=None):
             return
         update_checking=True
         if manual:status.set(L("Проверка обновлений..."))
+        rate_limit_message=L("Лимит GitHub исчерпан. Скачай обновление со страницы релизов или повтори позже.")
         def worker():
             try:
                 if FROZEN:
@@ -3624,6 +3625,8 @@ def run_gui(cfg, store, *, preview_driver=None):
                     # Validate without touching the checkout before offering an install.
                     if tag:validate_checkout(ROOT)
                 events.put(("update",tag,None,manual))
+            except UpdateRateLimited:
+                events.put(("update",None,rate_limit_message,manual))
             except Exception as exc:
                 events.put(("update",None,str(exc),manual))
         threading.Thread(target=worker,daemon=True).start()

@@ -159,7 +159,10 @@ class JournalPanel(ttk.Frame):
         self.signature=signature
         self.count.set(f"{len(journal.rows)}/4")
         reasons={
-            "waiting":tr("Ожидание окна игры","Waiting for game window"),
+            "waiting":tr("Переключись в окно DBD","Switch to the DBD window"),
+            "scanning":tr("Игра обнаружена · проверяем лобби","Game detected · scanning lobby"),
+            "phase_wait":tr("Вне лобби · проверка приостановлена","Outside lobby · detection paused"),
+            "disabled":tr("Выключено","Disabled"),
             "main_menu":tr("Главный экран · ожидание лобби","Main screen · waiting for lobby"),
             "paused":tr("Пауза · последний снимок сохранён","Paused · last snapshot retained"),
             "killer_emblem":tr("Не распознан признак лобби","Lobby marker not recognized"),

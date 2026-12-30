@@ -2,6 +2,11 @@
 
 Recent releases and future changes. The complete historical record is available in the [Russian changelog](CHANGELOG.md). New releases require matching version sections in both files.
 
+## 0.11.1
+
+- When the GitHub API is rate-limited, check the official release and verify installer integrity using release metadata.
+- Twitch scans visible lobby controls without waiting for global phase confirmation. Faster initial OCR passes and clearer lobby status.
+
 ## 0.11.0
 
 - Automatically record the visible final scoreboard without pressing F9. Reliable results are saved locally; uncertain results open for review. Enabled by default with a settings switch and per-scoreboard duplicate protection.

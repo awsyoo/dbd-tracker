@@ -167,7 +167,7 @@ class LobbyOCR:
         # English headings remain readable even when nicknames use another script.
         self.reader=Ocr(model_folder,"en",pool).engine
         self.cyrillic_reader=None;self.model_worker=None
-        self.language=language;self.name_cache={}
+        self.language=language;self.name_cache={};self.label_pass=0
 
     def alternate_reader(self):
         from dbd_tracker.map_overlay import Ocr
@@ -248,7 +248,7 @@ class LobbyOCR:
         self.gate_reason="killer_emblem"
         ready=self.read_control(image,(.74,.88,.91,.97))
         if key(ready) in {"play","играть","поискигры","searchingformatch"}:
-            self.gate_reason="main_menu";return False,[]
+            self.label_pass=0;self.gate_reason="main_menu";return False,[]
         killer=killer_button(image)
         if not killer:
             # Public matchmaking uses a gray emblem when the countdown is
@@ -259,12 +259,12 @@ class LobbyOCR:
         # Controls are independently sampled. No search outside an identified lobby.
         quick=[self.read_control(image,(.045,.928,.115,.965)),ready]
         if any(key(x) in {"play","играть","поискигры","searchingformatch"} for x in quick):
-            self.gate_reason="main_menu";return False,[]
+            self.label_pass=0;self.gate_reason="main_menu";return False,[]
         if not lobby_controls(quick):
             controls=self.read_zone(image,(.0,.90,.17,.99),scale=1.5)+self.read_zone(image,(.74,.88,.91,.97),scale=1.5)
             control_text=[line.text for line in controls if line.confidence>=.65]
             if any(key(x) in {"play","играть","поискигры","searchingformatch"} for x in control_text):
-                self.gate_reason="main_menu";return False,[]
+                self.label_pass=0;self.gate_reason="main_menu";return False,[]
             if not lobby_controls(control_text):
                 self.gate_reason="lobby_controls"
                 return False,[]
@@ -284,16 +284,18 @@ class LobbyOCR:
         self.gate_reason="lobby"
         zone=(.24,.28,.65,.67)
         lines=self.read_zone(image,zone,mask=True,scale=1.7)
-        if sum(bool(catalog.match(line.text)) for line in lines if line.confidence>=.72)<4:
-            expanded=self.read_zone(image,(.14,.20,.80,.75),mask=True,scale=1.7)
-            # Prefer the narrow pass when both passes detect the same line.
-            for line in expanded:
-                if not any(abs(line.center-old.center)<.008 and abs(line.box[1]-old.box[1])<.006 for old in lines):
-                    lines.append(line)
-        if lines and sum(bool(catalog.match(line.text)) for line in lines if line.confidence>=.72)<4:
-            contrast=self.read_zone(image,zone,mask="local",scale=1.7)
-            for line in contrast:
-                if line.confidence>=.88 and not any(abs(line.center-old.center)<.008 and abs(line.box[1]-old.box[1])<.006 for old in lines):
+        # Send the first two ordinary reads promptly when at least one
+        # label is available. On subsequent partial reads, rotate the extra
+        # OCR pass rather than running two expensive detectors per frame.
+        self.label_pass=getattr(self,"label_pass",0)+1
+        observed=[]
+        pair_labels(lines,catalog,my_nick,observed)
+        if len(observed)<4 and (not observed or self.label_pass>2):
+            mode=self.label_pass%2
+            extra=self.read_zone(image,(.14,.20,.80,.75) if mode else zone,
+                                 mask=True if mode else "local",scale=1.7)
+            for line in extra:
+                if (mode or line.confidence>=.88) and not any(abs(line.center-old.center)<.008 and abs(line.box[1]-old.box[1])<.006 for old in lines):
                     lines.append(line)
         return True,pair_labels(self.refine(image,lines,catalog,my_nick),catalog,my_nick,audit)
 
@@ -417,8 +419,10 @@ class StreamerController:
         self.timer=None
         self.closed=False
         self.suspended=False
-        self.last_scan=0
+        self.last_scan=-1e9
         self.last_frame=0
+        self.last_scan_capture=None
+        self.last_phase="unknown"
         self.last_lobby_frame=None
         self.retry_at=0
         self.game=None
@@ -460,6 +464,7 @@ class StreamerController:
         if preserve:self.members.interrupt()
         else:self.members.reset();self.roster.clear();self.gate_misses=0
         self.last_frame=0
+        self.last_scan_capture=None
         self.last_lobby_frame=None
         self.lobby=False
         if self.window:self.window.hide()
@@ -548,7 +553,7 @@ class StreamerController:
         self.status="connect";self.notify()
 
     def outside_lobby(self):
-        return self.phase() not in ("unknown","lobby") or self.confirmed_gameplay()
+        return self.phase() not in ("unknown","lobby","menu") or self.confirmed_gameplay()
 
     def lobby_visible(self,now):
         if not self.lobby or self.outside_lobby():return False
@@ -558,7 +563,7 @@ class StreamerController:
 
     def scan_interval(self):
         interval=self.capture_interval()
-        return interval if self.lobby or self.phase()=="lobby" else max(3.,interval)
+        return interval if self.lobby or self.phase()=="lobby" else max(1.,interval)
     def start(self):
         if not self.closed and self.timer is None:
             delay=poll_delay(100,self.last_scan,self.scan_interval(),time.monotonic()) if self.game else 250
@@ -625,10 +630,20 @@ class StreamerController:
         if self.closed:return
         now=time.monotonic()
         try:
+            # A cached menu phase must not block sampling the Ready button.
+            # Clear the previous roster once on menu entry, then let current
+            # visible lobby controls establish the next lobby independently.
+            phase=self.phase()
+            if phase=="menu" and self.last_phase!="menu" and self.lobby:
+                self.clear("main_menu")
+                self.last_scan=-1e9
+                self.notify()
+            if phase=="lobby" and self.last_phase!="lobby":self.last_scan=-1e9
+            self.last_phase=phase
             # Invalidate queued scans and network results before applying them.
             if self.outside_lobby() and (self.game is not None or self.lobby or self.roster.rows or self.positions or self.journal.active):
-                self.clear("paused");self.game=None
-                self.status="waiting" if self.settings.enabled else "disabled"
+                self.clear("phase_wait");self.game=None
+                self.status="phase_wait" if self.settings.enabled else "disabled"
                 self.notify()
             while True:
                 try:msg=self.messages.get_nowait()
@@ -644,6 +659,8 @@ class StreamerController:
                     _,lobby,players,audit,reason,captured_at=args
                     if self.outside_lobby():continue
                     if not 0<=now-captured_at<=max(5.,2.5*self.capture_interval()):continue
+                    if self.last_scan_capture is not None and captured_at<=self.last_scan_capture:continue
+                    self.last_scan_capture=captured_at
                     self.last_frame=now
                     if lobby:
                         self.lobby=True
@@ -665,7 +682,7 @@ class StreamerController:
                         self.members.apply(self.journal)
                         self.positions={o.nickname:Player(o.character,o.nickname,o.box) for o in audit if o.box}
                         # A first, isolated visual match must not issue network calls.
-                        if self.status in ("waiting","ocr_error","disabled"):self.status="lobby"
+                        if self.status in ("waiting","scanning","phase_wait","main_menu","ocr_error","disabled"):self.status="lobby"
                     else:
                         if reason=="survivor_identity":
                             # Lobby controls are still present; only the identity is unreadable.
@@ -675,7 +692,7 @@ class StreamerController:
                         if reason=="main_menu" or (self.gate_misses>=3 and self.phase()!="lobby"):
                             self.clear(reason)
                             self.last_frame=now
-                            self.journal.freeze(reason,observed=True);self.status="waiting"
+                            self.journal.freeze(reason,observed=True);self.status="main_menu" if reason=="main_menu" else "scanning"
                         # Tolerate a transient miss, but never keep stale badges indefinitely.
                 elif kind=="scan_error":
                     if not self.lobby:
@@ -708,18 +725,29 @@ class StreamerController:
                 # Foreground loss is not departure. A confirmed change of
                 # phase is, so discard the visit cache before the next lobby.
                 confirmed_exit=self.outside_lobby()
-                self.clear("paused" if not game else "waiting",preserve=not confirmed_exit);self.game=game
+                self.clear("waiting" if not game else "scanning",preserve=not confirmed_exit);self.game=game
+                self.last_scan=-1e9
+                self.status="scanning" if game else "waiting"
                 if game and self.phase()=="lobby" and self.roster.rows:
                     self.lobby=True
                     self.journal.scan(list(self.roster.rows.values()),self.members.visits)
                     self.members.apply(self.journal)
                     self.positions={o.nickname:Player(o.character,o.nickname,o.box) for o in self.roster.rows.values()}
                 self.notify()
+            if not game:
+                reason=("disabled" if not self.settings.enabled else "phase_wait" if self.outside_lobby()
+                        else "paused" if self.suspended or self.blocked() else "waiting")
+                if self.journal.reason!=reason:
+                    self.journal.freeze(reason)
+                    self.notify()
             if game:
                 # OCR may be queued behind another module. Do not destroy a
                 # confirmed lobby solely because the current scan is slow.
                 if now-self.last_scan>=self.scan_interval() and (self.scan_worker is None or not self.scan_worker.is_alive()):
                     self.last_scan=now
+                    if not self.lobby and self.journal.reason in ("waiting","phase_wait","paused"):
+                        self.journal.freeze("scanning")
+                        self.status="scanning";self.notify()
                     self.scan_worker=threading.Thread(target=self._scan,args=(self.generation,game,self.settings.language),daemon=True)
                     self.scan_worker.start()
                 visible=self.lobby_visible(now)

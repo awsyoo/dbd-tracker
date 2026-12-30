@@ -41,6 +41,19 @@ class PublicLobbyTests(unittest.TestCase):
         self.assertEqual(ocr.gate_reason,"main_menu")
         ocr.read_zone.assert_not_called()
 
+    def test_partial_labels_use_fast_initial_passes(self):
+        ocr=LobbyOCR.__new__(LobbyOCR)
+        ocr.read_control=Mock(side_effect=["READY","BACK"]*3)
+        ocr.read_zone=Mock(return_value=labels("YUI KIMURA","PlayerTTV"))
+        with patch("dbd_tracker.lobby_streamers.killer_button",return_value=True):
+            for _ in range(2):
+                lobby,players=ocr.scan(None,CAT,"")
+                self.assertTrue(lobby)
+                self.assertEqual([p.nickname for p in players],["PlayerTTV"])
+            self.assertEqual(ocr.read_zone.call_count,2)
+            ocr.scan(None,CAT,"")
+            self.assertEqual(ocr.read_zone.call_count,4)
+
     def test_survivor_lobby_requires_visible_own_name(self):
         ocr=LobbyOCR.__new__(LobbyOCR)
         ocr.read_control=Mock(side_effect=["READY","","BACK"])
@@ -313,6 +326,42 @@ class LobbyExitTests(unittest.TestCase):
         c=self.controller
         c.messages.put(("scan",c.generation,lobby,[self.player] if lobby else [],
                         [self.observation] if lobby else [],reason,now))
+
+    def test_cached_menu_does_not_block_fresh_lobby_lookup(self):
+        c=self.controller
+        c.clear("main_menu")
+        c.phase=lambda:"menu"
+        c.last_phase="menu"
+        c.last_scan=100.
+        c.scan_worker.is_alive.return_value=False
+        c.network_worker.is_alive.return_value=False
+        c._selected_resolver=Mock(return_value=Mock())
+        with patch("dbd_tracker.lobby_streamers.threading.Thread") as worker:
+            self.tick(101.)
+            self.assertEqual(worker.call_args.kwargs["target"],c._scan)
+            self.scan(101.1,True,"lobby")
+            self.tick(101.2)
+            self.assertEqual(c.journal.rows[0].state,"recognizing")
+            c._selected_resolver.assert_not_called()
+            # The same captured frame cannot independently confirm a nick.
+            self.scan(101.1,True,"lobby")
+            self.tick(101.3)
+            c._selected_resolver.assert_not_called()
+            self.scan(102.1,True,"lobby")
+            self.tick(102.2)
+            c._selected_resolver.assert_called_once()
+            self.assertEqual(c.journal.rows[0].state,"checking")
+
+    def test_new_game_window_immediately_scans_and_reports_progress(self):
+        c=self.controller
+        c.clear()
+        c.game=None
+        c.last_scan=100.
+        c.scan_worker.is_alive.return_value=False
+        with patch("dbd_tracker.lobby_streamers.threading.Thread") as worker:
+            self.tick(100.1)
+        self.assertEqual(worker.call_args.kwargs["target"],c._scan)
+        self.assertEqual(c.journal.reason,"scanning")
 
     def test_gameplay_clears_and_invalidates_queued_lobby_results(self):
         c=self.controller

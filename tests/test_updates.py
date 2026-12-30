@@ -106,6 +106,17 @@ class UpdateTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             update_app.version_tuple("v0.4.0\n")
 
+    def test_rate_limited_api_checks_only_official_stable_redirect(self):
+        for location in (update_app.RELEASE_PAGE+"/tag/v0.5.0","https://example.com/tag/v0.5.0",
+                         update_app.RELEASE_PAGE+"/tag/v0.5.0-beta"):
+            redirect=Mock(status_code=302,headers={"Location":location})
+            get=Mock(side_effect=[Mock(status_code=403),redirect])
+            if location==update_app.RELEASE_PAGE+"/tag/v0.5.0":
+                self.assertEqual(update_app.latest_release("0.4.0",get),"v0.5.0")
+            else:
+                with self.assertRaises(update_app.UpdateRateLimited):update_app.latest_release("0.4.0",get)
+            self.assertEqual(get.call_args.kwargs["allow_redirects"],False)
+
     def test_package_layout_preserves_legacy_entry_point_and_paths(self):
         import sys
         import importlib

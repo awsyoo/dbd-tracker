@@ -92,5 +92,6 @@ jobs:
           fi
           asset="release/DBD-Tracker-$version-Windows-x64-Setup.exe"
           test -s "$asset"
-          gh release create "$tag" "$asset" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+          python3 scripts/release_manifest.py "$asset" "$tag"
+          gh release create "$tag" "$asset" release/update-manifest.json --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "DBD Tracker $tag" --notes-file release/notes.md --latest

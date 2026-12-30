@@ -90,7 +90,10 @@ def open_streamers(parent,controller,language):
     status_label.pack(anchor="w",fill="x",pady=(8,10));wraps.append(status_label)
     statuses={
         "disabled":tr("Выключено","Disabled"),
-        "waiting":tr("Ожидание лобби","Waiting for lobby"),
+        "waiting":tr("Переключись в окно DBD","Switch to the DBD window"),
+        "main_menu":tr("Ожидание лобби","Waiting for lobby"),
+        "scanning":tr("Проверяем лобби","Scanning lobby"),
+        "phase_wait":tr("Вне лобби","Outside lobby"),
         "lobby":tr("Лобби обнаружено","Lobby detected"),
         "authorizing":tr("Подтверди подключение в браузере","Complete authorization in your browser"),
         "connected":tr("Twitch подключён","Twitch connected"),

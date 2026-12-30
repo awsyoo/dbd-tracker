@@ -270,6 +270,7 @@ EN = {
     "Доступна версия {tag}. Установить и перезапустить трекер?": "Version {tag} is available. Install it and restart the tracker?",
     "Новая версия доступна.": "A new version is available.",
     "Обновление не удалось: ": "Update failed: ",
+    "Лимит GitHub исчерпан. Скачай обновление со страницы релизов или повтори позже.": "GitHub API rate limit reached. Download from Releases or try again later.",
     "Для обновления из приложения установи трекер через git clone.": "To update from the app, install the tracker using git clone.",
 }
 
