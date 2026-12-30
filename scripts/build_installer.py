@@ -91,6 +91,7 @@ def build():
                     "--collect-all", "rapidocr_onnxruntime",
                     "--recursive-copy-metadata", "rapidocr-onnxruntime",
                     "--collect-binaries", "onnxruntime",
+                    "--collect-all", "windows_capture",
                     "--hidden-import", "keyring.backends.Windows",
                     "--copy-metadata", "keyring",
                     "--distpath", str(ROOT / "dist"), "--workpath", str(ROOT / "build"),

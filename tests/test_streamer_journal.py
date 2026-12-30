@@ -73,6 +73,25 @@ class PublicLobbyTests(unittest.TestCase):
         self.assertEqual({p.nickname for p in players},{"PlayerOne","PlayerTwo"})
         self.assertTrue(any(o.state=="self" for o in audit))
 
+    def test_survivor_recovery_retains_anonymous_fourth_slot(self):
+        ocr=LobbyOCR.__new__(LobbyOCR)
+        ocr.survivor_pass=1
+        ocr.read_control=Mock(side_effect=["READY","","BACK"])
+        all_labels=(labels("STEVE HARRINGTON","SelfPlayer",.82,.16)+
+                    labels("LARA CROFT","FirstPlayer",.42,.19)+
+                    labels("YUI KIMURA","SecondPlayer",.55,.20))
+        anonymous=labels("MIKAELA REID","Mikaela Reid",.68,.21)
+        ocr.read_zone=Mock(side_effect=[all_labels+anonymous[:1],anonymous[1:]])
+        ocr.preview=Mock()
+        audit=[]
+        with patch("dbd_tracker.lobby_streamers.killer_button",return_value=False):
+            lobby,players=ocr.scan(object(),CAT,"SelfPlayer",audit)
+        self.assertTrue(lobby)
+        self.assertEqual(len(audit),4)
+        self.assertEqual({p.nickname for p in players},{"FirstPlayer","SecondPlayer"})
+        self.assertEqual(audit[-1].state,"anonymous")
+        self.assertEqual(len(ocr.preview.call_args.args[0]),3)
+
     def test_play_menu_never_scans_names(self):
         ocr=LobbyOCR.__new__(LobbyOCR)
         ocr.read_control=Mock(return_value="PLAY")
@@ -403,6 +422,36 @@ class LobbyExitTests(unittest.TestCase):
             self.tick(100.1)
         self.assertEqual(worker.call_args.kwargs["target"],c._scan)
         self.assertEqual(c.journal.reason,"scanning")
+
+    def test_preview_starts_lookup_without_full_scan(self):
+        c=self.controller
+        c.clear()
+        c.network_worker.is_alive.return_value=False
+        c._selected_resolver=Mock(return_value=Mock())
+        c.messages.put(("preview",c.generation,101.,[self.observation]))
+        with patch("dbd_tracker.lobby_streamers.threading.Thread"):
+            self.tick(101.2)
+        self.assertEqual(c.journal.rows[0].state,"checking")
+        self.assertEqual(c.journal.processed_count,0)
+        c.window.show.assert_called()
+        self.assertEqual(c.members.pending(c.presence.visible),{})
+
+    def test_background_hides_badges_without_resetting_lobby(self):
+        c=self.controller
+        generation=c.generation
+        c.foreground=lambda game:False
+        self.scan(101.,True,"lobby")
+        self.tick(101.)
+        self.assertTrue(c.lobby)
+        self.assertEqual(c.generation,generation)
+        self.assertEqual(c.journal.rows[0].nickname,"player")
+        c.window.show.assert_not_called()
+        c.window.hide.assert_called()
+        c.messages.put(("frame_wait",generation))
+        self.tick(102.)
+        self.assertEqual(c.journal.reason,"frame_wait")
+        self.assertFalse(c.lobby_visible(102.))
+        self.assertTrue(c.roster.rows)
 
     def test_gameplay_clears_and_invalidates_queued_lobby_results(self):
         c=self.controller

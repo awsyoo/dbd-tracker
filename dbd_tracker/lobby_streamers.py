@@ -1,5 +1,6 @@
 """Opt-in, pre-match Twitch badges from visible floating survivor labels only."""
 from dbd_tracker.capture_broker import CaptureCancelled
+from dbd_tracker.window_capture import FrameUnavailable
 from contextlib import nullcontext
 from dataclasses import dataclass, asdict
 from pathlib import Path
@@ -11,7 +12,6 @@ import re
 import sys
 import threading
 import time
-from dbd_tracker.capture_rates import poll_delay
 import unicodedata
 
 from dbd_tracker.map_overlay import atomic_bytes
@@ -220,7 +220,7 @@ class LobbyOCR:
         targets={o.box for o in audit if o.state not in ("anonymous","self")}
         out=[]
         for line in lines:
-            if line.box in targets:
+            if line.box in targets and line.confidence<.95:
                 l,t,r,b=line.box
                 crop=image.crop((max(0,round(l*w)-3),max(0,round(t*h)-2),min(w,round(r*w)+3),min(h,round(b*h)+2)))
                 key=(line.text, bool(alternate))
@@ -311,7 +311,24 @@ class LobbyOCR:
             # Survivor names are above the characters, not in the killer's
             # distant campsite. Require our own visible name before sending
             # any other player's nickname.
-            lines=self.read_zone(image,(.29,.09,.94,.32),mask=True,scale=1.4)
+            # Rotate contrast on incomplete frames; gray aliases can vanish
+            # in the white-text mask against snow and other bright scenery.
+            mode=getattr(self,"survivor_pass",0)
+            self.survivor_pass=mode+1
+            lines=self.read_zone(image,(.29,.09,.94,.32),mask=True if mode%2==0 else "local",scale=1.4)
+            initial=[]
+            pair_labels(lines,catalog,my_nick,initial,survivor=True)
+            if my_nick and any(o.state=="self" for o in initial):
+                getattr(self,"preview",lambda rows:None)(initial)
+            if image is not None and len(initial)<4 and mode%2==1:
+                # Recover a missed nickname directly beneath a recognized header.
+                for head in tuple(lines):
+                    if head.confidence<.80 or not catalog.match(head.text):continue
+                    if any(abs(head.center-(o.box[0]+o.box[2])/2)<.035 and 0<=o.box[1]-head.box[3]<.035 for o in initial):continue
+                    h=head.box[3]-head.box[1]
+                    zone=(max(.29,head.center-.065),max(.09,head.box[3]-.002),min(.94,head.center+.065),min(.32,head.box[3]+max(.022,h*2.1)))
+                    for line in self.read_zone(image,zone,mask="local",scale=2):
+                        if not any(abs(line.center-old.center)<.008 and abs(line.box[1]-old.box[1])<.006 for old in lines):lines.append(line)
             observed=[]
             players=pair_labels(self.refine(image,lines,catalog,my_nick),catalog,my_nick,observed,survivor=True)
             if my_nick and any(o.state=="self" for o in observed):
@@ -349,6 +366,7 @@ class LobbyOCR:
         self.label_pass=getattr(self,"label_pass",0)+1
         observed=[]
         pair_labels(lines,catalog,my_nick,observed)
+        getattr(self,"preview",lambda rows:None)(observed)
         if len(observed)<4 and (not observed or self.label_pass>2):
             mode=self.label_pass%2
             extra=self.read_zone(image,(.14,.20,.80,.75) if mode else zone,
@@ -444,7 +462,7 @@ class Settings:
 
 
 class StreamerController:
-    def __init__(self, root, home, find_window, blocked, catalog, my_nick, encounter_counts=lambda names:{}, remember_twitch=lambda values:None,capture_broker=None,confirmed_gameplay=lambda:False,ocr_pool=None):
+    def __init__(self, root, home, find_window, blocked, catalog, my_nick, encounter_counts=lambda names:{}, remember_twitch=lambda values:None,capture_broker=None,confirmed_gameplay=lambda:False,ocr_pool=None,window_capture=None,foreground=lambda game:True):
         self.root=root
         self.home=Path(home)/"overlays"
         self.path=self.home/"streamers.json"
@@ -453,6 +471,7 @@ class StreamerController:
         self.my_nick=my_nick
         self.find_window=find_window
         self.blocked=blocked
+        self.window_capture=window_capture;self.foreground=foreground;self.frame_wait=False
         self.capture_broker=capture_broker;self.confirmed_gameplay=confirmed_gameplay;self.ocr_pool=ocr_pool;self.phase=lambda:"unknown";self.capture_interval=lambda:1.
         self.presence=Presence()
         self.journal=LobbyJournal()
@@ -525,7 +544,7 @@ class StreamerController:
         self.last_frame=0
         self.last_scan_capture=None
         self.last_lobby_frame=None
-        self.lobby=False
+        self.lobby=False;self.frame_wait=False
         if self.window:self.window.hide()
 
     def changed(self):
@@ -615,8 +634,8 @@ class StreamerController:
         return self.phase() not in ("unknown","lobby","menu") or self.confirmed_gameplay()
 
     def lobby_visible(self,now):
-        if not self.lobby or self.outside_lobby():return False
-        if self.phase()=="lobby":return True
+        if not self.lobby or self.outside_lobby() or self.frame_wait:return False
+        if self.phase()=="lobby" and (self.game is None or self.foreground(self.game)):return True
         return (self.gate_misses<2 and self.last_lobby_frame is not None
                 and 0<=now-self.last_lobby_frame<=max(5.,2.5*self.capture_interval()))
 
@@ -625,7 +644,7 @@ class StreamerController:
         return interval if self.lobby or self.phase()=="lobby" else max(1.,interval)
     def start(self):
         if not self.closed and self.timer is None:
-            delay=poll_delay(100,self.last_scan,self.scan_interval(),time.monotonic()) if self.game else 250
+            delay=75 if self.game else 250
             self.timer=self.root.after(delay,self.tick)
 
     def finish_match(self):
@@ -655,22 +674,32 @@ class StreamerController:
             if self.ocr is None or self.ocr_language!=language:
                 self.ocr=LobbyOCR(self.home/"models",language,self.ocr_pool) if self.ocr_pool is not None else LobbyOCR(self.home/"models",language);self.ocr_language=language
             if not active():return
-            captured_at=time.monotonic()
-            if self.capture_broker is not None:
-                image,_,captured_at=self.capture_broker.capture(game,"streamers",game.bbox,active,borrow_full=True,include_timestamp=True)
-            else:image=ImageGrab.grab(bbox=game.bbox,all_screens=True)
+            def grab():
+                if self.window_capture is not None and not self.foreground(game):
+                    try:return self.window_capture(game,active)
+                    except (OSError,RuntimeError,ImportError) as exc:raise FrameUnavailable(str(exc)) from exc
+                def visible():return active() and self.foreground(game)
+                if self.capture_broker is not None:
+                    image,_,at=self.capture_broker.capture(game,"streamers",game.bbox,visible,borrow_full=True,include_timestamp=True)
+                else:
+                    at=time.monotonic();image=ImageGrab.grab(bbox=game.bbox,all_screens=True)
+                if not visible():raise CaptureCancelled()
+                return image,at
+            image,captured_at=grab()
             if not active():return
             self.messages.put(("captured",generation,captured_at))
             audit=[]
             self.ocr.confirmed_lobby=self.phase()=="lobby"
+            def preview(rows):
+                if active() and time.monotonic()-captured_at<4:
+                    self.messages.put(("preview",generation,captured_at,
+                                       [o for o in rows if o.confidence>=.95]))
+            self.ocr.preview=preview
             with (self.ocr_pool.guard(active) if self.ocr_pool is not None else nullcontext()):
                 lobby,players=self.ocr.scan(image,self.catalog,self.my_nick(),audit)
             original_at=captured_at
             if lobby and audit and time.monotonic()-captured_at>=max(4.,self.capture_interval()) and active():
-                if self.capture_broker is not None:
-                    fresh,_,fresh_at=self.capture_broker.capture(game,"streamers",game.bbox,active,borrow_full=True,include_timestamp=True)
-                else:
-                    fresh_at=time.monotonic();fresh=ImageGrab.grab(bbox=game.bbox,all_screens=True)
+                fresh,fresh_at=grab()
                 self.messages.put(("captured",generation,fresh_at))
                 # Recheck the controls independently; an animated Ready button
                 # or one moving label must not invalidate the entire roster.
@@ -689,6 +718,7 @@ class StreamerController:
                 # Revalidation itself is cheap; do not stop capture on a miss.
             if active():self.messages.put(("scan",generation,lobby,players,audit,self.ocr.gate_reason,captured_at,original_at))
         except CaptureCancelled:return
+        except FrameUnavailable:self.messages.put(("frame_wait",generation))
         except Exception:self.messages.put(("scan_error",generation))
         finally:
             if self.closed:self.ocr=None;self.ocr_language=None
@@ -700,10 +730,28 @@ class StreamerController:
             args={"cancelled":lambda:self.closed or generation!=self.generation or self.blocked() or self.outside_lobby()} if isinstance(resolver,PublicResolver) else {}
             if self.closed or generation!=self.generation or not self.lobby_visible(time.monotonic()) or self.blocked() or self.find_window()!=self.game:
                 self.messages.put(("aborted",generation,batch));return
-            resolver.forget(names)
-            result=resolver.check(names,time.monotonic(),**args)
-            diagnostics=dict(getattr(resolver,"diagnostics",{}))
-            self.messages.put(("lookup",generation,batch,result,getattr(resolver,"status","connected"),diagnostics))
+            if isinstance(resolver,PublicResolver):
+                from concurrent.futures import ThreadPoolExecutor, as_completed
+                def resolve(name):
+                    # Each player has independent result/cache state; public
+                    # API rate limiting is shared by all workers.
+                    single=PublicResolver(resolver.provider,get=resolver.get,budget=resolver.budget)
+                    result=single.check((name,),time.monotonic(),**args)
+                    return result,single.status,dict(single.diagnostics)
+                with ThreadPoolExecutor(max_workers=3) as pool:
+                    pending={pool.submit(resolve,name):name for name in names}
+                    for future in as_completed(pending):
+                        name=pending[future];one={name:batch[name]}
+                        try:
+                            result,status,diagnostics=future.result()
+                            self.messages.put(("lookup",generation,one,result,status,diagnostics))
+                        except TwitchError as exc:self.messages.put(("error",generation,one,"network_error",exc.retry))
+                        except Exception:self.messages.put(("error",generation,one,"network_error",15))
+            else:
+                resolver.forget(names)
+                result=resolver.check(names,time.monotonic(),**args)
+                diagnostics=dict(getattr(resolver,"diagnostics",{}))
+                self.messages.put(("lookup",generation,batch,result,getattr(resolver,"status","connected"),diagnostics))
         except AuthRequired:self.messages.put(("error",generation,batch,"connect",30))
         except TwitchError as exc:self.messages.put(("error",generation,batch,"network_error",exc.retry))
         except Exception:self.messages.put(("error",generation,batch,"network_error",15))
@@ -739,8 +787,31 @@ class StreamerController:
                     continue
                 if args[0]!=self.generation:continue
                 if kind=="captured":
+                    self.frame_wait=False
                     self.journal.capture_count+=1
                     self.journal.attempted_at=time.time()
+                elif kind=="preview":
+                    _,at,rows=args
+                    if self.outside_lobby() or not rows or not 0<=now-at<4:continue
+                    if self.last_scan_capture is not None and at<=self.last_scan_capture:continue
+                    # Partial observations can add reliable rows but cannot
+                    # remove a player or count as a second independent frame.
+                    for o in rows:
+                        if o.nickname not in self.roster.rows and (len(self.roster.rows)>=4 or any(self.roster.close(old,o) for old in self.roster.rows.values())):continue
+                        self.roster.rows[o.nickname]=o
+                        if o.state=="candidate":
+                            self.presence.visible[o.nickname]=Player(o.character,o.nickname,o.box)
+                    self.lobby=True;self.gate_misses=0;self.last_lobby_frame=at
+                    audit=list(self.roster.rows.values())
+                    self.members.update((o.nickname for o in audit if o.state=="candidate"),self.presence.visible)
+                    self.journal.scan(audit,self.presence.visible)
+                    count_names={o.nickname for o in audit if o.state in ("candidate","unsupported") and o.nickname not in self.members.meetings}
+                    if count_names:
+                        try:self.members.meetings.update(self.encounter_counts(count_names))
+                        except Exception:pass
+                    self.members.apply(self.journal)
+                    self.positions={o.nickname:Player(o.character,o.nickname,o.box) for o in audit if o.box}
+                    self.status="lobby"
                 elif kind=="scan":
                     _,lobby,players,audit,reason,captured_at,*original=args
                     if self.outside_lobby():continue
@@ -781,7 +852,7 @@ class StreamerController:
                         self.members.apply(self.journal)
                         self.positions={o.nickname:Player(o.character,o.nickname,o.box) for o in audit if o.box}
                         # High-confidence labels are checked immediately; other labels need a repeat.
-                        if self.status in ("waiting","scanning","phase_wait","main_menu","ocr_error","disabled"):self.status="lobby"
+                        if self.status in ("waiting","scanning","phase_wait","main_menu","ocr_error","disabled","frame_wait"):self.status="lobby"
                     else:
                         if reason=="survivor_identity":
                             # Lobby controls are still present; only the identity is unreadable.
@@ -796,6 +867,9 @@ class StreamerController:
                             self.last_frame=now
                             self.journal.freeze(reason,observed=True);self.status="main_menu" if reason=="main_menu" else "scanning"
                         # Tolerate a transient miss, but never keep stale badges indefinitely.
+                elif kind=="frame_wait":
+                    self.frame_wait=True
+                    self.journal.reason="frame_wait";self.status="frame_wait"
                 elif kind=="scan_error":
                     self.journal.processed_count+=1
                     if not self.lobby:
@@ -868,7 +942,7 @@ class StreamerController:
                         self.status="client_id";self.retry_at=now+30
                         self.members.finished(batch,{n:("error","") for n in batch})
                         self.members.apply(self.journal);self.notify()
-                if visible and self.journal.active and self.positions:
+                if visible and self.foreground(game) and self.journal.active and self.positions:
                     from dbd_tracker.streamer_window import StreamerWindow
                     if self.window is None:self.window=StreamerWindow(self.root)
                     indicators={row.nickname:(row.state,row.channel) for row in self.journal.rows}

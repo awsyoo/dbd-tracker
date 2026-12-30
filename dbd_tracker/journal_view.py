@@ -159,7 +159,8 @@ class JournalPanel(ttk.Frame):
         self.signature=signature
         self.count.set(f"{len(journal.rows)}/4")
         reasons={
-            "waiting":tr("Переключись в окно DBD","Switch to the DBD window"),
+            "frame_wait":tr("Нет свежего кадра DBD · повторяем захват","No fresh DBD frame · retrying capture"),
+            "waiting":tr("Ожидание окна DBD","Waiting for DBD window"),
             "scanning":tr("Игра обнаружена · проверяем лобби","Game detected · scanning lobby"),
             "phase_wait":tr("Вне лобби · проверка приостановлена","Outside lobby · detection paused"),
             "disabled":tr("Выключено","Disabled"),

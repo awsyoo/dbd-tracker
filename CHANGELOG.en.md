@@ -2,6 +2,11 @@
 
 Recent releases and future changes. The complete historical record is available in the [Russian changelog](CHANGELOG.md). New releases require matching version sections in both files.
 
+## 0.11.5
+
+- Twitch selects the DBD window automatically, uses Windows window capture when unfocused, and waits for fresh frames if the game stops rendering. Badges appear only over the active game.
+- Reliable labels appear before additional OCR passes, and public Twitch results update per player. Added recovery for faint survivor-lobby labels.
+
 ## 0.11.4
 
 - Preserve verified map detection independently of newer HUD observations and transfer it to match review before resetting the overlay. Two high-confidence exact reads from different contrast variants can confirm a brief banner.

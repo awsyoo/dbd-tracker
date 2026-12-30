@@ -90,7 +90,8 @@ def open_streamers(parent,controller,language):
     status_label.pack(anchor="w",fill="x",pady=(8,10));wraps.append(status_label)
     statuses={
         "disabled":tr("Выключено","Disabled"),
-        "waiting":tr("Переключись в окно DBD","Switch to the DBD window"),
+        "frame_wait":tr("Нет свежего кадра DBD · повторяем захват","No fresh DBD frame · retrying capture"),
+        "waiting":tr("Ожидание окна DBD","Waiting for DBD window"),
         "main_menu":tr("Ожидание лобби","Waiting for lobby"),
         "scanning":tr("Проверяем лобби","Scanning lobby"),
         "phase_wait":tr("Вне лобби","Outside lobby"),

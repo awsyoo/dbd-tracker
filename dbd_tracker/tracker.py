@@ -29,7 +29,7 @@ from dbd_tracker.capture_rates import normalize_rates, interval as capture_inter
 from dbd_tracker.map_stats import canonical_map_id,map_label,map_choices
 from scripts.update_app import latest_release, validate_checkout, UpdateRateLimited
 
-VERSION = "0.11.4"
+VERSION = "0.11.5"
 FROZEN = bool(getattr(sys, "frozen", False))
 # Bundled assets are in PyInstaller's _internal directory, not beside the exe.
 ROOT = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parents[1]
@@ -2977,7 +2977,7 @@ def select_game_window(windows, foreground):
         return None
     return max(candidates, key=lambda item: item[0])[1]
 
-def find_game_window(require_foreground=False):
+def find_game_window(require_foreground=False, include_minimized=False):
     if sys.platform != "win32":
         raise RuntimeError("Захват окна работает только на Windows.")
     from ctypes import wintypes
@@ -3029,7 +3029,7 @@ def find_game_window(require_foreground=False):
     @callback_type
     def visit(hwnd, lparam):
         try:
-            if not u.IsWindowVisible(hwnd) or u.IsIconic(hwnd):
+            if not u.IsWindowVisible(hwnd) or (u.IsIconic(hwnd) and not include_minimized):
                 return True
             title = ctypes.create_unicode_buffer(512)
             cls = ctypes.create_unicode_buffer(256)
@@ -3224,7 +3224,8 @@ def run_gui(cfg, store, *, preview_driver=None):
     timers=TimerController(root,DATA,lambda:find_game_window(require_foreground=True),busy.is_set,captures)
     from dbd_tracker.lobby_streamers import StreamerController
     from dbd_tracker.streamer_view import open_streamers
-    streamers=StreamerController(root,DATA,lambda:find_game_window(require_foreground=True),busy.is_set,CHARACTERS,lambda:cfg.get("my_nickname",""),store.encounter_counts,store.remember_twitch,captures,ocr_pool=ocr_pool)
+    from dbd_tracker.window_capture import GameTarget, capture_window, is_foreground
+    streamers=StreamerController(root,DATA,GameTarget(lambda:find_game_window(include_minimized=True)),busy.is_set,CHARACTERS,lambda:cfg.get("my_nickname",""),store.encounter_counts,store.remember_twitch,captures,ocr_pool=ocr_pool,window_capture=capture_window,foreground=is_foreground)
     from dbd_tracker.timeline_capture import TimelineController
     try:
         timeline=TimelineController(root,store.path,DATA/"overlays"/"models",lambda:find_game_window(require_foreground=True),busy.is_set,lambda:cfg.get("timeline_enabled",False),lambda:list(timers.settings.profiles.values()),lambda:overlay.settings.game_language,captures,ocr_pool)
