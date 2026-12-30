@@ -15,6 +15,7 @@ import sys
 import time
 
 from dbd_tracker.capture.backends.wgc import WGCBackend
+from dbd_tracker.capture.backends.gdi import GDIBackend
 from dbd_tracker.capture.frame import WindowTarget
 from dbd_tracker.capture.replay import ReplayBackend
 from dbd_tracker.capture.service import CaptureService, CaptureStatus
@@ -41,6 +42,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Experimental capture diagnostics (no image files)")
     parser.add_argument("--seconds", type=float, default=60.)
     parser.add_argument("--fps", type=float, default=12.)
+    parser.add_argument("--backend", choices=("wgc", "gdi"), default="wgc")
     parser.add_argument("--background", action="store_true", help="Allow capture of the verified non-minimized game window")
     parser.add_argument("--replay", action="store_true", help="Synthetic pixels; not an OS capture or performance benchmark")
     args = parser.parse_args(argv)
@@ -61,9 +63,13 @@ def main(argv=None):
             ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
         except (AttributeError, OSError):
             pass
+        if args.backend == "gdi" and args.background:
+            parser.error("The GDI fallback is foreground-only")
         manager = WindowManager(allow_background=args.background)
-        factory = lambda: WGCBackend(fps=args.fps)
+        backend = WGCBackend if args.backend == "wgc" else GDIBackend
+        factory = lambda: backend(fps=args.fps)
 
+    print(json.dumps({"backend": "replay" if args.replay else args.backend}), flush=True)
     service = CaptureService(manager, factory, fps=args.fps)
     started = time.monotonic()
     result = None
