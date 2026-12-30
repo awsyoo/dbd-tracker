@@ -143,6 +143,24 @@ def read_map_banner(read,image):
         matches=map_candidates([(t,c) for t,c in read(local_text_contrast(image)) if c>=.88])
     return next(iter(matches)) if len(matches)==1 else None
 
+def read_map_banner_evidence(read,image):
+    """A strong exact name on two contrast variants can survive a brief intro."""
+    from dbd_tracker.ocr_filters import local_text_contrast
+    raw=read(image)
+    first=map_candidates(raw)
+    if not raw or len(first)>1:return None,False
+    enhanced=read(local_text_contrast(image))
+    second=map_candidates([(t,c) for t,c in enhanced if c>=.88])
+    matches=first|second
+    if len(matches)!=1:return None,False
+    map_id=next(iter(matches))
+    def exact(lines,threshold):
+        texts=[t for t,c in lines if c>=threshold]+[a+" "+b for (a,c),(b,d) in zip(lines,lines[1:]) if min(c,d)>=threshold]
+        return {m.id for t in texts if (m:=_ocr_map(t,fuzzy=False))}
+    verified=exact(raw,.94)=={map_id} and exact(enhanced,.90)=={map_id}
+    return map_id,verified
+
+
 def read_end_label(read,image):
     from dbd_tracker.ocr_filters import local_text_contrast
     lines=read(image)
@@ -212,13 +230,13 @@ class OverlayController:
         self.find_window=find_window;self.blocked=blocked;self.state=DetectionState();self.capture_broker=capture_broker;self.ocr_pool=ocr_pool
         self.phase=lambda:"unknown";self.capture_interval=lambda:.8;self.last_phase="unknown";self.map_hint=lambda:None;self.on_map_detected=lambda map_id,now:None
         self.generation=0;self.results=queue.Queue();self.worker=None;self.timer=None;self.ocr=None;self.ocr_language=None
-        self.last_scan=0.;self.last_end_scan=0.;self.retry_at=0.;self.error="";self.game=None;self.window=None;self.preview_until=0.;self.manual=None
+        self.last_scan=0.;self.last_end_scan=0.;self.retry_at=0.;self.error="";self.game=None;self.automatic_map=None;self.window=None;self.preview_until=0.;self.manual=None
         self.listeners=[];self.closed=False;self.suspended=False
     def save(self):
         self.settings.save(self.path)
     def changed(self,reset=False):
         if reset:
-            self.generation+=1;self.state=DetectionState();self.manual=None;self.error="";self.retry_at=0.;self.suspended=False
+            self.generation+=1;self.state=DetectionState();self.manual=None;self.automatic_map=None;self.error="";self.retry_at=0.;self.suspended=False
         self.save()
         self.notify()
     def notify(self):
@@ -231,7 +249,7 @@ class OverlayController:
         self.state.pending=None;self.state.hits=0;self.state.end_hits=0;self.state.cooldown=0
         self.last_scan=0.;self.generation+=1;self.save();self.notify()
     def finish_match(self):
-        self.generation+=1;self.state.reset(time.monotonic());self.manual=None;self.preview_until=0;self.retry_at=0.;self.error=""
+        self.generation+=1;self.state.reset(time.monotonic());self.manual=None;self.automatic_map=None;self.preview_until=0;self.retry_at=0.;self.error=""
         if self.window:self.window.hide()
         self.notify()
     def toggle_visibility(self):
@@ -305,7 +323,8 @@ class OverlayController:
                     self.state.observe(map_id,end,now)
                     confirmed=(map_id is not None and self.state.current==map_id and
                                self.state.pending==map_id and self.state.hits>=2)
-                    if confirmed and (self.state.hits==2 or self.state.current!=old):self.on_map_detected(map_id,now)
+                    if confirmed and (self.state.hits==2 or self.state.current!=old):
+                        self.automatic_map=(map_id,now);self.on_map_detected(map_id,now)
                     if self.state.current!=old or confirmed:self.manual=None
                 self.notify()
             phase=self.phase()
@@ -315,6 +334,7 @@ class OverlayController:
             hint=self.map_hint()
             if phase in ("loading","match") and self.settings.automatic and hint and self.state.current!=hint:
                 self.state.current=hint;self.state.pending=hint;self.state.hits=2;self.manual=None;self.notify()
+                self.automatic_map=(hint,now)
             if phase!="unknown":self.last_phase=phase
             if self.settings.enabled and not self.suspended and not self.blocked() and sys.platform=="win32" and phase in ("unknown","loading","match"):
                 self.game=self.find_window()

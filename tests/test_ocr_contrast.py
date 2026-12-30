@@ -11,6 +11,17 @@ from dbd_tracker.ocr_filters import local_text_contrast,filtered_bgr
 
 
 class ContrastTests(unittest.TestCase):
+    def test_brief_map_banner_exact_two_variants_not_fuzzy_or_conflicting(self):
+        from dbd_tracker.map_overlay import read_map_banner_evidence
+        from unittest.mock import Mock
+        im=Image.new("RGB",(100,50))
+        read=Mock(side_effect=[[("COAL TOWER",.98)],[("COAL TOWER",.95)]])
+        self.assertEqual(read_map_banner_evidence(read,im),("coaltower",True))
+        read=Mock(side_effect=[[("COAL TOWER",.98)],[("SHELTER WOODS",.95)]])
+        self.assertEqual(read_map_banner_evidence(read,im),(None,False))
+        read=Mock(side_effect=[[("COAL TOWER",.98)],[]])
+        self.assertEqual(read_map_banner_evidence(read,im),("coaltower",False))
+
     def test_local_filter_preserves_neutral_strokes_and_does_not_invent_blank_text(self):
         im=Image.new("RGB",(120,30),(12,28,40))
         draw=ImageDraw.Draw(im)

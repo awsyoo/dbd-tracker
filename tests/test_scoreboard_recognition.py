@@ -46,6 +46,17 @@ class ScoreboardRecognitionTests(unittest.TestCase):
         with patch.object(t,"outcome_descriptor",side_effect=[None,dead,escaped]):
             self.assertEqual(t.detect_outcome(img),"unknown")
 
+    def test_ordinary_skull_descriptor_is_dead_not_unknown(self):
+        # Coarse measurements from the reported small, bright skull; no screenshot
+        # or nickname is shipped in the test fixture.
+        skull=np.array([.169,.667,1,1,1,1,.627,1,1,1,1,1,.502,.333,.333,.835,0,.667,.667,.667,1,.667,1,.667,0,1,.749,.749,1,.502,0,.667,.835,1,1,.169,.35])
+        img=Image.new("RGB",(40,43))
+        with patch.object(t,"outcome_descriptor",return_value=skull):
+            self.assertEqual(t.detect_outcome(img),"dead")
+        with patch.object(t,"outcome_descriptor",return_value=np.asarray(t.ICON_REFERENCES["escaped"][0])):
+            self.assertEqual(t.detect_outcome(img),"escaped")
+        self.assertEqual(t.detect_outcome(img),"unknown")
+
     def test_one_letter_nickname_conflict_and_equal_vote_conflict_are_reviewable(self):
         a=("STEVE HARRINGTON","Player1",.96,False,True)
         b=("STEVE HARRINGTON","PlayerI",.94,False,True)

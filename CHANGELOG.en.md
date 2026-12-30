@@ -2,6 +2,11 @@
 
 Recent releases and future changes. The complete historical record is available in the [Russian changelog](CHANGELOG.md). New releases require matching version sections in both files.
 
+## 0.11.4
+
+- Preserve verified map detection independently of newer HUD observations and transfer it to match review before resetting the overlay. Two high-confidence exact reads from different contrast variants can confirm a brief banner.
+- Recognize the ordinary scoreboard skull as a death, including dimmed rows, using coarse numerical features measured from the supplied crop.
+
 ## 0.11.3
 
 - Match review displays larger original perk crops; unknown perks trigger review instead of automatic saving without the evidence.

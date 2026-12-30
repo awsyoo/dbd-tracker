@@ -10,7 +10,7 @@ from contextlib import nullcontext
 from dbd_tracker.capture_broker import CaptureCancelled
 from dbd_tracker.capture_rates import poll_delay
 from dbd_tracker.hook_timers import core_box,suggested_profiles
-from dbd_tracker.map_overlay import Ocr,detect_end,read_map_banner,region
+from dbd_tracker.map_overlay import Ocr,detect_end,read_map_banner,read_map_banner_evidence,region
 from dbd_tracker.timeline_hud import classify_state,hud_objectives,fractional_crop
 from dbd_tracker.recognition_cache import ExactFeatures
 from dbd_tracker.map_stats import MapVisit
@@ -26,6 +26,7 @@ class Evidence:
     map_id:str|None=None
     scoreboard:bool=False
     scoreboard_controls:bool=False
+    map_verified:bool=False
 
 
 def keys(lines):
@@ -83,6 +84,9 @@ def probe(rect,capture,read,profiles,features,read_map=True,read_control=None,ma
             from dbd_tracker.ocr_filters import local_text_contrast
             evidence=phase_from_controls(right,heading=read(local_text_contrast(capture(zone(.005,.025,.55,.29)))))
             if evidence.scoreboard:return evidence
+    banner=None;map_verified=False
+    if read_map and map_during_match:
+        banner,map_verified=read_map_banner_evidence(read,capture(region(rect,"map")))
     # One snapshot, distinct visible portrait and objective evidence. A dark
     # loading screen or a random portrait-like background is not a phase.
     for profile in dict.fromkeys([*profiles,*suggested_profiles(rect)]):
@@ -98,8 +102,8 @@ def probe(rect,capture,read,profiles,features,read_map=True,read_control=None,ma
             objective,_,_=hud_objectives(local,x,y,d,with_role=True,features=features,read_digit=False,
                 alternate_crop=lambda a:fractional_crop(im,tuple(v-box[i%2] for i,v in enumerate(a))))
             if objective is not None:
-                map_id=read_map_banner(read,capture(region(rect,"map"))) if read_map and map_during_match else None
-                return Evidence("match",map_id)
+                map_id=banner
+                return Evidence("match",map_id,map_verified=map_verified)
     right=control(capture(zone(.75,.90,.89,.95)))
     if detect_end(right):
         heading=read(capture(zone(.005,.045,.39,.19)))
@@ -136,8 +140,8 @@ def probe(rect,capture,read,profiles,features,read_map=True,read_control=None,ma
         if improved.scoreboard:evidence=improved
     if evidence.phase!=UNKNOWN:return evidence
     if read_map:
-        map_id=read_map_banner(read,capture(region(rect,"map")))
-        if map_id:return Evidence("loading",map_id)
+        map_id=banner if map_during_match else read_map_banner(read,capture(region(rect,"map")))
+        if map_id:return Evidence("loading",map_id,map_verified=map_verified)
     return Evidence()
 
 
@@ -200,7 +204,7 @@ class PhaseController:
     def scoreboard_visible(self):return self.state.scoreboard_visible(time.monotonic())
     def allows(self,module):return self.state.allows(module,time.monotonic())
     def map_hint(self):
-        return self.state.map_id if time.monotonic()-self.state.map_at<=20 else None
+        return self.map_visit.map_id if self.map_visit.phase in ("loading","match") and 0<=time.monotonic()-self.map_visit.confirmed_at<=30 else None
     def scan_interval(self):
         base=self.capture_interval()
         phase=self.current()
@@ -243,6 +247,33 @@ class PhaseController:
             if active():self.results.put((generation,now,Evidence(),str(exc)[:120]))
         finally:
             if self.closed or not self.enabled():self.ocr=None;self.ocr_cache=None;self.control_cache=None
+    def apply_evidence(self,at,evidence,now,error=""):
+        tracking=self.track_maps() or self.timeline_maps()
+        age=now-at
+        # The phase/HUD clock and banner clock are independent. In particular,
+        # a slow OCR result captured during the intro can arrive after the HUD.
+        if tracking and not error and evidence.map_id and evidence.phase in ("loading","match") and 0<=age<=20:
+            self.map_visit.note_map(evidence.map_id,at,confirmed=evidence.map_verified)
+        if not (0<=age<=(20 if evidence.scoreboard else 8 if evidence.phase=="lobby" else 3)
+                and (evidence.scoreboard or at>=self.state.at)):
+            return
+        stamp=now if evidence.scoreboard else at
+        self.state.observe(evidence,stamp);self.error=error
+        if not tracking:
+            self.map_visit.reset();return
+        phase=evidence.phase if evidence.scoreboard else self.state.current(stamp)
+        if phase=="loading" and self.map_visit.phase=="match" and evidence.map_id:
+            # An intro can still be visible after initial HUD acquisition.
+            # It is not by itself proof that a second match started.
+            return
+        if phase=="loading" and evidence.map_id and self.map_visit.phase=="results":
+            # A new intro after results invalidates the old map even before
+            # we have enough evidence for the replacement.
+            self.map_visit.observe(phase,None,stamp)
+            self.map_visit.note_map(evidence.map_id,at,confirmed=evidence.map_verified)
+        elif phase!="loading" or not evidence.map_id or self.map_visit.phase=="loading":
+            self.map_visit.observe(phase,None,stamp)
+
     def tick(self):
         self.timer=None
         if self.closed:return
@@ -257,13 +288,7 @@ class PhaseController:
             while True:
                 try:g,at,evidence,error=self.results.get_nowait()
                 except queue.Empty:break
-                if g==self.generation and game is not None and 0<=now-at<=(20 if evidence.scoreboard else 8 if evidence.phase=="lobby" else 3) and (evidence.scoreboard or at>=self.state.at):
-                    self.state.observe(evidence,now if evidence.scoreboard else at);self.error=error
-                    if self.track_maps() or self.timeline_maps():
-                        verified=self.state.map_id if evidence.map_id and self.state.map_at==at else None
-                        phase=evidence.phase if verified or evidence.scoreboard else self.state.current(at)
-                        self.map_visit.observe(phase,verified,at)
-                    else:self.map_visit.reset()
+                if g==self.generation and game is not None:self.apply_evidence(at,evidence,now,error)
             if not game:return
             # A fresh HUD hint accelerates phase detection, but the independent
             # screen scan must still run to discover the final scoreboard.

@@ -29,7 +29,7 @@ from dbd_tracker.capture_rates import normalize_rates, interval as capture_inter
 from dbd_tracker.map_stats import canonical_map_id,map_label,map_choices
 from scripts.update_app import latest_release, validate_checkout, UpdateRateLimited
 
-VERSION = "0.11.3"
+VERSION = "0.11.4"
 FROZEN = bool(getattr(sys, "frozen", False))
 # Bundled assets are in PyInstaller's _internal directory, not beside the exe.
 ROOT = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parents[1]
@@ -1675,6 +1675,18 @@ def prefix_split(text):
 # No external assets or game files are used. Unfamiliar glyphs remain unknown.
 ICON_REFERENCES = {'escaped': [[0.584, 0.502, 0.333, 0.502, 0.416, 0.502, 0.0, 0.0, 0.333, 0.125, 0.0, 0.753, 0.584, 1.0, 0.749, 0.376, 0.0, 0.875, 0.333, 0.749, 0.584, 0.0, 0.251, 0.753, 0.333, 0.0, 0.169, 0.0, 0.333, 0.753, 0.416, 0.502, 0.333, 0.502, 0.584, 0.376, 0.438], [0.416, 0.251, 0.251, 0.416, 0.251, 0.416, 0.082, 0.0, 0.416, 0.082, 0.0, 0.502, 0.416, 0.627, 0.918, 0.416, 0.0, 0.667, 0.0, 0.875, 0.584, 0.169, 0.0, 0.835, 0.251, 0.125, 0.251, 0.0, 0.0, 0.918, 0.333, 0.251, 0.333, 0.502, 0.502, 0.667, 0.467], [0.502, 0.502, 0.416, 0.251, 0.333, 1.0, 0.0, 0.0, 0.502, 0.125, 0.0, 1.0, 0.251, 0.753, 0.667, 0.502, 0.0, 1.0, 0.169, 0.875, 0.667, 0.125, 0.0, 1.0, 0.416, 0.0, 0.333, 0.0, 0.0, 1.0, 0.416, 0.251, 0.416, 0.502, 0.502, 0.502, 0.438], [0.416, 0.251, 0.251, 0.416, 0.376, 0.835, 0.082, 0.0, 0.416, 0.251, 0.0, 0.502, 0.502, 0.376, 0.918, 0.502, 0.0, 0.667, 0.0, 0.753, 0.584, 0.251, 0.0, 0.667, 0.251, 0.251, 0.251, 0.082, 0.0, 0.584, 0.251, 0.251, 0.333, 0.502, 0.251, 0.502, 0.467]], 'dead': [[0.0, 0.051, 0.478, 0.478, 0.102, 0.0, 0.0, 0.353, 0.278, 0.639, 0.6, 0.761, 0.161, 0.349, 0.439, 0.478, 0.302, 0.961, 0.639, 0.0, 0.0, 0.0, 0.0, 0.278, 0.8, 0.102, 0.0, 0.0, 0.0, 0.0, 0.761, 0.0, 0.0, 0.0, 0.0, 0.0, 0.653], [0.416, 1.0, 1.0, 0.875, 0.667, 0.125, 0.667, 0.333, 0.89, 0.667, 0.667, 1.0, 0.749, 0.627, 0.667, 0.875, 0.502, 0.627, 0.333, 0.502, 0.251, 0.627, 0.416, 0.251, 0.0, 0.835, 0.11, 0.0, 0.443, 0.0, 0.0, 0.251, 0.502, 0.376, 0.667, 0.0, 0.477], [0.125, 1.0, 1.0, 1.0, 0.749, 0.376, 0.667, 0.443, 1.0, 0.835, 0.667, 1.0, 1.0, 0.584, 0.753, 0.627, 0.502, 0.875, 0.0, 0.835, 0.251, 0.627, 0.667, 0.376, 0.0, 0.443, 0.0, 0.0, 0.443, 0.0, 0.0, 0.169, 0.502, 0.376, 0.667, 0.0, 0.445]]}
 
+# Ordinary small scoreboard skull (distinct from the sacrifice glyph).
+# Only coarse shape statistics from the supplied crop are retained.
+ICON_REFERENCES["dead"].extend([
+    [0.169, 0.667, 1.0, 1.0, 1.0, 1.0, 0.627, 1.0, 1.0, 1.0, 1.0, 1.0, 0.502, 0.333, 0.333, 0.835, 0.0, 0.667, 0.667, 0.667, 1.0, 0.667, 1.0, 0.667, 0.0, 1.0, 0.749, 0.749, 1.0, 0.502, 0.0, 0.667, 0.835, 1.0, 1.0, 0.169, 0.35],
+    [0.333, 1.0, 1.0, 1.0, 1.0, 0.667, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.667, 0.333, 0.835, 0.667, 0.502, 1.0, 0.502, 0.502, 0.753, 0.749, 0.627, 0.749, 0.0, 0.667, 0.667, 1.0, 0.667, 0.0, 0.333, 0.667, 0.667, 0.667, 0.667, 0.0, 0.332],
+    [0.4, 0.933, 1.0, 1.0, 1.0, 0.702, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.753, 0.251, 1.0, 0.753, 0.251, 1.0, 0.8, 0.733, 0.6, 0.8, 0.733, 0.8, 0.0, 0.8, 0.702, 0.8, 1.0, 0.0, 0.102, 0.933, 0.8, 0.8, 0.733, 0.0, 0.338],
+    [0.4, 0.933, 1.0, 1.0, 1.0, 0.6, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.753, 0.169, 0.875, 0.627, 0.251, 0.627, 0.702, 0.667, 0.6, 0.702, 0.667, 0.8, 0.0, 0.467, 0.702, 0.702, 0.733, 0.0, 0.0, 0.667, 0.702, 0.8, 0.667, 0.0, 0.338],
+    [0.4, 0.867, 1.0, 1.0, 1.0, 0.4, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.627, 0.169, 0.753, 0.627, 0.251, 0.376, 0.702, 0.667, 0.502, 0.702, 0.6, 0.4, 0.0, 0.333, 0.502, 0.702, 0.4, 0.0, 0.0, 0.6, 0.702, 0.702, 0.667, 0.0, 0.338],
+    [0.0, 0.502, 1.0, 1.0, 1.0, 0.667, 0.502, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.502, 0.667, 1.0, 0.502, 1.0, 0.667, 0.835, 1.0, 0.333, 0.835, 0.667, 0.0, 0.251, 1.0, 1.0, 1.0, 0.0, 0.0, 0.502, 0.667, 0.667, 0.667, 0.0, 0.35],
+    [0.0, 0.502, 0.667, 1.0, 1.0, 0.667, 0.502, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.502, 0.667, 1.0, 0.333, 0.667, 0.333, 0.502, 1.0, 0.333, 0.835, 0.333, 0.0, 0.251, 0.502, 1.0, 0.753, 0.0, 0.0, 0.502, 0.667, 0.667, 0.667, 0.0, 0.35],
+])
+
 def outcome_descriptor(image, relative=None):
     a=np.asarray(image.convert("RGB"),dtype=np.float32)
     gray=a.mean(2)
@@ -3235,7 +3247,7 @@ def run_gui(cfg, store, *, preview_driver=None):
         def confirmed_map(map_id,now):
             # Only confirmed automatic OCR reaches here; manual overlay selection never does.
             if cfg.get("map_tracking_enabled",True):
-                phases.map_visit.observe("match" if phases.current()=="match" or phases.map_visit.phase=="match" else "loading",map_id,now)
+                phases.map_visit.note_map(map_id,now,confirmed=True)
             timeline.begin_from_map(map_id,now)
         overlay.on_map_detected=confirmed_map
         phases.track_maps=lambda:cfg.get("map_tracking_enabled",True)
@@ -4211,7 +4223,10 @@ def run_gui(cfg, store, *, preview_driver=None):
                 if e[0]=="capture_request":
                     capture_automatic=e[1]
                     capture_at=time.monotonic()
-                    capture_map=phases.map_visit.candidate(time.monotonic(),scoreboard=True) if cfg.get("map_tracking_enabled",True) else ""
+                    capture_map=""
+                    if cfg.get("map_tracking_enabled",True):
+                        # Snapshot verified OCR before finish_match hides/resets the overlay.
+                        capture_map=phases.map_visit.scoreboard_map(capture_at,overlay.automatic_map)
                     # Remove our own overlay before grabbing the scoreboard.
                     overlay.finish_match()
                     timers.finish_match()

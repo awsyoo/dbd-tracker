@@ -83,6 +83,37 @@ class PhaseTests(unittest.TestCase):
             self.assertEqual(probe(rect,capture,Mock(),[],ExactFeatures(),
                                    read_control=Mock(side_effect=[lines("READY"),lines("BACK")])).phase,"lobby")
 
+    def test_slow_map_ocr_survives_newer_hud_and_populates_scoreboard(self):
+        p=PhaseController(Mock(),Path("."),Mock(),lambda:False,lambda:True,lambda:[],lambda:"en",Mock())
+        p.track_maps=lambda:True
+        p.state.observe(Evidence("match"),10);p.state.observe(Evidence("match"),11)
+        p.map_visit.observe("match",None,11)
+        p.apply_evidence(4,Evidence("loading","coaltower"),12)
+        self.assertFalse(p.map_visit.map_id)
+        p.apply_evidence(6,Evidence("match","coaltower"),13)
+        self.assertEqual(p.state.current(13),"match")
+        self.assertEqual(p.map_visit.candidate(13,scoreboard=True),"coaltower")
+        p.apply_evidence(100,Evidence("results",scoreboard=True,scoreboard_controls=True),100)
+        self.assertEqual(p.map_visit.candidate(101,scoreboard=True),"coaltower")
+        # Returning to spectate is not a new match.
+        p.map_visit.observe("match",None,102)
+        self.assertEqual(p.map_visit.candidate(103,scoreboard=True),"coaltower")
+        # A confirmed next lobby must invalidate the previous map and late votes.
+        p.apply_evidence(104,Evidence("lobby"),104)
+        p.apply_evidence(105,Evidence("lobby"),105)
+        p.apply_evidence(103,Evidence("loading","coaltower",map_verified=True),106)
+        self.assertEqual(p.map_visit.candidate(106,scoreboard=True),"")
+        p.close()
+
+    def test_brief_verified_banner_survives_a_newer_hud(self):
+        p=PhaseController(Mock(),Path("."),Mock(),lambda:False,lambda:True,lambda:[],lambda:"en",Mock())
+        p.track_maps=lambda:True
+        p.state.observe(Evidence("match"),10);p.state.observe(Evidence("match"),11)
+        p.map_visit.observe("match",None,11)
+        p.apply_evidence(8,Evidence("loading","coaltower",map_verified=True),13)
+        self.assertEqual(p.map_visit.candidate(13,scoreboard=True),"coaltower")
+        p.close()
+
     def test_phase_does_not_start_capture_when_all_modules_disabled(self):
         root=Mock();find=Mock()
         p=PhaseController(root,Path("."),find,lambda:False,lambda:False,lambda:[],lambda:"en",Mock())

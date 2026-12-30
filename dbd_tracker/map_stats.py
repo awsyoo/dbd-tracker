@@ -16,26 +16,51 @@ def map_choices(language):
     return {map_label("",language):"",**{m.label(language):m.id for m in sorted(MAPS,key=lambda m:m.label(language).casefold())}}
 
 class MapVisit:
-    """Latch a verified intro for the current foreground match, never the overlay's manual map."""
+    """Latch a verified map independently of volatile HUD and phase OCR."""
     def __init__(self):self.reset()
     def reset(self):
         self.phase="unknown";self.map_id="";self.at=None;self.entered_at=None
+        self.boundary_at=-1e9;self.map_sample_at=-1e9;self.confirmed_at=-1e9;self.pending_map="";self.map_hits=0
+    def _clear_map(self,now):
+        self.map_id="";self.pending_map="";self.map_hits=0
+        self.boundary_at=now;self.map_sample_at=-1e9;self.confirmed_at=-1e9
+    def note_map(self,map_id,now,confirmed=False):
+        """Each capture votes independently; later HUD frames cannot erase a vote."""
+        if not canonical_map_id(map_id) or now<self.boundary_at or now<self.map_sample_at:return False
+        if not confirmed:
+            if now==self.map_sample_at:return False
+            self.map_hits=self.map_hits+1 if map_id==self.pending_map and now-self.map_sample_at<=20 else 1
+            self.pending_map=map_id;self.map_sample_at=now
+            if self.map_hits<2:return False
+        self.map_sample_at=now;self.pending_map=map_id;self.map_hits=max(2,self.map_hits)
+        self.map_id=map_id;self.confirmed_at=now
+        if self.phase in ("unknown","menu","lobby") or (self.phase=="results" and self.at is not None and now>self.at):
+            self.phase="loading";self.entered_at=now
+        self.at=max(now,self.at if self.at is not None else now)
+        return True
     def observe(self,phase,map_id,now):
         if phase not in ("menu","lobby","loading","match","results"):return
+        if self.at is not None and now<self.at:
+            if map_id:self.note_map(map_id,now,confirmed=True)
+            return
         if self.at is not None and now-self.at>5400:self.reset()
-        if phase in ("menu","lobby") or (phase=="loading" and self.phase in ("match","results")) or (phase=="match" and self.phase=="results"):
-            self.map_id=""
-        if phase in ("loading","match") and canonical_map_id(map_id):
-            self.map_id=map_id
+        if phase in ("menu","lobby") or (phase=="loading" and self.phase in ("match","results") and map_id!=self.map_id):
+            self._clear_map(now)
         if phase!=self.phase:self.entered_at=now
         self.phase=phase;self.at=now
+        if phase in ("loading","match") and canonical_map_id(map_id):self.note_map(map_id,now,confirmed=True)
+    def scoreboard_map(self,now,overlay_detection=None):
+        """Snapshot before overlay cleanup; only automatic detection can be supplied."""
+        if overlay_detection and self.phase not in ("menu","lobby"):
+            map_id,at=overlay_detection
+            if self.boundary_at<=at<=now and at>=self.confirmed_at:
+                self.note_map(map_id,at,confirmed=True)
+        return self.candidate(now,scoreboard=True)
     def candidate(self,now,scoreboard=False):
         if self.at is None or not self.map_id:return ""
         age=now-self.at
         if scoreboard and self.phase in ("loading","match","results") and 0<=age<=5400:return self.map_id
-        # F9 may be pressed before phase confirmation; the review remains editable.
-        if self.phase=="results" and 0<=age<=30:return self.map_id
-        if self.phase in ("loading","match") and 0<=age<=30:return self.map_id
+        if self.phase in ("loading","match","results") and 0<=age<=30:return self.map_id
         return ""
 
 @dataclass(frozen=True)

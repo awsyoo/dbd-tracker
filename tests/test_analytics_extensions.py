@@ -91,6 +91,18 @@ class MapTests(unittest.TestCase):
         state.observe(Evidence("match",A),3)
         self.assertEqual(state.map_id,A)
 
+    def test_scoreboard_uses_verified_overlay_snapshot_before_cleanup(self):
+        visit=MapVisit()
+        visit.observe("match",None,10)
+        self.assertEqual(visit.scoreboard_map(30,(A,12)),A)
+        visit.observe("results",None,31)
+        self.assertEqual(visit.scoreboard_map(32),A)
+        # Neither a stale overlay from a previous trial nor an unknown map
+        # may be substituted for the next match.
+        visit.observe("lobby",None,34);visit.observe("match",None,50)
+        self.assertEqual(visit.scoreboard_map(51,(A,12)),"")
+        self.assertEqual(visit.scoreboard_map(51,("not-a-map",50)),"")
+
     def test_two_matching_map_reads_across_phase_transition(self):
         state=PhaseState()
         state.observe(Evidence("loading",A),0)
