@@ -1,5 +1,6 @@
 """Visual evidence of five regularly spaced name/score rows, independent of OCR."""
 from collections import OrderedDict
+from concurrent.futures import Future
 from dataclasses import dataclass
 from threading import Lock
 
@@ -68,7 +69,11 @@ def _search_rows(integral):
     """Coarse, bounded search; expensive colour-grid alignment runs only on candidates."""
     latest=None;best=-1.
     h,w=integral.shape[0]-1,integral.shape[1]-1
-    if w<300:return None
+    if w<300 or integral[-1,-1]<100:return None
+    # The common calibrated reference canvas avoids a full transform search.
+    n,s,p,_=_bands(integral,np.int32(134),np.int32(149),1.)
+    if n>=4 and s>=4 and p>=3:
+        return ScoreboardEvidence(ScoreboardLayout(),int(n),int(s),int(p))
     for scale in (.65,.72,.8,.87,.94,1.,1.07,1.15,1.23,1.30):
         xs=np.arange(max(18,round(50*scale)),min(round(w*.62),w-round(312*scale)),5,dtype=np.int32)[None,:]
         ys=np.arange(70,min(300,h-round(266*scale)),3,dtype=np.int32)[:,None]
@@ -109,7 +114,7 @@ def inspect_scoreboard(image,*,source=None,layout=None):
 class ScoreboardDetector:
     """Share frame-specific visual evidence between phase and automatic capture."""
     def __init__(self):
-        self._cache=OrderedDict();self._lock=Lock();self._hits=0;self._calls=0
+        self._cache=OrderedDict();self._pending={};self._lock=Lock();self._hits=0;self._calls=0
 
     def inspect(self,image,at=None):
         stamp=getattr(at,"stamp",None)
@@ -117,13 +122,29 @@ class ScoreboardDetector:
         with self._lock:
             if key in self._cache:
                 self._hits+=1;self._cache.move_to_end(key);return self._cache[key]
-            self._calls+=1
-        result=inspect_scoreboard(image)
-        if key is not None:
-            with self._lock:
-                self._cache[key]=result;self._cache.move_to_end(key)
-                while len(self._cache)>12:self._cache.popitem(last=False)
-        return result
+            pending=self._pending.get(key) if key is not None else None
+            if pending is None:
+                pending=Future();owner=True;self._calls+=1
+                if key is not None:self._pending[key]=pending
+            else:
+                owner=False;self._hits+=1
+        if not owner:
+            try:return pending.result(timeout=.75)
+            except TimeoutError:return ScoreboardEvidence()
+        try:
+            result=inspect_scoreboard(image)
+            if key is not None:
+                with self._lock:
+                    self._cache[key]=result;self._cache.move_to_end(key)
+                    while len(self._cache)>12:self._cache.popitem(last=False)
+            pending.set_result(result)
+            return result
+        except BaseException as exc:
+            pending.set_exception(exc)
+            raise
+        finally:
+            if key is not None:
+                with self._lock:self._pending.pop(key,None)
 
     def stats(self):
         with self._lock:return {"inferences":self._calls,"hits":self._hits,"cached":len(self._cache)}

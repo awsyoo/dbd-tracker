@@ -31,7 +31,7 @@ from dbd_tracker.capture.window_manager import GameWindow, select_game_window, f
 from dbd_tracker.map_stats import canonical_map_id,map_label,map_choices
 from scripts.update_app import latest_release, validate_checkout, UpdateRateLimited
 
-VERSION = "0.14.5"
+VERSION = "0.14.6"
 FROZEN = bool(getattr(sys, "frozen", False))
 # Bundled assets are in PyInstaller's _internal directory, not beside the exe.
 ROOT = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parents[1]
@@ -1907,12 +1907,15 @@ class Reader:
             title_boxes=self._attempt(lambda:self.boxes(variant),[],"heading crop")
             contradicted=in_match_overlay_heading([(b[2],b[3]) for b in title_boxes])
             if contradicted or scoreboard_title(title_boxes):break
-        if not contradicted and not scoreboard_title(title_boxes) and not inspect_scoreboard(image,source=source,layout=layout).strong:
+        strong=False
+        if not contradicted and not scoreboard_title(title_boxes):
+            strong=inspect_scoreboard(image,source=source,layout=layout).strong
+        if not contradicted and not scoreboard_title(title_boxes) and not strong:
             cyrillic=self._attempt(self.cyrillic,None,"alternate model")
             if cyrillic is not None:
                 title_boxes=self._attempt(lambda:self.boxes(wider,cyrillic),[],"heading crop")
                 contradicted=in_match_overlay_heading([(b[2],b[3]) for b in title_boxes])
-        if contradicted or (not scoreboard_title(title_boxes) and not inspect_scoreboard(image,source=source,layout=layout).strong):
+        if contradicted or (not scoreboard_title(title_boxes) and not strong):
             raise ValueError("Не найден MATCH SCOREBOARD. Открой итоговую таблицу после завершения матча.")
         rows=[]
         for idx in range(5):

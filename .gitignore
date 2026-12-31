@@ -27,7 +27,13 @@ secrets/
 *.bmp
 *.mp4
 *.mkv
+*.avi
+*.mov
+*.flv
+*.npz
 screenshots/
+local-replay/
+.stage014-verify/
 
 # Python and build output.
 .venv/

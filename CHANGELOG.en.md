@@ -2,6 +2,13 @@
 
 Recent releases and future changes. The complete historical record is available in the [Russian changelog](CHANGELOG.md). New releases require matching version sections in both files.
 
+## 0.14.6
+
+- Local labelled image/video replay with separate tuning and validation splits, aggregate recognition accuracy, coverage, latency and confirmed-unhook metrics.
+- Simulated missing/stale live frames interrupt validation; retained result screens do not expire.
+- Concurrent scoreboard consumers share a single inference; a fast path handles blank and standard-layout frames.
+- Explicit ONNX provider benchmark with output agreement; CPU remains the default. Real recordings and local reference images are not published.
+
 ## 0.14.5
 
 - Retained ranked perk candidates and screenshot crop coordinates remove duplicate recognition in the review dialog. Similarities are not probabilities.
