@@ -2,6 +2,12 @@
 
 Recent releases and future changes. The complete historical record is available in the [Russian changelog](CHANGELOG.md). New releases require matching version sections in both files.
 
+## 0.14.5
+
+- Retained ranked perk candidates and screenshot crop coordinates remove duplicate recognition in the review dialog. Similarities are not probabilities.
+- Bounded role-specific exact-crop cache is invalidated on local learning; corrected and imported references use silhouette and contour agreement.
+- Dedicated outcome classifier accepts locally labelled icon crops. Sacrifice is distinct from death in storage but both count toward deaths. Verified examples of new classes must be supplied locally; unknown icons are not guessed.
+
 ## 0.14.4
 
 - Scoreboard recognition requires visual row structure, not the heading alone; a verified icon grid supports detection without a readable heading.

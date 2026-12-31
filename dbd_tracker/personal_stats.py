@@ -64,7 +64,7 @@ def role_stats(matches,killer):
         return RoleStats(len(matches),len(complete),0,0,0,sum(m.dead or 0 for m in complete),dist,
                          fraction(sum(scores),len(scores)),len(scores))
     results=Counter(m.my_outcome for m in matches)
-    return RoleStats(len(matches),results["escaped"]+results["dead"],results["escaped"],results["dead"],
+    return RoleStats(len(matches),results["escaped"]+results["dead"]+results["sacrificed"],results["escaped"],results["dead"]+results["sacrificed"],
                      results["left"],0,(0,)*5,fraction(sum(scores),len(scores)),len(scores))
 
 def summarize(matches):

@@ -15,7 +15,7 @@ from dbd_tracker.portrait_view import PortraitRows
 
 RELATIONS = {"ally": "Друг", "opponent": "Враг", "both": "Друг / враг", "unknown": "Не определено"}
 ROLES = {"survivor": "Выживший", "killer": "Убийца"}
-OUTCOMES = {"dead": "Погиб", "escaped": "Побег", "left": "Выход", "unknown": "Не определён", "partial": "Частичный итог"}
+OUTCOMES = {"dead": "Погиб", "sacrificed": "Пожертвован", "escaped": "Побег", "left": "Выход", "unknown": "Не определён", "partial": "Частичный итог"}
 COLORS = {"ally": theme.OK, "opponent": theme.KILLER, "both": theme.UNCERTAIN_TEXT, "unknown": theme.MUTED}
 PAGE = 100
 

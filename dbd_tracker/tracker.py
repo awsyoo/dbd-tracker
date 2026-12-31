@@ -31,7 +31,7 @@ from dbd_tracker.capture.window_manager import GameWindow, select_game_window, f
 from dbd_tracker.map_stats import canonical_map_id,map_label,map_choices
 from scripts.update_app import latest_release, validate_checkout, UpdateRateLimited
 
-VERSION = "0.14.4"
+VERSION = "0.14.5"
 FROZEN = bool(getattr(sys, "frozen", False))
 # Bundled assets are in PyInstaller's _internal directory, not beside the exe.
 ROOT = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parents[1]
@@ -403,7 +403,7 @@ BOT = re.compile(r"\bBOT\b", re.I)
 ROLES = {"survivor": "Выживший", "killer": "Убийца", "unknown": "Не определена"}
 ROLE_MATCH_TABS = {"Матчи (выживший)": "survivor", "Матчи (убийца)": "killer"}
 RELATIONS = {"ally": "Друг", "opponent": "Враг", "unknown": "Не определено"}
-OUTCOMES = {"unknown": "Не определён", "escaped": "Побег", "dead": "Погиб", "left": "Выход"}
+OUTCOMES = {"unknown": "Не определён", "escaped": "Побег", "dead": "Погиб", "sacrificed": "Пожертвован", "left": "Выход"}
 STATUS = {"player": "Игрок", "self": "Я", "anonymous": "Аноним", "bot": "Бот", "skip": "Пропустить"}
 # Canonical character identities, localized display names and known alternate
 # outfits are independent of the current interface language.
@@ -977,7 +977,7 @@ def perk_display(values):
         return [PERK_UNRECORDED]*4 + [""]
     return [PERK_UNKNOWN if v is None else PERK_EMPTY if v == "" else v for v in values] + [f"{sum(v is not None for v in values)}/4"]
 
-def perk_crops(image, slot):
+def perk_regions(image, slot):
     """Same normalized 16:9 scoreboard coordinates as the nickname OCR."""
     image = image.convert("RGB")
     if image.size != (2048, 1148):
@@ -1007,7 +1007,12 @@ def perk_crops(image, slot):
     score,dx,dy=max((quality(dx,dy),dx,dy) for dx in range(-8,9) for dy in range(-8,11))
     if score<2 or score<=base+.12:
         dx=dy=0
-    return [image.crop((x+dx-26,y+dy-26,x+dx+26,y+dy+26)) for x in xs]
+    return tuple((x+dx-26,y+dy-26,x+dx+26,y+dy+26) for x in xs)
+
+
+def perk_crops(image,slot):
+    if image.size!=(2048,1148):image=image.resize((2048,1148),Image.Resampling.LANCZOS)
+    return [image.crop(box) for box in perk_regions(image,slot)]
 
 def _glyph_feature(signal):
     """Contrast-normalized shape, preserving aspect ratio and coarse texture."""
@@ -1219,6 +1224,7 @@ class PerkReferences:
         self.builtin={}
         self.models={}
         self._model_matrix={}
+        self._suggest_cache=collections.OrderedDict()
         self.warning=""
         try:
             self.builtin=read_perk_signatures(builtin_path if builtin_path is not None else PERK_SIGNATURE_PATH if path is None else None)
@@ -1250,8 +1256,13 @@ class PerkReferences:
 
     def add(self, role, name, feature):
         name=canonical_perk(name,role)
-        if not name or feature is None:
-            return False
+        if not name or feature is None:return False
+        try:
+            feature=np.asarray(feature,dtype=np.float32)
+            norm=float(np.linalg.norm(feature))
+            if feature.shape!=(PERK_FEATURE_SIZE**2,) or not np.isfinite(feature).all() or norm<.1:return False
+            feature=feature/norm
+        except (ValueError,TypeError):return False
         vectors=self.items.setdefault((role,name),[])
         if any(float(v @ feature)>.995 for v in vectors):
             return False
@@ -1260,6 +1271,7 @@ class PerkReferences:
             vectors.pop(0)
         vectors.append(feature)
         self._matrix.clear()
+        self._suggest_cache.clear()
         return True
 
     def save(self):
@@ -1309,7 +1321,23 @@ class PerkReferences:
         scores=np.cos(np.pi*distances/PERK_MODEL_BITS)
         return sorted(zip(names,map(float,scores)),key=lambda p:(-p[1],p[0]))
 
-    def suggest(self, image, role):
+    def suggest(self,image,role):
+        from dbd_tracker.recognition.references import crop_key
+        key=crop_key(image,role)
+        cache=getattr(self,"_suggest_cache",None)
+        if cache is None:return self._suggest(image,role)
+        if key is not None and key in cache:
+            cache.move_to_end(key)
+            accepted,ranked=cache[key]
+            return accepted,list(ranked)
+        accepted,ranked=self._suggest(image,role)
+        if key is not None:
+            cache[key]=(accepted,tuple(ranked))
+            cache.move_to_end(key)
+            while len(cache)>128:cache.popitem(last=False)
+        return accepted,ranked
+
+    def _suggest(self, image, role):
         accepted,ranked=self._suggest_once(image,role)
         if accepted or not ranked or image.width<48 or image.height<48:
             return accepted,ranked
@@ -1336,7 +1364,13 @@ class PerkReferences:
         return accepted,sorted(best.items(),key=lambda p:(p[0]!=accepted,-p[1],p[0]))
 
     def _suggest_once(self, image, role):
+        from dbd_tracker.recognition.references import local_consensus
         feature=scoreboard_feature(image)
+        local,local_rank=local_consensus(feature,
+            ((name,v) for (r,name),vs in self.items.items() if r==role for v in vs),
+            perk_detail_feature,unified_perk_name)
+        if local:
+            return local,local_rank
         ranked=self.rank(feature,role)
         if {("shape",role),("frame",role)} <= self._model_modes:
             shape=self.model_rank(feature,role,"shape")
@@ -1472,6 +1506,8 @@ class Row:
     notes: str = ""
     outcome: str = "unknown"
     perks: tuple = (None,None,None,None)
+    perk_candidates: tuple = ()  # ephemeral, ranked similarities (not probabilities)
+    perk_boxes: tuple = ()  # crop coordinates in retained review image
 
 def demo_match(my_nick):
     """Fresh synthetic scoreboard rows; never read a game or user history."""
@@ -1693,45 +1729,15 @@ ICON_REFERENCES["dead"].extend([
     [0.0, 0.502, 0.667, 1.0, 1.0, 0.667, 0.502, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.502, 0.667, 1.0, 0.333, 0.667, 0.333, 0.502, 1.0, 0.333, 0.835, 0.333, 0.0, 0.251, 0.502, 1.0, 0.753, 0.0, 0.0, 0.502, 0.667, 0.667, 0.667, 0.0, 0.35],
 ])
 
-def outcome_descriptor(image, relative=None):
-    a=np.asarray(image.convert("RGB"),dtype=np.float32)
-    gray=a.mean(2)
-    if relative is None:
-        mask=(gray>=145)&((a.max(2)-a.min(2))<75)
-    else:
-        # Local contrast rather than a fixed white level, for dimmed rows.
-        baseline,peak=np.percentile(gray,(50,97))
-        if peak-baseline<12:return None
-        neutral=(a.max(2)-a.min(2))<max(15,(peak-baseline)*.65)
-        mask=(gray>=baseline+relative*(peak-baseline))&neutral
-        if not .025<=mask.mean()<=.40:return None
-    ys,xs=np.where(mask)
-    if len(xs)<35: return None
-    x0,x1=int(np.percentile(xs,2)),int(np.percentile(xs,98))+1
-    y0,y1=int(np.percentile(ys,2)),int(np.percentile(ys,98))+1
-    if x1-x0<8 or y1-y0<12: return None
-    img=Image.fromarray((mask[y0:y1,x0:x1]*255).astype("uint8"))
-    small=np.asarray(img.resize((6,6),Image.Resampling.BOX),dtype=float)/255
-    return np.r_[small.flatten(),(x1-x0)/(y1-y0)*.7]
+def outcome_descriptor(image,relative=None):
+    from dbd_tracker.recognition.detectors.outcomes import descriptor
+    return descriptor(image,relative)
+
 
 def detect_outcome(icon):
-    def classify_feature(f,limit,margin):
-        if f is None:return "unknown"
-        scores=sorted((min(float(np.linalg.norm(f-np.asarray(v))) for v in refs),name)
-                       for name,refs in ICON_REFERENCES.items())
-        return scores[0][1] if scores[0][0]<=limit and scores[1][0]-scores[0][0]>=margin else "unknown"
-    result=classify_feature(outcome_descriptor(icon),1.10,.35)
-    if result!="unknown":return result
-    # Dimmed rows need two agreeing contrast masks, not relaxed distances.
-    votes=[classify_feature(outcome_descriptor(icon,t),1.10,.35) for t in (.50,.60)]
-    if votes[0]==votes[1]:return votes[0]
-    # Low-resolution scaling thickens pale strokes. If the wider mask
-    # failed but the narrower mask matched, confirm with a still tighter
-    # mask. Do not override two contradictory recognized outcomes.
-    if votes[0]=="unknown" and votes[1]!="unknown":
-        tighter=classify_feature(outcome_descriptor(icon,.65),1.10,.35)
-        if tighter==votes[1]:return tighter
-    return "unknown"
+    from dbd_tracker.recognition.detectors.outcomes import OutcomeClassifier
+    return OutcomeClassifier(ICON_REFERENCES,APP_HOME/"outcome-references.json").detect(icon,features=outcome_descriptor)
+
 
 def scoreboard_title(boxes):
     title=char_key(" ".join(b[2] for b in boxes))
@@ -1943,9 +1949,12 @@ class Reader:
                 reasons.append("проверь очки")
             outcome=self._attempt(lambda:detect_outcome(normalized_image.crop((220,y-20,260,y+23))),"unknown","outcome crop") if role=="survivor" else "unknown"
             if role=="survivor" and outcome=="unknown": reasons.append("проверь исход")
-            crops=self._attempt(lambda:perk_crops(normalized_image,idx+1),[],"perk regions")
-            perks=tuple(self._attempt(lambda c=c:None if non_perk_shape(c) else self.references.suggest(c,role)[0],None,"perk crop") for c in crops)
-            rows.append(Row(idx+1,name,nick,role,score,status,conf,bool(reasons),"; ".join(reasons),outcome,normalize_perks(perks,role)))
+            boxes=self._attempt(lambda:perk_regions(normalized_image,idx+1),(),"perk regions")
+            crops=[normalized_image.crop(box) for box in boxes]
+            matches=[self._attempt(lambda c=c:(None,[]) if non_perk_shape(c) else self.references.suggest(c,role),(None,[]),"perk crop") for c in crops]
+            perks=tuple(value for value,_ in matches)
+            ranked=tuple(tuple(candidates[:6]) for _,candidates in matches)
+            rows.append(Row(idx+1,name,nick,role,score,status,conf,bool(reasons),"; ".join(reasons),outcome,normalize_perks(perks,role),ranked,boxes))
         if sum(r.status=="self" for r in rows)!=1:
             # The match needs one manual correction, but don't flag every row.
             target=next((r for r in rows if r.status=="self"), rows[0])
@@ -2076,10 +2085,10 @@ def build_dashboard(matches, now=None, language="en"):
         return now-days*86400<=safe_date_order(m.date)<=now
     surv=[m for m in matches if m.role=="survivor"]
     kill=[m for m in matches if m.role=="killer"]
-    surv_valid=[m for m in surv if m.my_outcome in ("escaped","dead")]
+    surv_valid=[m for m in surv if m.my_outcome in ("escaped","dead","sacrificed")]
     kill_valid=[m for m in kill if m.complete]
     se=sum(m.my_outcome=="escaped" for m in surv_valid)
-    dead=sum(m.my_outcome=="dead" for m in surv_valid)
+    dead=sum(m.my_outcome in ("dead","sacrificed") for m in surv_valid)
     kills=sum(m.dead or 0 for m in kill_valid)
     distribution=[sum(m.dead==k for m in kill_valid) for k in range(5)]
     total=len(matches)
@@ -2109,7 +2118,7 @@ def build_dashboard(matches, now=None, language="en"):
         for m in group: result[canonical_character(m.character) or "Не определён"].append(m)
         out=[]
         for char,ms in sorted(result.items(),key=lambda p:(-len(p[1]),p[0].casefold())):
-            valid=[m for m in ms if m.complete] if killer else [m for m in ms if m.my_outcome in ("escaped","dead")]
+            valid=[m for m in ms if m.complete] if killer else [m for m in ms if m.my_outcome in ("escaped","dead","sacrificed")]
             outcomes=sum((m.dead or 0) if killer else (m.my_outcome=="escaped") for m in valid)
             out.append([character_display_name(char,language),len(ms),ratio(len(ms),len(group)),average([m.dead for m in valid]) if killer else outcomes,ratio(outcomes,len(valid)*(4 if killer else 1)),len(valid)])
         return out
@@ -2171,8 +2180,8 @@ def fill_legacy_participants(match, entries):
     # recorded totals and all other known survivor results uniquely imply it.
     implied="unknown"
     valid=("dead","escaped","left")
-    known_results=[e.outcome for e in entries if e.role=="survivor"]
-    if match.role=="survivor":known_results.append(match.my_outcome)
+    known_results=["dead" if e.outcome=="sacrificed" else e.outcome for e in entries if e.role=="survivor"]
+    if match.role=="survivor":known_results.append("dead" if match.my_outcome=="sacrificed" else match.my_outcome)
     totals={"dead":match.dead,"escaped":match.escaped,"left":match.left}
     if (missing["survivor"] and match.known==4
             and all(v is not None and v>=0 for v in totals.values())
@@ -2210,9 +2219,9 @@ MATCH_COLUMNS="id,played_at,my_role,my_character,my_score,my_outcome,dead_count,
 
 def match_result(rows, own):
     counts=collections.Counter(r.outcome for r in rows if r.role=="survivor")
-    known=sum(counts[k] for k in ("dead","escaped","left"))
+    known=sum(counts[k] for k in ("dead","sacrificed","escaped","left"))
     return (own.outcome if own.role=="survivor" else "unknown",
-            counts["dead"] if known else None,counts["escaped"] if known else None,
+            counts["dead"]+counts["sacrificed"] if known else None,counts["escaped"] if known else None,
             counts["left"] if known else None,known)
 
 def match_values(rows,own,result):
@@ -2489,7 +2498,7 @@ class Store:
             killer_result=(m.dead or 0)/4 if m.complete else None
             def outcome(role,value):
                 if role=="survivor":
-                    return 1.0 if value=="escaped" else 0.0 if value=="dead" else None
+                    return 1.0 if value=="escaped" else 0.0 if value in ("dead","sacrificed") else None
                 return killer_result if role=="killer" else None
             def outcome_label(role,value):
                 return ("partial" if m.known and not m.complete else "unknown") if role=="killer" else value
@@ -2608,12 +2617,12 @@ class Store:
             nickname_coverage=f"{named}/4" if m.role in ("survivor","killer") and len(entries)==4 else ""
             own_perks=decode_perks(m.my_perks_json,m.role)
             killer_result=(m.dead/4 if m.complete else None)
-            own_result=(1 if m.my_outcome=="escaped" else 0 if m.my_outcome=="dead" else None) if m.role=="survivor" else killer_result
+            own_result=(1 if m.my_outcome=="escaped" else 0 if m.my_outcome in ("dead","sacrificed") else None) if m.role=="survivor" else killer_result
             perk_observations.append((m.role,"self",own_perks,m.date,own_result))
             match_rows.append([m.id,local_datetime(m.date),ROLES.get(m.role,"Не определена"),character_display_name(m.character,language),m.score if m.score>=0 else "",outcome,m.dead if m.known else "",m.escaped if m.known else "",f"{m.known}/4" if m.known else "",nickname_coverage,*perk_display(own_perks)])
             for e in entries:
                 perks=decode_perks(e.perks_json,e.role)
-                result=(1 if e.outcome=="escaped" else 0 if e.outcome=="dead" else None) if e.role=="survivor" else killer_result
+                result=(1 if e.outcome=="escaped" else 0 if e.outcome in ("dead","sacrificed") else None) if e.role=="survivor" else killer_result
                 perk_observations.append((e.role,e.relation,perks,e.date,result))
                 encounter_rows.append([local_datetime(e.date),e.display_nick,character_display_name(e.character,language),ROLES.get(e.role,"Не определена"),RELATIONS.get(e.relation,"Не определено"),ROLES.get(e.my_role,"Не определена"),character_display_name(e.my_character,language),e.score if e.score>=0 else "",e.match_id,OUTCOMES.get(e.outcome,"Не определён") if e.role=="survivor" else "",*perk_display(perks)])
         match_header=["Матч","Дата","Моя роль","Мой персонаж","Мои очки","Мой итог","Погибло","Сбежало","Исходы выживших","Ники других игроков","Мой перк 1","Мой перк 2","Мой перк 3","Мой перк 4","Перки прочитаны"]
@@ -3903,7 +3912,7 @@ def run_gui(cfg, store, *, preview_driver=None):
             refresh_rows.append(refresh)
             perk_line=ttk.Frame(grid)
             perk_line.grid(row=3*i+2,column=0,columnspan=7,sticky="ew",padx=4,pady=(3,6))
-            crop_list=[None]*4 if text_only else perk_crops(im,r.slot)
+            crop_list=[None]*4 if text_only else ([im.crop(box) for box in r.perk_boxes] if len(r.perk_boxes)==4 else perk_crops(im,r.slot))
             variables=[]; refresh_perks=[]
             for j,crop in enumerate(crop_list):
                 perk_line.columnconfigure(j,weight=1,uniform="perk")
@@ -3917,7 +3926,7 @@ def run_gui(cfg, store, *, preview_driver=None):
                 else:
                     icon=ImageTk.PhotoImage(crop.resize((48,48),Image.Resampling.LANCZOS),master=win);photos.append(icon)
                     ttk.Label(cell,image=icon).pack(side="left",padx=(0,3))
-                    accepted,ranked=refs.suggest(crop,r.role)
+                    ranked=r.perk_candidates[j] if len(r.perk_candidates)==4 else refs.suggest(crop,r.role)[1]
                 value=r.perks[j]
                 var=tk.StringVar(master=win,value=L(PERK_UNKNOWN) if value is None else L(PERK_EMPTY) if value=="" else perk_display_name(value,language_of(cfg)))
                 if text_only:
@@ -3926,6 +3935,13 @@ def run_gui(cfg, store, *, preview_driver=None):
                 choices=list(dict.fromkeys(preferred+[L(PERK_UNKNOWN),L(PERK_EMPTY)]+sorted({perk_display_name(unified_perk_name(p),language_of(cfg)) for p in PERK_NAMES.get(r.role,[])},key=str.casefold)))
                 field,entry=make_perk_picker(cell,var,choices,13 if compact else 19,tk,ttk,L("Нет совпадений"),r.role)
                 field.pack(side="left",fill="x",expand=True)
+                if ranked and value is None:
+                    # Similarities are not calibrated probabilities.
+                    detail="\n".join(f"{perk_display_name(name,lang)}: {score:.2f}" for name,score in ranked[:3])
+                    from dbd_tracker.recognition.references import show_candidates
+                    label=ttk.Label(cell,text="⋯")
+                    label.pack(side="left",padx=2)
+                    label.bind("<Button-1>",lambda event,d=detail:show_candidates(win,d,lang))
                 flag=tk.Label(cell,text="?" if value is None else "✓",font=("Segoe UI",10,"bold"),
                               fg=theme.MISSING_TEXT if value is None else theme.OK,bg=theme.BG)
                 flag.pack(side="left",padx=3)
@@ -4513,8 +4529,14 @@ def main():
     p.add_argument("--sync",action="store_true",help="Export and synchronize the local database")
     p.add_argument("--version",action="version",version=VERSION)
     p.add_argument("--import-perks",type=Path,help="Import local perk reference PNGs/ZIP without changing the game")
+    p.add_argument("--import-outcomes",type=Path,help="Import labelled local outcome icon crops")
     p.add_argument("--self-test",action="store_true",help="Initialize the OCR engine without using game data")
     args=p.parse_args()
+    if args.import_outcomes:
+        from dbd_tracker.recognition.detectors.outcomes import OutcomeClassifier
+        added=OutcomeClassifier(ICON_REFERENCES,APP_HOME/"outcome-references.json").import_directory(args.import_outcomes)
+        print(f"Added outcome references: {added}")
+        return
     if args.import_perks:
         refs=PerkReferences();added,unmapped=refs.import_pack(args.import_perks)
         print(f"Эталонов: {refs.count()}; добавлено вариантов: {added}; не сопоставлено файлов: {unmapped}")

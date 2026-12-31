@@ -11,7 +11,7 @@ from dbd_tracker.portrait_view import PortraitRows,PortraitLabel
 PAGE = 100
 ROLES = {"survivor":"Выживший","killer":"Убийца"}
 RELATIONS = {"self":"Я","ally":"Друг","opponent":"Враг","unknown":"Не определено"}
-OUTCOMES = {"escaped":"Побег","dead":"Погиб","left":"Выход","unknown":"Не определён"}
+OUTCOMES = {"escaped":"Побег","dead":"Погиб","sacrificed":"Пожертвован","left":"Выход","unknown":"Не определён"}
 
 
 def open_characters(parent, fetch, catalog, language, display_character, search_character,
@@ -256,7 +256,7 @@ def open_characters(parent, fetch, catalog, language, display_character, search_
             matches=p.matches,picks=p.picks,known=p.known,score=number(p.average_score))+
             f"  |  {outcome_label}: {pct(p.result_rate)}")
         extra=(L("Побеги: {escaped} · Смерти: {dead} · Выходы: {left}").format(escaped=sum(e.outcome=="escaped" for e in p.entries),
-               dead=sum(e.outcome=="dead" for e in p.entries),left=sum(e.outcome=="left" for e in p.entries)) if selected("role")=="survivor"
+               dead=sum(e.outcome in ("dead","sacrificed") for e in p.entries),left=sum(e.outcome=="left" for e in p.entries)) if selected("role")=="survivor"
                else L("Среднее убийств: {average}").format(average=f"{p.result_rate*4:.2f}".replace(".","," if language=="ru" else ".") if p.result_rate is not None else "—"))
         pnote.set(extra+"  |  "+L("Полностью прочитано билдов: {complete}/{total}").format(complete=state["builds"].complete,total=p.picks))
         render_profile_table()

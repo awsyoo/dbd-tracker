@@ -251,7 +251,7 @@ EN = {
     "Синхронизация не удалась. Данные в SQLite сохранены; повтори позже. ": "Sync failed. Data is saved locally in SQLite; try again later. ",
     "Проверь: ": "Check: ",
     "Игрок": "Player", "Я": "Me", "Аноним": "Anonymous", "Бот": "Bot", "Пропустить": "Skip",
-    "Не определён": "Unknown", "Побег": "Escaped", "Погиб": "Died", "Выход": "Disconnected",
+    "Не определён": "Unknown", "Побег": "Escaped", "Погиб": "Died", "Пожертвован": "Sacrificed", "Выход": "Disconnected",
     "Не распознан": "Unrecognized", "Нет перка": "No perk", "Не записан": "Not recorded",
     "Google Sheets не подключён; CSV сохранены локально.": "Google Sheets is not connected; CSV saved locally.",
     "Локальная база пуста. Google Таблица не изменена.": "Local history is empty. Google Sheets was not changed.",

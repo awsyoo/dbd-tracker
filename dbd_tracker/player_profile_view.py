@@ -72,7 +72,7 @@ def loadouts_tab(frame, player, matches, decode, character, perk_name, language,
         totals=data["complete_builds"] if kind=="builds" else data["known_perks"] if kind=="perks" else data["role_counts"]
         summary.set(L("Матчей с полным билдом: ","Complete builds: ")+str(sum(n for r,n in data["complete_builds"].items() if role=="all" or r==role))+
                     "   ·   "+L("Матчей с данными о перках: ","Matches with perk data: ")+str(sum(n for r,n in data["known_perks"].items() if role=="all" or r==role)))
-        outcomes={"dead":L("Погиб","Died"),"escaped":L("Побег","Escaped"),"left":L("Выход","Left"),"partial":L("Частичный итог","Partial result"),"unknown":L("Неизвестно","Unknown")}
+        outcomes={"dead":L("Погиб","Died"),"sacrificed":L("Пожертвован","Sacrificed"),"escaped":L("Побег","Escaped"),"left":L("Выход","Left"),"partial":L("Частичный итог","Partial result"),"unknown":L("Неизвестно","Unknown")}
         rows=[(key,count) for key,count in sorted(data[kind].items(),key=lambda x:(-x[1],str(x[0]))) if role=="all" or role==key[0]]
         pages=max(1,(len(rows)+99)//100);page=max(0,min(page,pages-1))
         page_label.set(L("Страница","Page")+f" {page+1}/{pages}")

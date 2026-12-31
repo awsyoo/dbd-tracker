@@ -23,7 +23,7 @@ def session_streaks(matches):
             continue
         v=values[m.role]
         if m.role=="survivor":
-            positive=m.my_outcome=="escaped";negative=m.my_outcome=="dead"
+            positive=m.my_outcome=="escaped";negative=m.my_outcome in ("dead","sacrificed")
         else:
             positive=3<=(m.dead or 0)<=4 and m.known>=3
             negative=m.complete and (m.dead or 0)<=2

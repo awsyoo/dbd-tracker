@@ -44,7 +44,7 @@ def _local(value):
 def _outcome(m,L):
     if m.role=="killer":
         return f"{m.dead}K" if m.complete else L("Частичный итог","Partial outcome") if m.known else L("Неизвестно","Unknown")
-    return {"escaped":L("Побег","Escaped"),"dead":L("Погиб","Died"),"left":L("Выход","Disconnected")}.get(m.my_outcome,L("Неизвестно","Unknown"))
+    return {"escaped":L("Побег","Escaped"),"dead":L("Погиб","Died"),"sacrificed":L("Пожертвован","Sacrificed"),"left":L("Выход","Disconnected")}.get(m.my_outcome,L("Неизвестно","Unknown"))
 
 def _match_table(parent,L,display,open_match,portraits=None):
     ttk.Label(parent,text=L("Матчи выбранной записи","Matches in selected entry"),style="Section.TLabel").pack(anchor="w",pady=(12,4))

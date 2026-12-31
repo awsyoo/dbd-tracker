@@ -106,7 +106,7 @@ def filter_players(players, query="", relation="", repeats=False, sort="matches"
 
 def encounter_outcome(e, match):
     if e.role=="survivor":
-        return e.outcome if e.outcome in ("dead","escaped","left") else "unknown"
+        return e.outcome if e.outcome in ("dead","sacrificed","escaped","left") else "unknown"
     if e.role=="killer" and match:
         if match.complete:return f"{match.dead}K"
         if match.known:return "partial"

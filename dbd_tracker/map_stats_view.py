@@ -75,7 +75,7 @@ def open_maps(parent,fetch,language,character_label,open_match):
         match_tree.delete(*match_tree.get_children());sel=rows_tree.selection()
         if not sel:return
         for m in state["rows"][int(sel[0])].matches:
-            outcome=(L("Побег","Escaped") if m.my_outcome=="escaped" else L("Погиб","Died") if m.my_outcome=="dead" else L("Не определён","Unknown")) if m.role=="survivor" else f"{m.dead}K" if m.complete else L("Неполный итог","Partial outcome")
+            outcome=(L("Побег","Escaped") if m.my_outcome=="escaped" else L("Пожертвован","Sacrificed") if m.my_outcome=="sacrificed" else L("Погиб","Died") if m.my_outcome=="dead" else L("Не определён","Unknown")) if m.role=="survivor" else f"{m.dead}K" if m.complete else L("Неполный итог","Partial outcome")
             try:
                 from datetime import datetime
                 date=datetime.fromisoformat(m.date).astimezone().strftime("%d.%m.%Y %H:%M")
