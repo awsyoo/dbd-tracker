@@ -2,6 +2,11 @@
 from __future__ import annotations
 
 EN = {
+    "CSV обновлён.": "CSV updated.",
+    "Синхронизация поставлена в очередь.": "Synchronization queued.",
+    "Проверка доступна в очереди после закрытия текущего окна.": "Review is available in the queue after closing the current window.",
+    "Закрой и снова запусти приложение для восстановления базы.": "Close and restart the application to restore the database.",
+    "Не удалось записать автозахват. Проверь свободное место и доступ к базе.": "Automatic capture could not be saved. Check free disk space and database access.",
     "Очередь матчей": "Match queue",
     "Хранилище": "Storage",
     "Проверка закрыта. Черновик сохранён в очереди.": "Review closed. Draft retained in match queue.",

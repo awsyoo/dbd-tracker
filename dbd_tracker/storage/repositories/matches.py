@@ -84,7 +84,7 @@ class Store:
         db.executemany(ENCOUNTER_INSERT,[encounter_values(mid,r,own) for r in rows if r.status!="self"])
         self._prune_player_metadata(db)
 
-    def _upsert(self,db,rows,my_nick,timeline_id,played_at,map_id,match_id,review_base=None,map_manual=False):
+    def _upsert(self,db,rows,my_nick,timeline_id,played_at,map_id,match_id,review_base=None,map_manual=False,review_map=""):
         from uuid import UUID,uuid4
         rows,own=normalize_submission(sorted(rows,key=lambda r:r.slot),my_nick)
         result_data=match_result(rows,own)
@@ -107,7 +107,7 @@ class Store:
             if canonical_map_id(map_id):field_sources.set_priority(db,mid,"map_id",field_sources.CONFIRMED)
             if review_base is not None:
                 base,_=normalize_submission(sorted(review_base,key=lambda r:r.slot),my_nick)
-                self._record_changes(db,mid,base,rows,"",canonical_map_id(map_id),map_manual)
+                self._record_changes(db,mid,base,rows,canonical_map_id(review_map),canonical_map_id(map_id),map_manual)
             added=True
         else:
             mid,legacy_edited=found
@@ -130,11 +130,17 @@ class Store:
                     explicit=field in baseline and baseline[field]!=value
                     if explicit:
                         field_sources.manual(db,mid,key,previous[field],value,force=True)
-                    elif legacy_locked or field_sources.protected(db,mid,key) or previous[field]!=(None if field.startswith("perk:") else unknown[field]):
+                    elif legacy_locked or field_sources.protected(db,mid,key):
+                        continue
+                    elif previous[field]!=(None if field.startswith("perk:") else unknown[field]) and not (
+                        field=="status" and value=="self" and old.role=="unknown" and saved.status=="player"
+                        and text_key(saved.nickname)==text_key(my_nick)):
                         continue
                     elif value==(None if field.startswith("perk:") else unknown[field]):
                         continue
                     if field=="nickname" and saved.status in ("anonymous","bot") and not explicit:continue
+                    if field.startswith("perk:") and value and not explicit and value in current.perks:
+                        continue
                     current=self._change_row(current,field,value)
                     if not explicit:field_sources.set_priority(db,mid,key,field_sources.CONFIRMED)
                 # Retain actual nickname on the self seat for normalization.
@@ -170,19 +176,22 @@ class Store:
                 except ValueError:pass
             return self._upsert(db,rows,my_nick,timeline_id,played_at,map_id,match_id)[1]
 
-    def save_capture(self,job_id,rows,my_nick,*,map_id=None,manual=False,map_manual=False,google=False,learning=()):
+    def save_capture(self,job_id,rows,my_nick,*,map_id=None,manual=False,map_manual=False,google=False,learning=(),expected=None):
         """Atomically commit history, result linkage, job completion and export intent."""
         from dbd_tracker.storage.recognition_queue import now
         with storage_write(self.path) as db:
             info=db.execute("""SELECT c.match_uuid,c.session_id,c.captured_at,c.map_id,j.status,j.association_verified,r.rows_json
                 FROM match_captures c JOIN recognition_jobs j ON j.id=c.id
                 JOIN recognition_results r ON r.job_id=c.id WHERE c.id=?""",(job_id,)).fetchone()
-            if not info or info[4]!="review":raise ValueError("Capture is not awaiting commit")
+            if not info or (info[4]!="review" and (manual or info[4]!="processing")):
+                raise ValueError("Capture is not awaiting commit")
             identity,session,played_at,detected,status,verified,baseline=info
+            if expected is not None and expected!=(identity,baseline):
+                raise ValueError("Capture changed while review was open; reopen the result")
             if not manual and not verified:raise ValueError("Ambiguous capture requires review")
             base=[Row(**r) for r in json.loads(baseline)] if manual else None
             if not map_manual:map_id=detected or map_id
-            mid,added=self._upsert(db,rows,my_nick,session,played_at,map_id,identity,base,map_manual)
+            mid,added=self._upsert(db,rows,my_nick,session,played_at,map_id,identity,base,map_manual,detected)
             db.execute("UPDATE match_captures SET match_id=? WHERE id=?",(mid,job_id))
             db.execute("UPDATE recognition_jobs SET status='saved',updated_at=?,error=NULL WHERE id=?",(now(),job_id))
             if google:enqueue_export(db,"google")
@@ -388,13 +397,30 @@ class Store:
         with storage_read(self.path) as db:
             return self._load_match(db, match_id, my_nick)
 
-    def edit_match(self, match_id, rows, my_nick, *, map_id=None):
+    def edit_match(self, match_id, rows, my_nick, *, map_id=None, baseline=None):
         if sorted(r.slot for r in rows)!=[1,2,3,4,5] or any(r.role!=("killer" if r.slot==5 else "survivor") for r in rows):
             raise ValueError("Ожидается пять участников матча.")
         if sum(r.status=="self" for r in rows)>1:raise ValueError("Выбери только одну собственную строку.")
         rows,own=normalize_submission(sorted(rows,key=lambda r:r.slot),"")
         with storage_write(self.path) as db:
             old,old_rows=self._load_match(db,match_id,my_nick)
+            if baseline is not None:
+                # A review may be open while OCR adds knowledge. Only fields
+                # explicitly changed relative to the displayed snapshot count.
+                original={r.slot:r for r in normalize_submission(baseline,"")[0]}
+                if set(original)!={1,2,3,4,5}:raise ValueError("Invalid history snapshot")
+                submitted={r.slot:r for r in rows}
+                merged=[]
+                for saved in old_rows:
+                    before=self._row_fields(original[saved.slot])
+                    after=self._row_fields(submitted[saved.slot])
+                    current=saved
+                    for field,value in after.items():
+                        if before[field]!=value:
+                            current=self._change_row(current,field,value)
+                    if current.status=="self":current=replace(current,nickname=my_nick)
+                    merged.append(current)
+                rows,own=normalize_submission(merged,"")
             result=match_result(rows,own)
             if old.role==own.role and all(a.outcome==b.outcome for a,b in zip(old_rows,rows)):
                 result=(result[0],old.dead,old.escaped,old.left,old.known)

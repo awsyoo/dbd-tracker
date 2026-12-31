@@ -104,15 +104,16 @@ class RecognitionQueue:
             raise ValueError("Capture is missing or damaged")
         return row[0]
 
-    def record_result(self, job_id, rows_json, layout_verified, preview=None):
-        # A recognized result remains reviewable if commit or the process fails.
+    def record_result(self, job_id, rows_json, layout_verified, preview=None, *, auto_commit=False):
+        # Auto-ready jobs stay processing until the repository commits them.
+        # Recovery requeues them after a crash; review-only jobs stay in review.
         with write(self.path) as db:
             if db.execute("SELECT status FROM recognition_jobs WHERE id=?",(job_id,)).fetchone()!=("processing",):
                 raise ValueError("Recognition job is no longer processing")
             db.execute("""INSERT INTO recognition_results VALUES(?,?,?,?,?) ON CONFLICT(job_id) DO UPDATE SET
                 rows_json=excluded.rows_json,layout_verified=excluded.layout_verified,preview=excluded.preview,created_at=excluded.created_at""",
                 (job_id,rows_json,int(layout_verified),preview,now()))
-            db.execute("UPDATE recognition_jobs SET status='review',updated_at=?,error=NULL WHERE id=?",(now(),job_id))
+            db.execute("UPDATE recognition_jobs SET status=?,updated_at=?,error=NULL WHERE id=?",("processing" if auto_commit else "review",now(),job_id))
 
     def result(self, job_id):
         with read(self.path) as db:

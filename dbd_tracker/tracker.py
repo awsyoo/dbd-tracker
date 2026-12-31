@@ -3273,23 +3273,26 @@ def run_gui(cfg, store, *, preview_driver=None):
         finally:
             if not downloading:busy.clear()
         return False
-    def save_worker(job_id,rows,learning=(),map_id=None,map_manual=False,foreground=False,manual=False):
+    def save_worker(job_id,rows,learning=(),map_id=None,map_manual=False,foreground=False,manual=False,expected=None):
         try:
             mid,added=store.save_capture(job_id,rows,cfg["my_nickname"],map_id=map_id,manual=manual,map_manual=map_manual,
-                                      google=cfg.get("auto_sync_google",False),learning=learning)
+                                      google=cfg.get("auto_sync_google",False),learning=learning,expected=expected)
             job=jobs.get(job_id)
             events.put(("queue_saved",job_id,job.session_id,mid,added,foreground))
             try:store.remember_twitch(streamers.recent_candidates())
             except (sqlite3.Error,ValueError):pass
         except Exception as exc:
             # The capture and recognized draft remain available on a save failure.
+            if not manual:
+                try:jobs.fail(job_id,str(exc))
+                except sqlite3.Error:runtime_log.exception("Could not persist save failure")
             events.put(("queue_save_failed",job_id,str(exc)[:200],foreground))
-    def start_save(rows,learning=(),timeline_id=None,map_id="",match_id="",job_id=None,map_manual=False):
+    def start_save(rows,learning=(),timeline_id=None,map_id="",match_id="",job_id=None,map_manual=False,expected=None):
         if not job_id:raise ValueError("A retained capture is required")
         state_engine.update_session(match_id,save=SaveStatus.SAVING)
         status.set(L("Сохранение..."))
-        threading.Thread(target=save_worker,args=(job_id,rows,learning,map_id,map_manual,True,True),daemon=True,name="dbd-review-save").start()
-    def review(image, rows, *, demo=False, history=None, timeline_id=None,map_id="",capture_time=None,match_id="",job_id=None):
+        threading.Thread(target=save_worker,args=(job_id,rows,learning,map_id,map_manual,True,True,expected),daemon=True,name="dbd-review-save").start()
+    def review(image, rows, *, demo=False, history=None, timeline_id=None,map_id="",capture_time=None,match_id="",job_id=None,expected=None):
         editing_history=history is not None
         text_only=image is None
         review_nick="" if editing_history else cfg["my_nickname"]
@@ -3554,7 +3557,7 @@ def run_gui(cfg, store, *, preview_driver=None):
             # ambiguous own row do not prevent saving valid encounters.
             if editing_history:
                 try:
-                    store.edit_match(history["id"],out,cfg["my_nickname"],map_id=map_options.get(map_var.get(),"") if map_edited else None)
+                    store.edit_match(history["id"],out,cfg["my_nickname"],map_id=map_options.get(map_var.get(),"") if map_edited else None,baseline=rows)
                 except (ValueError,sqlite3.Error) as exc:
                     notify("history_error")
                     messagebox.showerror("DBD Tracker",L(str(exc)),parent=win)
@@ -3565,7 +3568,7 @@ def run_gui(cfg, store, *, preview_driver=None):
             fill_late_map()
             selected_map=map_options.get(map_var.get(),"")
             win.destroy()
-            dispatch_review(out,learning,cfg["my_nickname"],demo,lambda rows,learning:start_save(rows,learning,timeline_id,selected_map,match_id,job_id,map_edited),
+            dispatch_review(out,learning,cfg["my_nickname"],demo,lambda rows,learning:start_save(rows,learning,timeline_id,selected_map,match_id,job_id,map_edited,expected),
                             lambda:finish(L("Тест завершён. Данные не сохранены.")))
             return "break"
         ttk.Button(foot,text=L("Пробное сохранение (Ctrl+Enter)" if demo else "Сохранить (Ctrl+Enter)"),command=commit,style="Accent.TButton").pack(side="right")
@@ -3768,7 +3771,7 @@ def run_gui(cfg, store, *, preview_driver=None):
         try:
             rows=[Row(**r) for r in json.loads(result[0])]
             image=decode_image(result[2]) if result[2] else None
-            review(image,rows,timeline_id=job.session_id,map_id=job.map_id or "",match_id=job.session_id or "",job_id=job_id)
+            review(image,rows,timeline_id=job.session_id,map_id=job.map_id or "",match_id=job.session_id or "",job_id=job_id,expected=(job.match_uuid,result[0]))
         except Exception as exc:
             busy.clear();messagebox.showerror("DBD Tracker",str(exc),parent=root)
     def open_match_queue():
@@ -3850,9 +3853,10 @@ def run_gui(cfg, store, *, preview_driver=None):
                 preview=encode_image(worker_reader.review_image) if worker_reader.review_image is not None else None
                 worker_reader.review_image=None
                 payload=json.dumps([asdict(r) for r in rows],ensure_ascii=False,default=lambda v:v.item())
-                jobs.record_result(job.id,payload,worker_reader.layout_verified,preview)
                 actual=jobs.get(job.id)
-                if actual.automatic and actual.verified and auto_record_ready(rows,cfg["my_nickname"],worker_reader.layout_verified):
+                ready=actual.automatic and actual.verified and auto_record_ready(rows,cfg["my_nickname"],worker_reader.layout_verified)
+                jobs.record_result(job.id,payload,worker_reader.layout_verified,preview,auto_commit=ready)
+                if ready:
                     save_worker(job.id,rows)
                 else:
                     events.put(("queue_review",job.id,actual.automatic,actual.session_id))

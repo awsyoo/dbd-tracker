@@ -67,6 +67,34 @@ class RepositoryTests(unittest.TestCase):
         self.store.undo_correction(mid,correction["id"],"Tester")
         self.assertEqual(self.store.load_match(mid,"Tester")[1][1].nickname,rows[1].nickname)
 
+    def test_open_history_edit_does_not_overwrite_new_recognition(self):
+        session=uuid4().hex
+        rows=[replace(r,score=-1,perks=(None,None,None,None)) if r.slot==2 else r for r in self.rows]
+        job=self.prepare(rows,session)
+        mid,_=self.store.save_capture(job,rows,"Tester")
+        _,baseline=self.store.load_match(mid,"Tester")
+        edited=list(baseline)
+        edited[1]=replace(edited[1],nickname="Corrected")
+        newer=[replace(r,score=0,perks=("Bond",None,None,None)) if r.slot==2 else r for r in rows]
+        self.store.add(newer,"Tester",match_id=session,map_id="coaltower")
+        self.store.edit_match(mid,edited,"Tester",baseline=baseline)
+        match,loaded=self.store.load_match(mid,"Tester")
+        self.assertEqual((loaded[1].nickname,loaded[1].score,loaded[1].perks[0],match.map_id),("Corrected",0,"Bond","coaltower"))
+        self.assertEqual([c["field"] for c in self.store.correction_history(mid)],["slot:2:nickname"])
+        duplicate=[replace(r,perks=(None,"Bond",None,None)) if r.slot==2 else r for r in rows]
+        self.store.add(duplicate,"Tester",match_id=session)
+        self.assertEqual(self.store.load_match(mid,"Tester")[1][1].perks[:2],("Bond",None))
+
+    def test_stale_review_cannot_save_after_reassociation(self):
+        first=self.prepare(self.rows,uuid4().hex)
+        mid,_=self.store.save_capture(first,self.rows,"Tester")
+        draft=self.prepare(self.rows,"",False,False)
+        expected=(self.jobs.get(draft).match_uuid,self.jobs.result(draft)[0])
+        self.jobs.attach(draft,mid)
+        with self.assertRaises(ValueError):
+            self.store.save_capture(draft,self.rows,"Tester",manual=True,expected=expected)
+        self.assertEqual(self.jobs.get(draft).status,"review")
+
     def test_atomic_save_failure_keeps_draft(self):
         a=uuid4().hex
         job=self.prepare(self.rows,a)

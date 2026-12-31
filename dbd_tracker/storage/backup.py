@@ -4,6 +4,7 @@ from datetime import datetime
 import os
 from pathlib import Path
 import sqlite3
+import shutil
 import tempfile
 from .database import connect, integrity, lock_for
 
@@ -78,9 +79,36 @@ def apply_staged_restore(target):
         return False
     validate_backup(staged)
     with lock_for(target):
+        stamp=datetime.now().strftime("%Y%m%d-%H%M%S-%f")
         if target.exists():
-            backup(target, target.parent / "backups" /
-                   ("before-restore-" + datetime.now().strftime("%Y%m%d-%H%M%S-%f") + ".sqlite"))
+            try:
+                # A damaged DB cannot be copied through the backup API.
+                with closing(sqlite3.connect(target)) as db:
+                    integrity(db)
+            except sqlite3.DatabaseError as exc:
+                if isinstance(exc,sqlite3.OperationalError):
+                    raise  # A busy or inaccessible database is not corruption.
+                quarantine=target.parent / "backups" / ("damaged-"+stamp)
+                quarantine.mkdir(parents=True)
+                files=[target]+[Path(str(target)+suffix) for suffix in ("-wal","-shm","-journal")]
+                for original in files:
+                    if original.exists():
+                        preserved=quarantine / original.name
+                        shutil.copy2(original,preserved)
+                        with open(preserved,"rb+") as f:os.fsync(f.fileno())
+                # Prepare a validated replacement before altering any live files.
+                prepared=target.with_name(target.name+".replacement-"+stamp)
+                try:
+                    backup(staged,prepared)
+                    validate_backup(prepared)
+                    for sidecar in files[1:]:sidecar.unlink(missing_ok=True)
+                    os.replace(prepared,target)
+                    validate_backup(target)
+                    staged.unlink()
+                    return True
+                finally:
+                    prepared.unlink(missing_ok=True)
+            backup(target, target.parent / "backups" / ("before-restore-" + stamp + ".sqlite"))
         # Backup API writes the restored snapshot as one transaction, including
         # active WAL state. Keep staged source until the destination validates.
         with closing(sqlite3.connect(staged)) as src, closing(sqlite3.connect(target)) as dst:

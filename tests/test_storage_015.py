@@ -127,6 +127,31 @@ q=RecognitionQueue(sys.argv[1]);q.claim();os._exit(18)
         self.assertFalse(q.get(capture).has_image)
         self.assertEqual(q.image(kept),b"pending")
 
+    def test_restore_damaged_database_retains_original(self):
+        migrate(self.path);q=RecognitionQueue(self.path)
+        cid=q.enqueue(b"data",automatic=False)
+        snapshot=backup(self.path,self.path.parent/"manual.sqlite")
+        stage_restore(snapshot,self.path)
+        damaged=b"not a sqlite database"
+        self.path.write_bytes(damaged)
+        migrate(self.path)
+        self.assertEqual(q.image(cid),b"data")
+        quarantined=list((self.path.parent/"backups").glob("damaged-*/db.sqlite"))
+        self.assertEqual(len(quarantined),1)
+        self.assertEqual(quarantined[0].read_bytes(),damaged)
+        with read(self.path) as db:integrity(db)
+
+    def test_auto_ready_crash_after_recognition_is_requeued(self):
+        migrate(self.path);q=RecognitionQueue(self.path)
+        cid=q.enqueue(b"data",automatic=True,session_id=uuid4().hex,verified=True)
+        self.assertEqual(q.claim().id,cid)
+        q.record_result(cid,"[]",True,auto_commit=True)
+        self.assertEqual(q.get(cid).status,"processing")
+        self.assertEqual(q.result(cid)[0],"[]")
+        reopened=RecognitionQueue(self.path);reopened.recover()
+        self.assertEqual(reopened.claim().id,cid)
+        self.assertEqual(reopened.image(cid),b"data")
+
     def test_fifty_thousand_matches_index_and_parallel_writes(self):
         migrate(self.path)
         with write(self.path) as db:
