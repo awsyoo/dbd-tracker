@@ -1,4 +1,6 @@
 """Optional local clock-map module. No game memory, input hooks or game files."""
+from dbd_tracker.recognition.scheduler import Priority
+from dbd_tracker.recognition.validation import fresh
 from dbd_tracker.capture_broker import CaptureCancelled
 from contextlib import nullcontext
 from dataclasses import asdict, dataclass
@@ -305,13 +307,13 @@ class OverlayController:
             shot,_,captured_at=self.capture_broker.capture(game,"maps",bounds,active,include_timestamp=True)
             def crop(box):return shot.crop(tuple(v-bounds[i%2] for i,v in enumerate(box)))
             if not active():return
-            with (self.ocr_pool.guard(active) if self.ocr_pool is not None else nullcontext()):
+            with (self.ocr_pool.guard(lambda:active() and fresh(captured_at,20),priority=Priority.MEDIUM,key="maps") if self.ocr_pool is not None else nullcontext()):
                 map_id=read_map_banner(self.ocr.read,crop(map_box))
             # None means not sampled, not a negative end-screen observation.
             end=None
             if end_box:
                 if not active():return
-                with (self.ocr_pool.guard(active) if self.ocr_pool is not None else nullcontext()):
+                with (self.ocr_pool.guard(lambda:active() and fresh(captured_at,20),priority=Priority.MEDIUM,key="maps") if self.ocr_pool is not None else nullcontext()):
                     end=read_end_label(self.ocr.read,crop(end_box))
             if not active():return
             self.results.put((generation,map_id,end,"",captured_at))

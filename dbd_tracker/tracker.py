@@ -31,7 +31,7 @@ from dbd_tracker.capture.window_manager import GameWindow, select_game_window, f
 from dbd_tracker.map_stats import canonical_map_id,map_label,map_choices
 from scripts.update_app import latest_release, validate_checkout, UpdateRateLimited
 
-VERSION = "0.13.5"
+VERSION = "0.14.0"
 FROZEN = bool(getattr(sys, "frozen", False))
 # Bundled assets are in PyInstaller's _internal directory, not beside the exe.
 ROOT = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parents[1]
@@ -3121,7 +3121,7 @@ def run_gui(cfg, store, *, preview_driver=None):
     from dbd_tracker.capture.window_manager import WindowManager
     from dbd_tracker.capture.backends.wgc import WGCBackend
     from dbd_tracker.capture.backends.gdi import GDIBackend
-    from dbd_tracker.recognition_cache import OCRPool
+    from dbd_tracker.recognition.pipeline import RecognitionPipeline
     capture_settings=normalize_capture(cfg.get("capture"))
     backend_type=WGCBackend if capture_settings["backend"]=="wgc" else GDIBackend
     def background_allowed():
@@ -3132,12 +3132,13 @@ def run_gui(cfg, store, *, preview_driver=None):
             or (streamers.settings.enabled and streamers.settings.background_capture))
     manager=WindowManager(allow_background=background_allowed)
     service=CaptureService(manager,lambda:backend_type(fps=capture_settings["fps"]),fps=capture_settings["fps"])
-    captures=CaptureAdapter(service)
+    recognition=RecognitionPipeline()
+    captures=CaptureAdapter(service,processor=recognition.frames)
     def capture_status():
         return {**asdict(service.metrics()),"status":service.status.value,
                 "backend":capture_settings["backend"],"target":service.selection().target,
                 "buffer_bytes":service.buffer.bytes_retained,
-                **captures.stats(),**screen_monitor.inbox.stats()}
+                **captures.stats(),**screen_monitor.inbox.stats(),"recognition":recognition.stats()}
     from dbd_tracker.game_state.engine import GameStateEngine
     from dbd_tracker.game_state.adapters import StateBridge
     from dbd_tracker.game_state import events as state_events
@@ -3145,14 +3146,14 @@ def run_gui(cfg, store, *, preview_driver=None):
     from dbd_tracker.game_state.observations import FrameStamp, FrameTime
     state_engine=GameStateEngine()
     bridge=StateBridge(state_engine)
-    ocr_pool=OCRPool()
+    ocr_pool=recognition.live_ocr
     live_blocked=stop.is_set
     foreground_window=lambda:captures.find_window(require_foreground=True)
     overlay=OverlayController(root,DATA,foreground_window,live_blocked,captures,ocr_pool)
     timers=TimerController(root,DATA,foreground_window,live_blocked,captures)
     from dbd_tracker.lobby_streamers import StreamerController
     from dbd_tracker.streamer_view import open_streamers
-    streamers=StreamerController(root,DATA,lambda:captures.find_window(require_foreground=False),live_blocked,CHARACTERS,lambda:cfg.get("my_nickname",""),store.encounter_counts,store.remember_twitch,captures,ocr_pool=OCRPool(),window_capture=captures.background_capture,foreground=captures.is_foreground)
+    streamers=StreamerController(root,DATA,lambda:captures.find_window(require_foreground=False),live_blocked,CHARACTERS,lambda:cfg.get("my_nickname",""),store.encounter_counts,store.remember_twitch,captures,ocr_pool=ocr_pool,window_capture=captures.background_capture,foreground=captures.is_foreground)
     from dbd_tracker.timeline_capture import TimelineController
     try:
         timeline=TimelineController(root,store.path,DATA/"overlays"/"models",foreground_window,live_blocked,lambda:cfg.get("timeline_enabled",False),lambda:list(timers.settings.profiles.values()),lambda:overlay.settings.game_language,captures,ocr_pool)
@@ -3179,7 +3180,7 @@ def run_gui(cfg, store, *, preview_driver=None):
                 timeline.timer_release(*event.payload)
         state_engine.bus.subscribe(state_changed)
     except Exception:
-        shutdown_gui(root,stop,(overlay,timers,streamers,captures))
+        shutdown_gui(root,stop,(overlay,timers,streamers,recognition,captures))
         raise
     from dbd_tracker.map_overlay import region as overlay_region
     screen_monitor=MatchScreenMonitor(
@@ -3189,7 +3190,8 @@ def run_gui(cfg, store, *, preview_driver=None):
         lambda:cfg.get("map_tracking_enabled",True) and (bridge.current() in ("unknown","loading","lobby") or bridge.current()=="match" and not bridge.map_hint()),
         lambda map_id,at,verified:events.put(("map_evidence",map_id,at,verified)),
         lambda at:bridge.map_for(at) if cfg.get("map_tracking_enabled",True) else "",
-        stop,captures.monitor,capture_banner=lambda:captures.watch("map_watch",lambda rect:overlay_region(rect,"map")),on_scoreboard=lambda at:events.put(("scoreboard_seen",at)),session_id=bridge.match_for,always_detect=True)
+        stop,captures.monitor,capture_banner=lambda:captures.watch("map_watch",lambda rect:overlay_region(rect,"map")),on_scoreboard=lambda at:events.put(("scoreboard_seen",at)),session_id=bridge.match_for,always_detect=True,
+        ocr_pool=ocr_pool,title_ocr_pool=recognition.title_ocr)
     live_timeline_window=None
     timeline_page=None
     def toggle_timeline(enabled):
@@ -4170,7 +4172,7 @@ def run_gui(cfg, store, *, preview_driver=None):
         started=time.perf_counter()
         try:
             if reader is None: reader=Reader(cfg)
-            rows=reader.read(image)
+            rows=recognition.run_retained(lambda:reader.read(image))
             events.put(("recognized",reader.review_image,rows,automatic,reader.layout_verified))
             reader.review_image=None
         except Exception as exc:
@@ -4419,7 +4421,7 @@ def run_gui(cfg, store, *, preview_driver=None):
             root.update_idletasks()
             preview_driver(root,open_demo,edit_settings)
         finally:
-            shutdown_gui(root,stop,(overlay,timers,streamers,timeline,phases,screen_monitor,captures))
+            shutdown_gui(root,stop,(overlay,timers,streamers,timeline,phases,screen_monitor,recognition,captures))
         return None
     try:store.export(DATA,language_of(cfg))
     except (OSError,sqlite3.Error) as exc:status.set(L("CSV не обновлён: ")+str(exc));notify("csv_error")
@@ -4437,7 +4439,7 @@ def run_gui(cfg, store, *, preview_driver=None):
     try:
         root.mainloop()
     finally:
-        shutdown_gui(root,stop,(overlay,timers,streamers,timeline,phases,screen_monitor,captures))
+        shutdown_gui(root,stop,(overlay,timers,streamers,timeline,phases,screen_monitor,recognition,captures))
         hotkey_worker.join(timeout=.25)
     return update_tag
 

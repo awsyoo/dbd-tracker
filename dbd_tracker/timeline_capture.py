@@ -1,5 +1,7 @@
 """Foreground-only, bounded region sampling for timeline observations."""
 from collections import OrderedDict, deque
+from dbd_tracker.recognition.scheduler import Priority
+from dbd_tracker.recognition.validation import fresh
 from dbd_tracker.performance_monitor import measured_scan
 import hashlib
 import queue
@@ -539,7 +541,9 @@ class TimelineController:
                     init_ms+=(time.perf_counter()-t)*1000
                 return self.ocr
             reader=ExactOCR(engine,check,self.ocr_cache,"read_control" if kind=="counter" else "read")
-            with (self.ocr_pool.guard(active) if self.ocr_pool is not None else nullcontext()):
+            max_age=3 if kind in ("counter","end") else 20
+            priority=Priority.MEDIUM if kind in ("counter","end","banner") else Priority.NORMAL if kind.startswith("name") else Priority.BACKGROUND
+            with (self.ocr_pool.guard(lambda:active() and fresh(o.now,max_age),priority=priority,key=("timeline",kind)) if self.ocr_pool is not None else nullcontext()):
                 if kind=="counter":
                     rect=game.bbox
                     frame=ScanFrame(rect,None,check,check);frame.image=image

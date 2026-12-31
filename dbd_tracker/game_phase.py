@@ -1,5 +1,7 @@
 """Independent, foreground-only game phase detection from visible pixels."""
 from dataclasses import dataclass
+from dbd_tracker.recognition.scheduler import Priority
+from dbd_tracker.recognition.validation import fresh
 from dbd_tracker.performance_monitor import measured_scan
 import queue
 import sys
@@ -244,7 +246,7 @@ class PhaseController:
             reader=ExactOCR(engine,check,self.ocr_cache)
             from types import SimpleNamespace
             controls=ExactOCR(lambda:SimpleNamespace(read=engine().read_control),check,self.control_cache)
-            with (self.pool.guard(active) if self.pool is not None else nullcontext()):
+            with (self.pool.guard(lambda:active() and fresh(frame.captured_at,20,allow_missing=True),priority=Priority.MEDIUM,key="phase") if self.pool is not None else nullcontext()):
                 evidence=probe(game.bbox,frame.capture,reader.read,profiles,self.features,read_map,controls.read,self.track_maps() or self.timeline_maps())
             check();self.results.put((generation,frame.captured_at or now,evidence,""))
         except CaptureCancelled:return

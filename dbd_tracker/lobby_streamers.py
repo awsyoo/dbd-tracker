@@ -1,4 +1,6 @@
 """Opt-in, pre-match Twitch badges from visible floating survivor labels only."""
+from dbd_tracker.recognition.scheduler import Priority
+from dbd_tracker.recognition.validation import fresh
 from dbd_tracker.capture_broker import CaptureCancelled
 from dbd_tracker.window_capture import FrameUnavailable
 from contextlib import nullcontext
@@ -828,7 +830,7 @@ class StreamerController:
                     verified=verified_rows(rows,fresh)
                     if verified and active():self.messages.put(("preview",generation,at,verified,fresh))
             self.ocr.preview=preview
-            with (self.ocr_pool.guard(active) if self.ocr_pool is not None else nullcontext()):
+            with (self.ocr_pool.guard(lambda:active() and fresh(captured_at,20),priority=Priority.NORMAL,key="lobby") if self.ocr_pool is not None else nullcontext()):
                 lobby,players=self.ocr.scan(image,self.catalog,self.my_nick(),audit)
             original_at=captured_at
             vacancy_image=image

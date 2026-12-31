@@ -92,6 +92,14 @@ class CaptureSettingsView(ttk.Frame):
             lines.append(self.tr("Пропущено получателями","Skipped by consumers")+f": {s.get('consumer_skipped_total',0)}")
             lines.append(self.tr("Очередь F9 / авто","F9 / auto queue")+f": {s.get('pending_manual',0)} / {s.get('pending_automatic',0)}")
             lines.append(self.tr("Не принято F9 / авто","Refused F9 / auto")+f": {s.get('rejected_manual',0)} / {s.get('rejected_automatic',0)}")
+            recognition=s.get("recognition",{})
+            if recognition:
+                live=recognition.get("live_ocr",{})
+                frames=recognition.get("frames",{})
+                lines.append(self.tr("Очередь OCR / отменено","OCR queue / cancelled")+
+                             f": {live.get('pending',0)} / {live.get('cancelled',0)}")
+                lines.append(self.tr("Повторно использованные области","Reused regions")+
+                             f": {frames.get('region_hits',0)}")
             self.readout.set("\n".join(lines))
         except (RuntimeError,tk.TclError):
             pass

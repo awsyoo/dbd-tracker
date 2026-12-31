@@ -2,6 +2,13 @@
 
 Recent releases and future changes. The complete historical record is available in the [Russian changelog](CHANGELOG.md). New releases require matching version sections in both files.
 
+## 0.14.0
+
+- Recognition pipeline foundation: client-relative regions, bounded crop reuse and opt-in image preparation, preserving source coordinates and capture stamps.
+- Bounded priority OCR admission with stale-work cancellation; separate critical lanes for retained F9/scoreboard recognition and scoreboard detection. One shared OCR pool for non-critical consumers.
+- Queue and region reuse diagnostics. Existing HUD, perk, map and lobby algorithms are preserved for the subsequent detector migration milestones.
+- Development branch candidate, not a stable release. Real-game latency, accuracy and performance acceptance remain required.
+
 ## 0.13.5
 
 - A single game-state engine with confirmed transitions, independent capture status, match UUIDs and ordered typed events.

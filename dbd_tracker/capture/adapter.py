@@ -13,6 +13,7 @@ from dbd_tracker.capture.service import CaptureStatus
 from dbd_tracker.capture.window_manager import WindowStatus
 from dbd_tracker.capture_broker import CaptureCancelled
 from dbd_tracker.performance_monitor import PerformanceMonitor
+from dbd_tracker.recognition.preprocessing import FrameProcessor
 
 
 _CONSUMERS = frozenset(("phase", "maps", "timers", "streamers", "streamers_visual",
@@ -27,7 +28,7 @@ class KeyCapture:
 
 
 class CaptureAdapter:
-    def __init__(self, service, *, max_age=.3, timeout=.4):
+    def __init__(self, service, *, max_age=.3, timeout=.4, processor=None):
         self.service = service
         self.max_age, self.timeout = max_age, timeout
         self.monitor = PerformanceMonitor()
@@ -36,8 +37,7 @@ class CaptureAdapter:
         self._deliveries = 0
         self._skipped = {}
         self._closed = threading.Event()
-        self._cache_lock = threading.Lock()
-        self._borrowed = None
+        self.processor = processor if processor is not None else FrameProcessor()
 
     def start(self):
         self.service.start()
@@ -90,15 +90,7 @@ class CaptureAdapter:
         raise CaptureCancelled("No fresh game frame")
 
     def _image(self, frame, box, borrow_full):
-        if not borrow_full or box != frame.target.bbox:
-            return frame.image(box)
-        # Existing crop-only scanners explicitly promise not to modify a
-        # borrowed Pillow image. The cache is only one image and the F9 path
-        # does not contend on this lock.
-        with self._cache_lock:
-            if self._borrowed is None or self._borrowed[0] != frame.frame_id:
-                self._borrowed = (frame.frame_id, frame.image())
-            return self._borrowed[1]
+        return self.processor.image(frame,box,borrow_full)
 
     def capture(self, game, consumer, box, valid, *, include_timestamp=False, borrow_full=False):
         started = time.perf_counter()
@@ -173,14 +165,8 @@ class CaptureAdapter:
         raise CaptureCancelled("No fresh frame for F9")
 
     def prune(self, blocked=False):
-        # Do not wait on an image conversion in Tk.
-        if self._cache_lock.acquire(blocking=False):
-            try:
-                latest = self.service.buffer.latest(max_age=self.max_age)
-                if blocked or latest is None or (self._borrowed and self._borrowed[0] != latest.frame_id):
-                    self._borrowed = None
-            finally:
-                self._cache_lock.release()
+        latest = None if blocked else self.service.buffer.latest(max_age=self.max_age)
+        self.processor.prune(latest.frame_id if latest is not None else None)
 
     def stats(self):
         with self._lock:
