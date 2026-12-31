@@ -86,6 +86,24 @@ HUD activity, generator and score logic is unchanged. Standalone legacy
 confirmation paths remain for compatibility tests, not managed desktop use.
 Thresholds and latency targets must be validated with real local recordings.
 
+## 0.14.3: map banner and phase evidence
+
+The independent map detector uses the bundled EN/RU map names, exact and
+fuzzy matching, and rejects contradictory recognized realm labels. It caches
+the exact crop digest, locale and result, not the source image. The retained
+banner sampler holds a bounded local set of distinct captures (including
+two identical-looking frames) and drains it independently of the current HUD.
+The managed map overlay and timeline consume confirmed match metadata rather
+than performing additional banner OCR. Phase probing shares the same detector;
+a weak map match alone no longer establishes the loading phase.
+The core retains early observations until their exact capture sequence belongs
+to a confirmed session and accepts agreeing independent frames in quality or
+completion order, with a bounded evidence window and conflict rejection.
+Existing scoreboard/F9 match binding reads that confirmed session map.
+Known limitation: the local catalog's realm labels and actual game banner
+variations require independent real-match validation, especially Russian
+realms. A full structural scoreboard migration is the next milestone.
+
 ## Acceptance gates
 
 - Run `python -m unittest discover -s tests -v` against the exact branch.

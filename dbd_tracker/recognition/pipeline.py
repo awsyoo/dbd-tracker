@@ -8,6 +8,7 @@ from dbd_tracker.capture_broker import CaptureCancelled
 from dbd_tracker.game_state.observations import FrameStamp
 from dbd_tracker.recognition.ocr import OCRPool
 from dbd_tracker.recognition.detectors.portraits import PortraitDetector
+from dbd_tracker.recognition.detectors.maps import MapBannerDetector
 from dbd_tracker.recognition.preprocessing import FrameProcessor
 from dbd_tracker.recognition.scheduler import Priority, PriorityScheduler
 from dbd_tracker.recognition.validation import fresh
@@ -26,6 +27,7 @@ class RecognitionPipeline:
         self.clock=clock
         self.frames=FrameProcessor()
         self.portraits=PortraitDetector()
+        self.maps=MapBannerDetector()
         self._visual_lock=threading.Lock()
         self._visual_epoch=0
         self._visual_latest=OrderedDict()
@@ -81,7 +83,7 @@ class RecognitionPipeline:
                                            retained=True,max_wait=None)
 
     def stats(self):
-        return {"frames": self.frames.stats(), "portraits":self.portraits.stats(), "live_ocr":self.live_scheduler.stats(),
+        return {"frames": self.frames.stats(), "portraits":self.portraits.stats(), "maps":self.maps.stats(), "live_ocr":self.live_scheduler.stats(),
                 "scoreboard_watch":self.title_scheduler.stats(),
                 "retained":self.retained_scheduler.stats(),"visual":self.visual_scheduler.stats()}
 

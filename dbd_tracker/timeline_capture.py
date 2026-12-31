@@ -774,7 +774,7 @@ class TimelineController:
             profiles=[self.active_profile] if recording and self.active_profile else list(dict.fromkeys(self.profiles()))
             read_names=recording
             read_end=True
-            read_banner=not self.recorder.id
+            read_banner=not managed and not self.recorder.id
             read_scores=recording
             read_counter=True
             self.worker=threading.Thread(target=self.scan,args=(self.generation,game,profiles,self.language(),recording,read_names,read_end,read_banner,read_scores,read_counter),daemon=True)

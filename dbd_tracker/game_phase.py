@@ -70,10 +70,13 @@ def phase_from_controls(right,left=(),heading=()):
     return Evidence()
 
 
-def probe(rect,capture,read,profiles,features,read_map=True,read_control=None,map_during_match=False,portrait_detector=None):
+def probe(rect,capture,read,profiles,features,read_map=True,read_control=None,map_during_match=False,portrait_detector=None,map_detector=None,language="en"):
     l,t,r,b=rect;w=r-l;h=b-t
     control=read_control or read
     def zone(x,y,u,v):return (round(l+w*x),round(t+h*y),round(l+w*u),round(t+h*v))
+    def read_banner():
+        image=capture(region(rect,"map"))
+        return map_detector.read(read,image,language) if map_detector is not None else read_map_banner_evidence(read,image)
     # When available, prioritise the final screen over portrait-like pixels
     # in its background; do not run expensive HUD searches on results.
     if read_control is not None:
@@ -91,7 +94,7 @@ def probe(rect,capture,read,profiles,features,read_map=True,read_control=None,ma
             if evidence.scoreboard:return evidence
     banner=None;map_verified=False
     if read_map and map_during_match:
-        banner,map_verified=read_map_banner_evidence(read,capture(region(rect,"map")))
+        banner,map_verified=read_banner()
     # One snapshot, distinct visible portrait and objective evidence. A dark
     # loading screen or a random portrait-like background is not a phase.
     for profile in dict.fromkeys([*profiles,*suggested_profiles(rect)]):
@@ -145,8 +148,13 @@ def probe(rect,capture,read,profiles,features,read_map=True,read_control=None,ma
         if improved.scoreboard:evidence=improved
     if evidence.phase!=UNKNOWN:return evidence
     if read_map:
-        map_id=banner if map_during_match else read_map_banner(read,capture(region(rect,"map")))
-        if map_id:return Evidence("loading",map_id,map_verified=map_verified)
+        if map_during_match:map_id=banner
+        elif map_detector is not None:map_id,map_verified=read_banner()
+        else:map_id=read_map_banner(read,capture(region(rect,"map")))
+        if map_id:
+            # A weak name match is useful map evidence, not proof of a phase.
+            phase="loading" if map_detector is None or map_verified else UNKNOWN
+            return Evidence(phase,map_id,map_verified=map_verified)
     return Evidence()
 
 
@@ -203,7 +211,7 @@ class PhaseController:
         self.bridge=bridge;self.capture_interval=lambda:.85;self.state=PhaseState() if bridge is None else None;self.game=None;self.generation=0;self.timer=None;self.worker=None;self.closed=False
         self.results=queue.Queue();self.last_scan=-1e9;self.last_map=-1e9;self.features=ExactFeatures()
         self.ocr=None;self.ocr_lang=None;self.ocr_cache=None;self.control_cache=None;self.error=""
-        self.map_visit=MapVisit() if bridge is None else None;self.track_maps=lambda:False;self.timeline_maps=lambda:False;self.hud_hint=lambda:None;self.portrait_detector=None
+        self.map_visit=MapVisit() if bridge is None else None;self.track_maps=lambda:False;self.timeline_maps=lambda:False;self.hud_hint=lambda:None;self.portrait_detector=None;self.map_detector=None
     def current(self):return self.bridge.current() if self.bridge else self.state.current(time.monotonic())
     def streamer_phase(self):return self.current() if self.bridge else self.state.streamer_phase(time.monotonic())
     def scoreboard_visible(self):return self.current()=="results" if self.bridge else self.state.scoreboard_visible(time.monotonic())
@@ -247,7 +255,7 @@ class PhaseController:
             from types import SimpleNamespace
             controls=ExactOCR(lambda:SimpleNamespace(read=engine().read_control),check,self.control_cache)
             with (self.pool.guard(lambda:active() and fresh(frame.captured_at,20,allow_missing=True),priority=Priority.MEDIUM,key="phase") if self.pool is not None else nullcontext()):
-                evidence=probe(game.bbox,frame.capture,reader.read,profiles,self.features,read_map,controls.read,self.track_maps() or self.timeline_maps(),portrait_detector=self.portrait_detector)
+                evidence=probe(game.bbox,frame.capture,reader.read,profiles,self.features,read_map,controls.read,self.track_maps() or self.timeline_maps(),portrait_detector=self.portrait_detector,map_detector=self.map_detector,language=lang)
             check();self.results.put((generation,frame.captured_at or now,evidence,""))
         except CaptureCancelled:return
         except Exception as exc:

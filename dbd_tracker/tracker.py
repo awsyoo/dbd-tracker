@@ -31,7 +31,7 @@ from dbd_tracker.capture.window_manager import GameWindow, select_game_window, f
 from dbd_tracker.map_stats import canonical_map_id,map_label,map_choices
 from scripts.update_app import latest_release, validate_checkout, UpdateRateLimited
 
-VERSION = "0.14.2"
+VERSION = "0.14.3"
 FROZEN = bool(getattr(sys, "frozen", False))
 # Bundled assets are in PyInstaller's _internal directory, not beside the exe.
 ROOT = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parents[1]
@@ -3164,6 +3164,7 @@ def run_gui(cfg, store, *, preview_driver=None):
         phases=PhaseController(root,DATA/"overlays"/"models",foreground_window,live_blocked,
                                lambda:True,lambda:list(timers.settings.profiles.values()),lambda:overlay.settings.game_language,captures,ocr_pool,bridge=bridge)
         phases.portrait_detector=recognition.portraits
+        phases.map_detector=recognition.maps
         for controller in (overlay,timers,timeline,streamers):
             controller.state_bridge=bridge
             controller.phase=bridge.current
@@ -3194,6 +3195,7 @@ def run_gui(cfg, store, *, preview_driver=None):
         lambda at:bridge.map_for(at) if cfg.get("map_tracking_enabled",True) else "",
         stop,captures.monitor,capture_banner=lambda:captures.watch("map_watch",lambda rect:overlay_region(rect,"map")),on_scoreboard=lambda at:events.put(("scoreboard_seen",at)),session_id=bridge.match_for,always_detect=True,
         ocr_pool=ocr_pool,title_ocr_pool=recognition.title_ocr)
+    screen_monitor.map_detector=recognition.maps
     live_timeline_window=None
     timeline_page=None
     def toggle_timeline(enabled):

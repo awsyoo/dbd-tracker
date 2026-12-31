@@ -199,7 +199,8 @@ class MapFrames:
     """Retain the most readable visible banner frames while OCR is busy."""
     def __init__(self,limit=12):
         import threading
-        self.lock=threading.Lock();self.items=[];self.limit=limit
+        from collections import deque
+        self.lock=threading.Lock();self.items=[];self.limit=limit;self.seen=deque(maxlen=48)
 
     @staticmethod
     def quality(image):
@@ -220,9 +221,14 @@ class MapFrames:
         score=self.quality(image)
         thumb=image.convert("L").resize((128,40))
         key=hashlib.blake2b(thumb.tobytes(),digest_size=12).digest()
+        stamp=getattr(at,"stamp",None)
+        frame_key=(stamp.window_epoch,stamp.frame_id) if stamp is not None else float(at)
         with self.lock:
             self.items=[v for v in self.items if at-v[1]<=20]
-            if any(v[3]==key for v in self.items):return
+            if frame_key in self.seen:return
+            self.seen.append(frame_key)
+            # Keep two independent captures even if banner pixels are static.
+            if sum(v[3]==key for v in self.items)>=2:return
             self.items.append((score,at,image,key))
             self.items.sort(key=lambda v:(v[0],v[1]),reverse=True)
             del self.items[self.limit:]
@@ -245,6 +251,7 @@ class MatchScreenMonitor:
         self.inbox=ScoreboardInbox();self.frames=MapFrames()
         self.session_id=session_id;self.always_detect=always_detect
         self.ocr_pool=ocr_pool;self.title_ocr_pool=title_ocr_pool
+        self.map_detector=None
         self.error="";self.workers=[]
         self.last_title=None
         self.title_scoreboard=False
@@ -334,19 +341,18 @@ class MatchScreenMonitor:
         from dbd_tracker.map_overlay import read_map_banner_evidence
         engines={}
         while not self.stop.is_set():
-            if not self.need_map():
-                self.stop.wait(.3);continue
             try:
                 frame=self.frames.take(time.monotonic())
                 if frame is None:self.stop.wait(.12);continue
                 image,at=frame
+                if self.map_snapshot(at):continue
                 started=time.monotonic()
-                read=self._reader(self.language(),engines)
+                language=self.language();read=self._reader(language,engines)
                 from contextlib import nullcontext
                 from dbd_tracker.recognition.scheduler import Priority
                 from dbd_tracker.recognition.validation import fresh
                 with (self.ocr_pool.guard(lambda:not self.stop.is_set() and fresh(at,20),priority=Priority.MEDIUM,key="map_watch") if self.ocr_pool is not None else nullcontext()):
-                    map_id,verified=read_map_banner_evidence(read,image)
+                    map_id,verified=self.map_detector.read(read,image,language) if self.map_detector is not None else read_map_banner_evidence(read,image)
                 if self.monitor:self.monitor.scan("map_watch",(time.monotonic()-started)*1000)
                 if map_id and not self.stop.is_set():self.map_callback(map_id,at,verified)
             except Exception:self.stop.wait(.2)

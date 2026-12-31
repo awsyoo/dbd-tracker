@@ -2,6 +2,12 @@
 
 Recent releases and future changes. The complete historical record is available in the [Russian changelog](CHANGELOG.md). New releases require matching version sections in both files.
 
+## 0.14.3
+
+- Shared banner detector and bounded exact-crop cache across phase recognition and the retained banner worker; no duplicate map scan from the managed overlay or timeline.
+- Distinct captures can corroborate a map in either completion order. Early evidence is retained until the actual session boundary is confirmed. Conflicting unverified names and recognized contradictory realms are rejected; weak map evidence does not establish loading.
+- Existing bilingual map-name catalog is used; real-frame accuracy and full localized realm coverage have not been verified.
+
 ## 0.14.2
 
 - The game state engine confirms four portrait states once. Timers and timeline consume the same confirmed unhook event and timestamp.

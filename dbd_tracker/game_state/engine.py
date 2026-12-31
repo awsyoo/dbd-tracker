@@ -19,6 +19,7 @@ class GameStateEngine:
         self._snapshot=Snapshot();self._sessions=()
         self._pending=None;self._hits=0;self._phase_seq=0
         self._seen=deque(maxlen=512);self._map_pending={}
+        self._map_orphans=deque(maxlen=24)
         self._journal=deque(maxlen=100);self.bus=EventBus();self._dispatch=False
         self._portraits=PortraitValidator()
     def _writer(self):
@@ -57,6 +58,7 @@ class GameStateEngine:
         if new_epoch!=before.window_epoch or health!=C.RUNNING:
             self._pending=None;self._hits=0
             self._portraits.interrupt()
+            self._map_orphans.clear()
         events=[]
         if before.capture!=C.RUNNING and health==C.RUNNING:events.append((E.CaptureRestored,before.match_id))
         elif before.capture==C.RUNNING and health!=C.RUNNING:events.append((E.CaptureUnavailable,before.match_id))
@@ -77,6 +79,26 @@ class GameStateEngine:
         s=replace(s,recognition=recognition if recognition is not None else s.recognition,
                   save=save if save is not None else s.save,role=role if role is not None else s.role)
         self._replace_session(s,"session status",self.clock());return True
+
+    def _map_vote(self,session,o):
+        """Aggregate distinct retained frames in capture order, not completion order."""
+        f=o.frame
+        if not o.map_id or session.map_id or (session.ended_sequence is not None and f.sequence>session.ended_sequence):
+            return session
+        if session.closed_sequence is not None and f.window_epoch<session.window_epoch:return session
+        votes=self._map_pending.setdefault(session.match_id,{})
+        if f.sequence in votes:return session
+        votes[f.sequence]=o
+        latest=max(v.frame.captured_at for v in votes.values())
+        votes={seq:v for seq,v in sorted(votes.items())[-12:] if 0<=latest-v.frame.captured_at<=8}
+        self._map_pending[session.match_id]=votes
+        self._map_pending={k:v for k,v in self._map_pending.items() if self.session(k)}
+        if f.sequence not in votes:return session
+        strong={v.map_id for v in votes.values() if v.verified}
+        candidates={v.map_id for v in votes.values()}
+        accepted=next(iter(strong)) if len(strong)==1 else next(iter(candidates)) if not strong and len(candidates)==1 and len(votes)>=2 else None
+        if accepted is None:return session
+        return replace(session,map_id=accepted,map_sequence=max(v.frame.sequence for v in votes.values() if v.map_id==accepted))
     def observe(self,o):
         self._writer()
         if o is None:return False
@@ -91,19 +113,17 @@ class GameStateEngine:
         # Historical map evidence may enrich the exact archived session but
         # can never change phase, current map or an unrelated match.
         if o.kind==Kind.MAP:
-            if session is None or (session.match_id==b.match_id and (f.window_epoch!=b.window_epoch or b.capture!=C.RUNNING)):
+            if session is None:
+                # The intro reader can finish before the second phase frame.
+                # Retain evidence only until an exact session boundary exists.
+                if b.capture==C.RUNNING and f.window_epoch==b.window_epoch and not o.match_id:
+                    self._map_orphans.append(o)
+                return False
+            if session.match_id==b.match_id and (f.window_epoch!=b.window_epoch or b.capture!=C.RUNNING):
                 self._note("map has no live or archived session",o);return False
-            if f.sequence<session.map_sequence or not o.map_id or (session.ended_sequence is not None and f.sequence>session.ended_sequence):return False
-            if session.map_id==o.map_id:return False
-            if session.closed_sequence is not None and f.window_epoch<session.window_epoch:return False
-            old=self._map_pending.get(session.match_id)
-            count=old[1]+1 if old and old[0]==o.map_id and f.sequence>old[2] else 1
-            self._map_pending[session.match_id]=(o.map_id,count,f.sequence)
-            self._map_pending={k:v for k,v in self._map_pending.items() if self.session(k)}
-            if o.verified or count>=2:
-                if session.map_id and session.map_id!=o.map_id:
-                    self._note("conflicting confirmed map",o);return False
-                self._replace_session(replace(session,map_id=o.map_id,map_sequence=f.sequence),"confirmed map",f.captured_at,E.MapConfirmed)
+            updated=self._map_vote(session,o)
+            if updated!=session:
+                self._replace_session(updated,"confirmed map",f.captured_at,E.MapConfirmed)
                 return True
             return False
         if f.window_epoch!=b.window_epoch or b.capture!=C.RUNNING:
@@ -139,6 +159,13 @@ class GameStateEngine:
         if target in ACTIVE and s is None:
             s=new_session(boundary,partial=target!=P.LOADING);self._store(s)
             items.append((E.MatchStarted,s.match_id))
+            retained=sorted((v for v in self._map_orphans if v.frame.window_epoch==s.window_epoch
+                       and contains(s,v.frame) and 0<=now-v.frame.captured_at<=20),key=lambda v:v.frame.sequence)
+            self._map_orphans.clear()
+            if len({v.map_id for v in retained})<=1:
+                for v in retained:s=self._map_vote(s,v)
+            if s.map_id:
+                self._store(s);items.append((E.MapConfirmed,s.match_id))
         if target==P.RESULTS and s:
             if s.ended_at is None:
                 s=replace(s,ended_at=boundary.captured_at,ended_sequence=boundary.sequence);self._store(s)
