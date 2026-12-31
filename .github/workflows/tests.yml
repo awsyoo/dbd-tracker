@@ -26,6 +26,16 @@ jobs:
           QT_QPA_PLATFORM: offscreen
           QT_SCALE_FACTOR: '2'
         run: python tracker.py --qt-self-test
+      - name: Qt production at 150 percent scale
+        env:
+          QT_QPA_PLATFORM: offscreen
+          QT_SCALE_FACTOR: '1.5'
+        run: python tracker.py --qt-production-self-test
+      - name: Qt production at 200 percent scale
+        env:
+          QT_QPA_PLATFORM: offscreen
+          QT_SCALE_FACTOR: '2'
+        run: python tracker.py --qt-production-self-test
 
   installer:
     timeout-minutes: 30

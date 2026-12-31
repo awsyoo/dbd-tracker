@@ -162,6 +162,13 @@ q=RecognitionQueue(sys.argv[1]);q.claim();os._exit(18)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM matches").fetchone()[0],50000)
             self.assertEqual(db.execute("SELECT id FROM matches ORDER BY julianday(played_at) DESC,id DESC LIMIT 100 OFFSET 49900").fetchall()[-1],(1,))
             self.assertIn("matches_time",str(db.execute("EXPLAIN QUERY PLAN SELECT id FROM matches ORDER BY julianday(played_at) DESC,id DESC LIMIT 100").fetchall()))
+        from dbd_tracker.storage.repositories.matches import Store
+        store=Store(self.path)
+        count,page=store.page_matches("survivor","2026",499,100)
+        self.assertEqual(count,50000)
+        self.assertEqual(len(page),100)
+        self.assertEqual(page[-1].id,1)
+        self.assertEqual(store.page_matches("killer","2026",0,100),(0,[]))
         queue=RecognitionQueue(self.path)
         failures=[]
         def producer():

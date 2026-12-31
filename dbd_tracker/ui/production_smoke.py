@@ -51,6 +51,21 @@ def run_smoke():
             wait(lambda:window.pages["matches"].model.rowCount()==before,"history")
             draft=services.history_draft(store.list_matches()[0].id)
             assert len(draft.rows)==5
+            # Verify actual edits and undo on the isolated profile, not just
+            # demonstration controls. The original scoreboard remains valid.
+            submitted=[{"character":row.character,"nickname":row.nickname,"score":row.score,
+                        "status":row.status,"outcome":row.outcome,"perks":row.perks} for row in draft.rows]
+            submitted[1]["nickname"]="CorrectedDemoScout"
+            services.save_draft(draft,submitted,draft.map_id,False)
+            assert services.history_draft(draft.key).rows[1].nickname=="CorrectedDemoScout"
+            corrections=services.corrections(draft.key)
+            assert corrections.total>0
+            correction=next(row[0] for row in corrections.rows if row[1]=="row:2:nickname" or str(row[1]).endswith(":nickname"))
+            services.undo_correction(draft.key,correction)
+            assert services.history_draft(draft.key).rows[1].nickname==draft.rows[1].nickname
+            # Verify history search preserves real nickname aliases and role.
+            assert services.matches(role="survivor",query="DemoScout").total==1
+            assert services.matches(role="killer",query="DemoScout").total==0
             window.open_draft(services.demo_draft)
             wait(lambda:window.review is not None,"demo review")
             window.review.commit()
