@@ -10,6 +10,7 @@ class Observation:
     state: str  # candidate / anonymous / self / unsupported / ambiguous
     confidence: float
     box: tuple=()
+    header_box: tuple=()
 
 
 @dataclass(frozen=True)

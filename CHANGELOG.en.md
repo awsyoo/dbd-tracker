@@ -2,6 +2,13 @@
 
 Recent releases and future changes. The complete historical record is available in the [Russian changelog](CHANGELOG.md). New releases require matching version sections in both files.
 
+## 0.14.4
+
+- Scoreboard recognition requires visual row structure, not the heading alone; a verified icon grid supports detection without a readable heading.
+- Individual OCR failures no longer abort the other scoreboard fields or rows.
+- Lobby OCR reuses unchanged positions while detecting character changes and periodically refreshing all labels.
+- Synthetic regression coverage only; real-match recognition accuracy remains unmeasured.
+
 ## 0.14.3
 
 - Shared banner detector and bounded exact-crop cache across phase recognition and the retained banner worker; no duplicate map scan from the managed overlay or timeline.

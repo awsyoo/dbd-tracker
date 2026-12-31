@@ -31,7 +31,7 @@ from dbd_tracker.capture.window_manager import GameWindow, select_game_window, f
 from dbd_tracker.map_stats import canonical_map_id,map_label,map_choices
 from scripts.update_app import latest_release, validate_checkout, UpdateRateLimited
 
-VERSION = "0.14.3"
+VERSION = "0.14.4"
 FROZEN = bool(getattr(sys, "frozen", False))
 # Bundled assets are in PyInstaller's _internal directory, not beside the exe.
 ROOT = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parents[1]
@@ -1611,11 +1611,10 @@ def choose_row(candidates, my_nick, threshold=0.80, role=None):
     agreeing=[c for c in valid if text_key(c[1])==text_key(nick)]
     conf=max(c[2] for c in agreeing)
     count=len(agreeing)
-    # Never silently combine a character from a competing nickname with
-    # the selected nickname. Only fall back to other reads if none of
-    # the agreeing ones has a known character.
+    # Keep character evidence tied to reads of the selected nickname.
+    # An unrelated identity cannot supply a missing character.
     matched=[c for c in agreeing if known_character(c)]
-    same_char=max(matched or valid,key=lambda c:(known_character(c),sum(char_key(d[0])==char_key(c[0]) for d in valid),c[4],c[2]))
+    same_char=max(matched or agreeing,key=lambda c:(known_character(c),sum(char_key(d[0])==char_key(c[0]) for d in agreeing),c[4],c[2]))
     name=canonical_character(same_char[0])
     status=classify(name,nick,bot,my_nick)
     reasons=[]
@@ -1814,6 +1813,28 @@ class Reader:
         return (result[0][0].strip(), float(result[0][1])) if result else ("",0.0)
 
     @staticmethod
+    def _attempt(action,fallback,field):
+        try:return action()
+        except MemoryError:raise
+        except Exception as exc:
+            from dbd_tracker.capture_broker import CaptureCancelled
+            if isinstance(exc,CaptureCancelled):raise
+            import logging
+            # No OCR text, nickname or image in the diagnostic log.
+            logging.getLogger("dbd_tracker.runtime").warning("Scoreboard %s: %s",field,type(exc).__name__)
+            return fallback
+
+    def _identity_read(self,crop,variant,engine=None):
+        return self._attempt(lambda:self.parse_boxes(self.boxes(variant,engine),crop),
+                             ("","",0.,False,False),"identity crop")
+
+    def _score_read(self,crop):
+        def read():
+            text,confidence=self.direct(crop)
+            return parse_score_text(text),confidence
+        return self._attempt(read,(None,0.),"score crop")
+
+    @staticmethod
     def parse_boxes(boxes, badge_source=None):
         # The name starts near x=6 or x=46 with a cross-play icon.
         chars = [(i,b) for i,b in enumerate(boxes) if -8 <= b[0] <= 65 and (sum(c.isalpha() for c in b[2])>=3 or re.match(r"^(?:2[BБ]|[AА]2)(?:\s|$)", b[2], re.I))]
@@ -1871,16 +1892,21 @@ class Reader:
         normalized_image=layout.normalize(source)
         a=cv2.cvtColor(np.asarray(normalized_image),cv2.COLOR_RGB2BGR)
         title_crop=original[65:195,:max(460,round(source.width*.25))]
-        title_boxes=self.boxes(title_crop)
-        if not scoreboard_title(title_boxes):
-            title_boxes=self.boxes(self.sharpen(title_crop))
-        if not scoreboard_title(title_boxes):
-            wider=original[:335,:min(source.width,1000)]
-            title_boxes=self.boxes(filtered_bgr(wider))
-        if not scoreboard_title(title_boxes):
-            cyrillic=self.cyrillic()
-            if cyrillic is not None:title_boxes=self.boxes(wider,cyrillic)
-        if not scoreboard_title(title_boxes):
+        from dbd_tracker.game_phase import in_match_overlay_heading
+        from dbd_tracker.recognition.detectors.scoreboard import inspect_scoreboard
+        wider=original[:335,:min(source.width,1000)]
+        title_boxes=[]
+        contradicted=False
+        for variant in (title_crop,self.sharpen(title_crop),filtered_bgr(wider)):
+            title_boxes=self._attempt(lambda:self.boxes(variant),[],"heading crop")
+            contradicted=in_match_overlay_heading([(b[2],b[3]) for b in title_boxes])
+            if contradicted or scoreboard_title(title_boxes):break
+        if not contradicted and not scoreboard_title(title_boxes) and not inspect_scoreboard(image,source=source,layout=layout).strong:
+            cyrillic=self._attempt(self.cyrillic,None,"alternate model")
+            if cyrillic is not None:
+                title_boxes=self._attempt(lambda:self.boxes(wider,cyrillic),[],"heading crop")
+                contradicted=in_match_overlay_heading([(b[2],b[3]) for b in title_boxes])
+        if contradicted or (not scoreboard_title(title_boxes) and not inspect_scoreboard(image,source=source,layout=layout).strong):
             raise ValueError("Не найден MATCH SCOREBOARD. Открой итоговую таблицу после завершения матча.")
         rows=[]
         for idx in range(5):
@@ -1888,7 +1914,7 @@ class Reader:
             y=298+116*idx
             crop=a[y-14:y+14,268:750]
             boost=self.sharpen(crop)
-            candidates = [self.parse_boxes(self.boxes(v),crop) for v in (crop,boost,255-boost)]
+            candidates = [self._identity_read(crop,v) for v in (crop,boost,255-boost)]
             # Use the relaxed threshold even if an old config still has
             # min_nickname_confidence=0.97. The new option is opt-in tuning.
             threshold=float(self.cfg.get("auto_review_min_confidence",0.80))
@@ -1897,28 +1923,28 @@ class Reader:
                 # A larger text crop can recover clipped glyphs, especially
                 # when the UI is scaled. Do not merge partial nickname guesses.
                 wider=a[y-17:y+19,264:775]
-                candidates.append(self.parse_boxes(self.boxes(wider),wider))
-                candidates.append(self.parse_boxes(self.boxes(filtered_bgr(wider)),wider))
-                cyrillic=self.cyrillic()
+                candidates.append(self._identity_read(wider,wider))
+                candidates.append(self._identity_read(wider,filtered_bgr(wider)))
+                cyrillic=self._attempt(self.cyrillic,None,"alternate model")
                 if cyrillic is not None:
-                    candidates.extend(self.parse_boxes(self.boxes(v,cyrillic),wider) for v in (wider,self.sharpen(wider)))
+                    candidates.extend(self._identity_read(wider,v,cyrillic) for v in (wider,self.sharpen(wider)))
                 name,nick,conf,status,reasons=choose_row(candidates,self.cfg["my_nickname"],threshold,role)
             score_crop=a[y+41:y+71,755:876]
-            score_text, score_conf=self.direct(score_crop)
-            alternatives=[(parse_score_text(score_text),score_conf)]
+            alternatives=[self._score_read(score_crop)]
+            score_conf=alternatives[0][1]
             if alternatives[0][0] is None or score_conf<.85:
                 score_boost=self.sharpen(score_crop)
                 for variant in (score_boost,255-score_boost,filtered_bgr(score_crop)):
-                    t,p=self.direct(variant)
-                    alternatives.append((parse_score_text(t),p))
+                    alternatives.append(self._score_read(variant))
             score,score_uncertain=choose_score(alternatives)
             if score is None:
                 reasons.append("очки не прочитаны")
             elif score_uncertain:
                 reasons.append("проверь очки")
-            outcome=detect_outcome(normalized_image.crop((220,y-20,260,y+23))) if role=="survivor" else "unknown"
+            outcome=self._attempt(lambda:detect_outcome(normalized_image.crop((220,y-20,260,y+23))),"unknown","outcome crop") if role=="survivor" else "unknown"
             if role=="survivor" and outcome=="unknown": reasons.append("проверь исход")
-            perks=tuple(None if non_perk_shape(c) else self.references.suggest(c,role)[0] for c in perk_crops(normalized_image,idx+1))
+            crops=self._attempt(lambda:perk_crops(normalized_image,idx+1),[],"perk regions")
+            perks=tuple(self._attempt(lambda c=c:None if non_perk_shape(c) else self.references.suggest(c,role)[0],None,"perk crop") for c in crops)
             rows.append(Row(idx+1,name,nick,role,score,status,conf,bool(reasons),"; ".join(reasons),outcome,normalize_perks(perks,role)))
         if sum(r.status=="self" for r in rows)!=1:
             # The match needs one manual correction, but don't flag every row.
@@ -3165,6 +3191,7 @@ def run_gui(cfg, store, *, preview_driver=None):
                                lambda:True,lambda:list(timers.settings.profiles.values()),lambda:overlay.settings.game_language,captures,ocr_pool,bridge=bridge)
         phases.portrait_detector=recognition.portraits
         phases.map_detector=recognition.maps
+        phases.scoreboard_detector=recognition.scoreboard
         for controller in (overlay,timers,timeline,streamers):
             controller.state_bridge=bridge
             controller.phase=bridge.current
@@ -3196,6 +3223,7 @@ def run_gui(cfg, store, *, preview_driver=None):
         stop,captures.monitor,capture_banner=lambda:captures.watch("map_watch",lambda rect:overlay_region(rect,"map")),on_scoreboard=lambda at:events.put(("scoreboard_seen",at)),session_id=bridge.match_for,always_detect=True,
         ocr_pool=ocr_pool,title_ocr_pool=recognition.title_ocr)
     screen_monitor.map_detector=recognition.maps
+    screen_monitor.scoreboard_detector=recognition.scoreboard
     live_timeline_window=None
     timeline_page=None
     def toggle_timeline(enabled):

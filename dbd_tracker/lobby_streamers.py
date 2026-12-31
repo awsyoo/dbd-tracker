@@ -111,7 +111,7 @@ def pair_labels(lines, catalog, my_nick="", audit=None, survivor=False):
         elif catalog.anonymous(name, char):state="anonymous"
         elif not candidates(name):state="unsupported"
         else:state="candidate"
-        observations.append(Observation(name,char,state,min(head.confidence,nick.confidence),nick.box))
+        observations.append(Observation(name,char,state,min(head.confidence,nick.confidence),nick.box,head.box))
         if state=="candidate":found.append(Player(char,name,nick.box))
     # Same OCR line cannot belong to two characters. Keep no ambiguous duplicates.
     unique=[p for p in found if sum(q.nickname.casefold()==p.nickname.casefold() for q in found)==1][:4]
@@ -122,7 +122,7 @@ def pair_labels(lines, catalog, my_nick="", audit=None, survivor=False):
             if ident in seen:continue
             seen.add(ident)
             if item.state=="candidate" and not any(p.nickname==item.nickname and p.character==item.character for p in unique):
-                item=Observation(item.nickname,item.character,"ambiguous_ocr",item.confidence,item.box)
+                item=Observation(item.nickname,item.character,"ambiguous_ocr",item.confidence,item.box,item.header_box)
             audit.append(item)
             if len(audit)>=4:break
     return unique
@@ -139,7 +139,7 @@ def with_unreadable_labels(lines,observations,catalog,survivor=False):
         width=max(.025,(head.box[2]-head.box[0])*.70)
         box=(max(0,head.center-width/2),head.box[3]+h*.12,min(1,head.center+width/2),head.box[3]+h*1.0)
         name=f"@unreadable:{key(char)}:{round(head.center*25)}"
-        result.append(Observation(name,char,"unreadable",head.confidence,box))
+        result.append(Observation(name,char,"unreadable",head.confidence,box,head.box))
         if len(result)>=4:break
     return result[:4]
 
@@ -239,9 +239,14 @@ def lobby_visual_evidence(previous,current,rows):
         return "departed"
     return "unknown"
 
+def slot_text_unchanged(previous,current,observation):
+    return label_unchanged(previous,current,observation.box,threshold=.95) and (
+        not observation.header_box or label_unchanged(previous,current,observation.header_box,threshold=.95))
+
+
 def lobby_labels_unchanged(previous,current,audit):
-    return bool(audit) and all(label_unchanged(previous,current,box) for box in
-        [(.75,.90,.89,.95),(.045,.928,.115,.965)]+[o.box for o in audit])
+    return bool(audit) and all(slot_text_unchanged(previous,current,o) for o in audit) and all(
+        label_unchanged(previous,current,box) for box in CONTROL_BOXES)
 
 
 class LobbyOCR:
@@ -285,7 +290,8 @@ class LobbyOCR:
             if line.box in targets and line.confidence<.95:
                 l,t,r,b=line.box
                 crop=image.crop((max(0,round(l*w)-3),max(0,round(t*h)-2),min(w,round(r*w)+3),min(h,round(b*h)+2)))
-                token=(line.text,round(line.center,2))
+                import hashlib
+                token=(getattr(self,"language","en"),line.text,crop.size,hashlib.blake2b(crop.tobytes(),digest_size=16).digest())
                 cached=self.name_cache.get(token)
                 now=time.monotonic()
                 if cached and now-cached[0]<12:name,conf=cached[1]
@@ -353,7 +359,46 @@ class LobbyOCR:
         if text:cache[token]=text;visual[zone]=(crop,text)
         return text
 
+    def _scan_known_slots(self,image,catalog,my_nick):
+        reference=getattr(self,"slot_reference",None)
+        if not reference:return None
+        previous,rows=reference
+        if previous.size!=image.size or len(rows)!=4 or any(not o.header_box or o.state in {"unreadable","ambiguous_ocr"} for o in rows):return None
+        rows=sorted(rows,key=lambda o:(o.box[0]+o.box[2])/2)
+        centres=[(o.box[0]+o.box[2])/2 for o in rows]
+        changed=[i for i,o in enumerate(rows) if not slot_text_unchanged(previous,image,o)]
+        if len(changed)>2:return None
+        zones={}
+        for i in changed:
+            o=rows[i];l,t,r,b=o.box;hl,ht,hr,hb=o.header_box
+            left=(centres[i-1]+centres[i])/2 if i else 0
+            right=(centres[i]+centres[i+1])/2 if i+1<len(rows) else 1
+            zone=(max(left,min(l,hl)-.025),max(0,min(t,ht)-.015),min(right,max(r,hr)+.025),min(1,max(b,hb)+.015))
+            if not 0<zone[2]-zone[0]<=.21 or not 0<zone[3]-zone[1]<=.13:return None
+            zones[i]=zone
+        result=[o for i,o in enumerate(rows) if i not in changed]
+        preview=getattr(self,"preview",lambda rows:None)
+        if result:preview(list(result))
+        for i in changed:
+            try:
+                lines=self.read_zone(image,zones[i],mask="local",scale=2)
+                refined=self.refine(image,lines,catalog,my_nick)
+                fresh=[];pair_labels(refined,catalog,my_nick,fresh)
+                fresh=with_unreadable_labels(refined,fresh,catalog)
+                fresh=[o for o in fresh if abs((o.box[0]+o.box[2])/2-centres[i])<=.045]
+                if len(fresh)==1:result.extend(fresh)
+            except (CaptureCancelled,MemoryError):raise
+            except Exception as exc:
+                import logging
+                logging.getLogger("dbd_tracker.runtime").warning("Lobby position OCR: %s",type(exc).__name__)
+            if result:preview(list(result))
+        # Never pass two conflicting observations of the same nickname to the resolver.
+        result=[o for o in result if o.state!="candidate" or sum(q.nickname.casefold()==o.nickname.casefold() for q in result)==1]
+        self.partial_scan=True
+        return result
+
     def scan(self, image, catalog, my_nick, audit=None):
+        self.partial_scan=False
         self.gate_reason="killer_emblem"
         ready=self.read_control(image,(.75,.90,.89,.95))
         if key(ready) in {"play","играть","поискигры","searchingformatch"}:
@@ -432,6 +477,10 @@ class LobbyOCR:
             if audit is not None:audit.extend(with_unreadable_labels(refined,rows,catalog))
             return True,players
         self.gate_reason="lobby"
+        partial=self._scan_known_slots(image,catalog,my_nick)
+        if partial is not None:
+            if audit is not None:audit.extend(partial)
+            return True,[Player(o.character,o.nickname,o.box) for o in partial if o.state=="candidate"]
         zone=(.24,.28,.65,.67)
         # Most killer-lobby labels are concentrated around the campsite.
         # Alternate the wider fallback instead of doing two large OCR jobs
@@ -796,15 +845,15 @@ class StreamerController:
                 self.messages.put(("captured",generation,captured_at))
             if not active():return
             reference=self.visual_reference
-            if (reference and self.lobby and time.monotonic()-self.last_full_ocr<3
-                    and len(reference[2])==4 and all(o.state!="unreadable" for o in reference[2])
-                    and all(o.state!="candidate" or o.confidence>=.95 or o.nickname in self.members.visits for o in reference[2])
-                    and lobby_labels_unchanged(reference[1],image,reference[2])):
+            reuse=(reference and self.lobby and time.monotonic()-self.last_full_ocr<3
+                    and len(reference[2])==4 and all(o.state not in {"unreadable","ambiguous_ocr"} for o in reference[2])
+                    and all(o.state!="candidate" or o.confidence>=.95 or o.nickname in self.members.visits for o in reference[2]))
+            if reuse and lobby_labels_unchanged(reference[1],image,reference[2]):
                 audit=list(reference[2])
                 players=[Player(o.character,o.nickname,o.box) for o in audit if o.state=="candidate"]
                 if active():self.messages.put(("scan",generation,True,players,audit,"lobby",captured_at,captured_at,set(),image))
                 return
-            self.last_full_ocr=time.monotonic()
+            self.ocr.slot_reference=(reference[1],reference[2]) if reuse else None
             audit=[]
             self.ocr.confirmed_lobby=self.phase()=="lobby" or self.lobby
             self.ocr.known_survivor=self.lobby and any(o.state=="self" for o in self.roster.rows.values())
@@ -816,7 +865,7 @@ class StreamerController:
                 self.messages.put(("captured",generation,fresh_at))
                 return fresh,fresh_at
             def verified_rows(rows,fresh):
-                verified=[o for o in rows if label_unchanged(image,fresh,o.box)]
+                verified=[o for o in rows if slot_text_unchanged(image,fresh,o)]
                 if (verified and any(label_unchanged(image,fresh,box) for box in CONTROL_BOXES)
                         and (not any(o.state=="self" for o in rows) or any(o.state=="self" for o in verified))):
                     return verified
@@ -832,6 +881,7 @@ class StreamerController:
             self.ocr.preview=preview
             with (self.ocr_pool.guard(lambda:active() and fresh(captured_at,20),priority=Priority.NORMAL,key="lobby") if self.ocr_pool is not None else nullcontext()):
                 lobby,players=self.ocr.scan(image,self.catalog,self.my_nick(),audit)
+            if not getattr(self.ocr,"partial_scan",False):self.last_full_ocr=time.monotonic()
             original_at=captured_at
             vacancy_image=image
             if lobby and audit and time.monotonic()-captured_at>=2 and active():

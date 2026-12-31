@@ -174,8 +174,8 @@ class ScoreboardInbox:
             if include_manual:self.manual.clear()
 
 
-def detect_scoreboard(image,read,*,wide=True):
-    """Same visible title as F9, without Continue, HUD, or phase prerequisites."""
+def scoreboard_heading(image,read,*,wide=True,fast=False):
+    """True: recognized title; False: explicit overlay; None: not readable."""
     from dbd_tracker.game_phase import exact_scoreboard_heading,in_match_overlay_heading
     from dbd_tracker.ocr_filters import local_text_contrast
     w,h=image.size
@@ -187,12 +187,23 @@ def detect_scoreboard(image,read,*,wide=True):
         # the exact scoreboard word, not merely "match results".
         import re
         return any(conf>=.82 and re.search(r"\bMATCH\s+SCOREBOARD\b|\bТАБЛИЦА\s+(?:РЕЗУЛЬТАТОВ|МАТЧА)\b",text.upper()) for text,conf in lines)
-    lines=read(title)
-    if verified(lines):return True
-    if verified(read(local_text_contrast(title))):return True
-    if not wide:return False
+    def check(lines):
+        if in_match_overlay_heading(lines):return False
+        return True if verified(lines) else None
+    result=check(read(title))
+    if result is not None or fast:return result
+    result=check(read(local_text_contrast(title)))
+    if result is not None or not wide:return result
     broader=image.crop((0,round(h*.015),round(w*.50),round(h*.29)))
-    return verified(read(local_text_contrast(broader)))
+    return check(read(local_text_contrast(broader)))
+
+
+def detect_scoreboard(image,read,*,wide=True):
+    """An actual row structure, not a title by itself, identifies a scoreboard."""
+    from dbd_tracker.recognition.detectors.scoreboard import inspect_scoreboard
+    evidence=inspect_scoreboard(image)
+    if not evidence.candidate:return False
+    return evidence.accepts(scoreboard_heading(image,read,wide=wide,fast=evidence.strong))
 
 
 class MapFrames:
@@ -242,7 +253,7 @@ class MapFrames:
 
 
 class MatchScreenMonitor:
-    """Dedicated lightweight title watcher and independent intro-banner worker."""
+    """Independent visual scoreboard watcher and retained intro-banner worker."""
     def __init__(self,capture,models,language,enabled,need_map,map_callback,map_snapshot,stop,monitor=None,capture_banner=None,on_scoreboard=lambda at:None,session_id=lambda at:"",always_detect=False,ocr_pool=None,title_ocr_pool=None):
         import queue
         self.capture=capture;self.models=models;self.language=language
@@ -252,9 +263,12 @@ class MatchScreenMonitor:
         self.session_id=session_id;self.always_detect=always_detect
         self.ocr_pool=ocr_pool;self.title_ocr_pool=title_ocr_pool
         self.map_detector=None
+        from dbd_tracker.recognition.detectors.scoreboard import ScoreboardDetector
+        self.scoreboard_detector=ScoreboardDetector()
         self.error="";self.workers=[]
         self.last_title=None
         self.title_scoreboard=False
+        self.last_heading=None
         self.engines={}
 
     def _reader(self,language,engines):
@@ -297,19 +311,25 @@ class MatchScreenMonitor:
                     if need_map and self.capture_banner is None:self._submit_map(image,at)
                     if enabled or self.always_detect:
                         pass_number+=1
-                        read=self._reader(self.language(),self.engines)
-                        # The title is static; reuse only identical pixels,
-                        # still compare the row contents on every positive frame.
-                        w,h=image.size
-                        title=image.crop((0,round(h*.015),round(w*.50),round(h*.29)))
-                        import hashlib
-                        token=hashlib.blake2b(title.tobytes(),digest_size=16).digest()
-                        if token!=self.last_title or at-last_title_check>=2.25:
-                            from contextlib import nullcontext
-                            from dbd_tracker.recognition.scheduler import Priority
-                            with (self.title_ocr_pool.guard(lambda:not self.stop.is_set(),priority=Priority.CRITICAL,key="scoreboard_watch") if self.title_ocr_pool is not None else nullcontext()):
-                                self.title_scoreboard=detect_scoreboard(image,read,wide=pass_number%3!=2)
-                            self.last_title=token;last_title_check=at
+                        evidence=self.scoreboard_detector.inspect(image,at)
+                        # Never start OCR on gameplay merely to look for a title.
+                        # Reuse static heading text, but verify row shape every frame.
+                        self.title_scoreboard=False
+                        if evidence.candidate:
+                            w,h=image.size;language=self.language()
+                            title=image.crop((0,round(h*.015),round(w*.50),round(h*.29)))
+                            import hashlib
+                            token=(language,hashlib.blake2b(title.tobytes(),digest_size=16).digest())
+                            if token!=self.last_title or at-last_title_check>=(.6 if self.last_heading is None else 2.25):
+                                from contextlib import nullcontext
+                                from dbd_tracker.recognition.scheduler import Priority
+                                try:
+                                    read=self._reader(language,self.engines)
+                                    with (self.title_ocr_pool.guard(lambda:not self.stop.is_set(),priority=Priority.CRITICAL,key="scoreboard_watch") if self.title_ocr_pool is not None else nullcontext()):
+                                        self.last_heading=scoreboard_heading(image,read,wide=pass_number%3!=2,fast=evidence.strong)
+                                except Exception:self.last_heading=None
+                                self.last_title=token;last_title_check=at
+                            self.title_scoreboard=evidence.accepts(self.last_heading)
                         if self.monitor:self.monitor.scan("scoreboard_watch",(time.monotonic()-at)*1000)
                         if self.title_scoreboard and not self.stop.is_set():
                             if self.always_detect:self.on_scoreboard(at)

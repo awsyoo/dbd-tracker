@@ -211,7 +211,7 @@ class PhaseController:
         self.bridge=bridge;self.capture_interval=lambda:.85;self.state=PhaseState() if bridge is None else None;self.game=None;self.generation=0;self.timer=None;self.worker=None;self.closed=False
         self.results=queue.Queue();self.last_scan=-1e9;self.last_map=-1e9;self.features=ExactFeatures()
         self.ocr=None;self.ocr_lang=None;self.ocr_cache=None;self.control_cache=None;self.error=""
-        self.map_visit=MapVisit() if bridge is None else None;self.track_maps=lambda:False;self.timeline_maps=lambda:False;self.hud_hint=lambda:None;self.portrait_detector=None;self.map_detector=None
+        self.map_visit=MapVisit() if bridge is None else None;self.track_maps=lambda:False;self.timeline_maps=lambda:False;self.hud_hint=lambda:None;self.portrait_detector=None;self.map_detector=None;self.scoreboard_detector=None
     def current(self):return self.bridge.current() if self.bridge else self.state.current(time.monotonic())
     def streamer_phase(self):return self.current() if self.bridge else self.state.streamer_phase(time.monotonic())
     def scoreboard_visible(self):return self.current()=="results" if self.bridge else self.state.scoreboard_visible(time.monotonic())
@@ -256,6 +256,9 @@ class PhaseController:
             controls=ExactOCR(lambda:SimpleNamespace(read=engine().read_control),check,self.control_cache)
             with (self.pool.guard(lambda:active() and fresh(frame.captured_at,20,allow_missing=True),priority=Priority.MEDIUM,key="phase") if self.pool is not None else nullcontext()):
                 evidence=probe(game.bbox,frame.capture,reader.read,profiles,self.features,read_map,controls.read,self.track_maps() or self.timeline_maps(),portrait_detector=self.portrait_detector,map_detector=self.map_detector,language=lang)
+            if evidence.scoreboard and self.scoreboard_detector is not None:
+                structural=self.scoreboard_detector.inspect(frame.capture(game.bbox),frame.captured_at)
+                if not structural.accepts(True):evidence=Evidence()
             check();self.results.put((generation,frame.captured_at or now,evidence,""))
         except CaptureCancelled:return
         except Exception as exc:
