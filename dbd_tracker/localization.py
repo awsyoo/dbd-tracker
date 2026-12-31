@@ -2,6 +2,16 @@
 from __future__ import annotations
 
 EN = {
+    "Очередь матчей": "Match queue",
+    "Хранилище": "Storage",
+    "Проверка закрыта. Черновик сохранён в очереди.": "Review closed. Draft retained in match queue.",
+    "Снимок F9 сохранён. Ожидает распознавания.": "F9 capture saved. Waiting for recognition.",
+    "Снимок распознан. Требуется проверка.": "Capture recognized. Review required.",
+    "Матч сохранён локально.": "Match saved locally.",
+    "Ошибка распознавания. Снимок сохранён в очереди.": "Recognition failed. Capture retained in queue.",
+    "Ошибка сохранения. Черновик сохранён в очереди: ": "Save failed. Draft retained in queue: ",
+    "Ошибка экспорта. Матчи сохранены локально. ": "Export failed. Matches saved locally. ",
+    "Поле":"Field", "Было":"Before", "Стало":"After", "Состояние":"Status", "Отменено":"Undone",
     "Импорт изображений": "Import artwork",
     "Импорт иконок перков": "Import perk icons",
     "Уведомления": "Notifications",

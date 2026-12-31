@@ -66,8 +66,8 @@ class HeatmapTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             store=tracker.Store(Path(d)/"db.sqlite");rows=tracker.demo_match("TestUser")
             stamp="2026-12-21T05:15:12+05:00"
-            self.assertTrue(store.add(rows,"TestUser",played_at=stamp))
-            self.assertFalse(store.add(rows,"TestUser",played_at="2026-12-22T10:00:00+05:00"))
+            self.assertTrue(store.add(rows,"TestUser",played_at=stamp,match_id="1"*32))
+            self.assertFalse(store.add(rows,"TestUser",played_at="2026-12-22T10:00:00+05:00",match_id="1"*32))
             _,edited=store.load_match(1,"TestUser")
             store.edit_match(1,edited,"TestUser")
             self.assertEqual(store.list_matches()[0].date,stamp)

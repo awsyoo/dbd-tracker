@@ -15,6 +15,8 @@ import sys
 import threading
 import time
 import unicodedata
+if __name__=="__main__":
+    sys.modules.setdefault("dbd_tracker.tracker",sys.modules[__name__])
 from contextlib import closing
 from dataclasses import dataclass, asdict, replace
 from datetime import datetime, timedelta
@@ -31,7 +33,7 @@ from dbd_tracker.capture.window_manager import GameWindow, select_game_window, f
 from dbd_tracker.map_stats import canonical_map_id,map_label,map_choices
 from scripts.update_app import latest_release, validate_checkout, UpdateRateLimited
 
-VERSION = "0.14.6"
+VERSION = "0.15.6"
 FROZEN = bool(getattr(sys, "frozen", False))
 # Bundled assets are in PyInstaller's _internal directory, not beside the exe.
 ROOT = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parents[1]
@@ -1689,7 +1691,7 @@ def review_status(character,nickname,selected,my_nick):
     actual=classify(character,nickname,False,my_nick)
     if actual=="self": return "self"
     if selected=="self": return "self"
-    if selected in ("skip","anonymous"): return selected
+    if selected in ("skip","anonymous","bot"): return selected
     return actual
 
 def prefix_split(text):
@@ -2072,6 +2074,10 @@ class MatchData:
     known: int
     my_perks_json: str = "[]"
     map_id: str = ""
+    def __post_init__(self):
+        # SQL NULL is exposed through the legacy presentation adapter.
+        if self.score is None:self.score=-1
+        if self.map_id is None:self.map_id=""
     @property
     def complete(self):
         return self.known==4 and (self.dead or 0)+(self.escaped or 0)==4
@@ -2152,6 +2158,9 @@ class Encounter:
     perks_json: str = "[]"
     identity: str = ""  # Explicit local evidence, never inferred from a character or perk.
 
+    def __post_init__(self):
+        if self.score is None:object.__setattr__(self,"score",-1)
+
     @property
     def named(self):
         return self.status=="player" and bool(self.nick.strip())
@@ -2211,7 +2220,7 @@ def encounter_values(match_id, row, own):
     status=row.status if row.status in ("player","anonymous","skip","bot") else "skip"
     return (match_id,row.slot,nick,text_key(nick),row.character,row.role,
             ("ally" if row.role==own.role else "opponent") if own.role!="unknown" else "unknown",
-            row.score,row.outcome,status,json.dumps(row.perks,ensure_ascii=False))
+            row.score if optional_score(row.score)>=0 else None,row.outcome,status,json.dumps(row.perks,ensure_ascii=False))
 
 ENCOUNTER_INSERT="""INSERT OR IGNORE INTO encounters
 (match_id,slot,nickname,nickname_key,character,role,relation,score,outcome,status,perks)
@@ -2228,7 +2237,7 @@ def match_result(rows, own):
             counts["left"] if known else None,known)
 
 def match_values(rows,own,result):
-    return (own.role,own.character,own.score,sum(r.status=="anonymous" for r in rows),
+    return (own.role,own.character,own.score if optional_score(own.score)>=0 else None,sum(r.status=="anonymous" for r in rows),
             sum(r.status=="bot" for r in rows),sum(r.status=="skip" for r in rows),
             *result,json.dumps(own.perks,ensure_ascii=False),own.slot)
 
@@ -2245,430 +2254,7 @@ def history_search_terms(character):
 
 
 
-class Store:
-    def __init__(self, path):
-        self.path=Path(path)
-        self.path.parent.mkdir(parents=True,exist_ok=True)
-        with closing(sqlite3.connect(self.path)) as db, db:
-            db.executescript("""
-            PRAGMA journal_mode=WAL;
-            CREATE TABLE IF NOT EXISTS matches(
-              id INTEGER PRIMARY KEY, fingerprint TEXT UNIQUE NOT NULL, played_at TEXT NOT NULL,
-              my_role TEXT NOT NULL, my_character TEXT NOT NULL, my_score INTEGER NOT NULL,
-              anonymous_count INTEGER NOT NULL, bot_count INTEGER NOT NULL, skipped_count INTEGER NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS encounters(
-              match_id INTEGER NOT NULL REFERENCES matches(id), slot INTEGER NOT NULL,
-              nickname TEXT NOT NULL, nickname_key TEXT NOT NULL, character TEXT NOT NULL,
-              role TEXT NOT NULL, relation TEXT NOT NULL, score INTEGER NOT NULL,
-              PRIMARY KEY(match_id,slot)
-            );
-            CREATE TABLE IF NOT EXISTS match_capture_aliases(
-              fingerprint TEXT PRIMARY KEY, match_id INTEGER NOT NULL REFERENCES matches(id)
-            );
-            CREATE TABLE IF NOT EXISTS player_identity_labels(
-              match_id INTEGER NOT NULL REFERENCES matches(id), slot INTEGER NOT NULL,
-              nickname_key TEXT NOT NULL, label TEXT NOT NULL,
-              PRIMARY KEY(match_id,slot)
-            );
-            CREATE TABLE IF NOT EXISTS player_twitch_candidates(
-              nickname_key TEXT NOT NULL, login TEXT NOT NULL, checked_at REAL NOT NULL,
-              PRIMARY KEY(nickname_key,login)
-            );
-            CREATE TABLE IF NOT EXISTS deleted_matches(
-              id INTEGER PRIMARY KEY, played_at TEXT NOT NULL
-            );
-            """)
-            # Non-destructive, repeatable migration. Previous results are unknown,
-            # never inferred from scores, character choices or death assumptions.
-            for table,columns in {
-              "matches":{"my_outcome":"TEXT NOT NULL DEFAULT 'unknown'","dead_count":"INTEGER","escape_count":"INTEGER","left_count":"INTEGER","outcome_count":"INTEGER NOT NULL DEFAULT 0","my_perks":"TEXT NOT NULL DEFAULT '[]'","my_slot":"INTEGER NOT NULL DEFAULT 0","manually_edited":"INTEGER NOT NULL DEFAULT 0","map_id":"TEXT NOT NULL DEFAULT ''"},
-              "encounters":{"outcome":"TEXT NOT NULL DEFAULT 'unknown'","status":"TEXT NOT NULL DEFAULT 'player'","perks":"TEXT NOT NULL DEFAULT '[]'"}
-            }.items():
-                present={r[1] for r in db.execute(f"PRAGMA table_info({table})")}
-                for name,definition in columns.items():
-                    if name not in present: db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
-
-    def encounter_counts(self,names):
-        keys={name:text_key(name) for name in names if text_key(name)}
-        if not keys:return {}
-        values=list(set(keys.values()))
-        marks=",".join("?" for _ in values)
-        with closing(sqlite3.connect(self.path)) as db:
-            counts=dict(db.execute(f"""SELECT e.nickname_key,COUNT(DISTINCT e.match_id)
-                FROM encounters e JOIN matches m ON m.id=e.match_id
-                WHERE e.status='player' AND e.nickname_key IN ({marks})
-                GROUP BY e.nickname_key""",values).fetchall())
-            ambiguous={r[0] for r in db.execute(f"""SELECT nickname_key FROM encounters
-                WHERE status='player' AND nickname_key IN ({marks})
-                GROUP BY nickname_key,match_id HAVING COUNT(*)>1
-                UNION SELECT nickname_key FROM player_identity_labels WHERE nickname_key IN ({marks})""",values+values)}
-        return {name:None if key in ambiguous else counts.get(key,0) for name,key in keys.items()}
-
-    @staticmethod
-    def legacy_alias_fingerprint(db, rows, own, fingerprint):
-        if len(rows)!=5 or own.role not in ("killer","survivor") or any(
-            not r.character or r.score<0 for r in rows
-        ):
-            return fingerprint
-        if db.execute("SELECT 1 FROM matches WHERE fingerprint=?",(fingerprint,)).fetchone():
-            return fingerprint
-        # Match only complete historical scoreboards with the same own role and
-        # score, and the same multiset of canonical (role, character, score).
-        wanted=sorted((r.role,canonical_character(r.character),r.score) for r in rows)
-        for mid,old_fp,old_char in db.execute(
-            "SELECT id,fingerprint,my_character FROM matches WHERE my_role=? AND my_score=?",
-            (own.role,own.score)
-        ):
-            saved=db.execute("SELECT role,character,score FROM encounters WHERE match_id=?",(mid,)).fetchall()
-            if len(saved)!=4:
-                continue
-            old=sorted([(own.role,canonical_character(old_char),own.score)]+[
-                (role,canonical_character(char),score) for role,char,score in saved])
-            if old==wanted:
-                return old_fp
-        return fingerprint
-
-    def add(self, rows, my_nick, timeline_id=None, *, played_at=None,map_id="",match_id=""):
-        rows,own=normalize_submission(rows,my_nick)
-        survivors=[r for r in rows if r.role=="survivor"]
-        result_data=match_result(rows,own)
-        known=result_data[-1]
-        fingerprint=session_fingerprint(match_id) if match_id else signature(rows)
-        with closing(sqlite3.connect(self.path)) as db, db:
-            db.execute("PRAGMA foreign_keys=ON")
-            db.execute("BEGIN IMMEDIATE")
-            alias=db.execute("SELECT m.fingerprint FROM match_capture_aliases a JOIN matches m ON m.id=a.match_id WHERE a.fingerprint=?",(fingerprint,)).fetchone()
-            if alias:fingerprint=alias[0]
-            elif not match_id:fingerprint=self.legacy_alias_fingerprint(db,rows,own,fingerprint)
-            next_id=db.execute("SELECT MAX(value)+1 FROM (SELECT COALESCE(MAX(id),0) AS value FROM matches UNION ALL SELECT COALESCE(MAX(id),0) FROM deleted_matches)").fetchone()[0]
-            result=db.execute("""INSERT OR IGNORE INTO matches(id,fingerprint,played_at,my_role,my_character,my_score,anonymous_count,bot_count,skipped_count,my_outcome,dead_count,escape_count,left_count,outcome_count,my_perks,my_slot,map_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",(next_id,fingerprint,played_at or datetime.now().astimezone().isoformat(timespec="seconds"),*match_values(rows,own,result_data),canonical_map_id(map_id)))
-            if not result.rowcount:
-                mid,old_known,old_role,old_my_perks,edited=db.execute("SELECT id,outcome_count,my_role,my_perks,manually_edited FROM matches WHERE fingerprint=?",(fingerprint,)).fetchone()
-                if timeline_id:
-                    from dbd_tracker.timeline import TimelineStore
-                    TimelineStore.link(db,timeline_id,mid,rows)
-                if edited:return False
-                if canonical_map_id(map_id):db.execute("UPDATE matches SET map_id=? WHERE id=? AND map_id=''",(map_id,mid))
-                if known and known>=old_known:
-                    db.execute("UPDATE matches SET my_outcome=CASE WHEN ?='unknown' THEN my_outcome ELSE ? END,dead_count=?,escape_count=?,left_count=?,outcome_count=? WHERE id=?",(result_data[0],result_data[0],*result_data[1:],mid))
-                    for r in survivors:
-                        if r.outcome!="unknown" and r.status=="player":
-                            key=text_key(r.nickname)
-                            if sum(text_key(x.nickname)==key and x.character==r.character for x in survivors if x.status=="player")!=1:continue
-                            seats=db.execute("SELECT slot FROM encounters WHERE match_id=? AND nickname_key=? AND character=? AND status='player'",(mid,key,r.character)).fetchall()
-                            if len(seats)==1:
-                                db.execute("UPDATE encounters SET outcome=? WHERE match_id=? AND slot=?",(r.outcome,mid,seats[0][0]))
-                # Recapturing a legacy scoreboard can fill its missing seats.
-                # Require the same own role and compatible saved seat identities.
-                # Preserve previous corrected visible nicknames.
-                if old_role==own.role and own.role in ("survivor","killer"):
-                    incoming={r.slot:r for r in rows if r.status!="self"}
-                    existing=db.execute("SELECT slot,character,role,score,status FROM encounters WHERE match_id=?",(mid,)).fetchall()
-                    def compatible(saved):
-                        slot,char,role,score,status=saved
-                        r=incoming.get(slot)
-                        return (r is not None and r.role==role
-                                and (not char or not r.character or same_character(char,r.character))
-                                and (score<0 or r.score<0 or score==r.score))
-                    if len(incoming)==4 and all(compatible(e) for e in existing):
-                        db.execute("UPDATE matches SET my_perks=? WHERE id=?",(json.dumps(merge_perks(old_my_perks,own.perks,own.role),ensure_ascii=False),mid))
-                        for r in incoming.values():
-                            db.execute(ENCOUNTER_INSERT,encounter_values(mid,r,own))
-                            saved=db.execute("SELECT perks FROM encounters WHERE match_id=? AND slot=?",(mid,r.slot)).fetchone()[0]
-                            db.execute("UPDATE encounters SET perks=? WHERE match_id=? AND slot=?", (json.dumps(merge_perks(saved,r.perks,r.role),ensure_ascii=False),mid,r.slot))
-                            if r.status=="player":
-                                db.execute("""UPDATE encounters SET nickname=?,nickname_key=?,status='player',
-                                    character=CASE WHEN character='' THEN ? ELSE character END,
-                                    score=CASE WHEN score<0 THEN ? ELSE score END
-                                    WHERE match_id=? AND slot=? AND status<>'player'""",
-                                    (r.nickname,text_key(r.nickname),r.character,r.score,mid,r.slot))
-                            if r.outcome!="unknown" and known>=old_known:
-                                db.execute("UPDATE encounters SET outcome=? WHERE match_id=? AND slot=?",(r.outcome,mid,r.slot))
-                return False
-            mid=result.lastrowid
-            # A named encounter and an occupied seat are different concepts.
-            # All other participants belong in match history, even if their
-            # nick is hidden, skipped or unreadable. Only named players aggregate.
-            db.executemany(ENCOUNTER_INSERT,[encounter_values(mid,r,own) for r in rows if r.status!="self"])
-            if timeline_id:
-                from dbd_tracker.timeline import TimelineStore
-                TimelineStore.link(db,timeline_id,mid,rows)
-            return True
-
-    def fill_detected_map(self,fingerprint,map_id):
-        """Backfill a verified map only for the exact unedited saved match."""
-        if not canonical_map_id(map_id):return False,False
-        with closing(sqlite3.connect(self.path,timeout=.2)) as db, db:
-            row=db.execute("SELECT id,map_id,manually_edited FROM matches WHERE fingerprint=?",(fingerprint,)).fetchone()
-            if row is None:
-                row=db.execute("""SELECT id,map_id,manually_edited FROM matches
-                    WHERE id=(SELECT match_id FROM match_capture_aliases WHERE fingerprint=?)""",(fingerprint,)).fetchone()
-            if row is None:return False,False
-            if row[1] or row[2]:return True,False
-            updated=db.execute("UPDATE matches SET map_id=? WHERE id=? AND map_id='' AND manually_edited=0",(map_id,row[0])).rowcount
-            return True,bool(updated)
-
-    def list_matches(self, role="", query=""):
-        """Return list metadata without calculating the entire statistics report."""
-        q=text_key(query)
-        with closing(sqlite3.connect(self.path)) as db, db:
-            matches=[MatchData(*r) for r in db.execute(f"SELECT {MATCH_COLUMNS} FROM matches ORDER BY id DESC")]
-            matches.sort(key=lambda m:(safe_date_order(m.date),m.id),reverse=True)
-            if role:matches=[m for m in matches if m.role==role]
-            if not q:return matches
-            terms=collections.defaultdict(list)
-            for mid,nick,char in db.execute("SELECT match_id,nickname,character FROM encounters"):
-                terms[mid].extend([nick,*history_search_terms(char)])
-        return [m for m in matches if any(q in text_key(str(v)) for v in (str(m.id),local_datetime(m.date),*history_search_terms(m.character),map_label(m.map_id,"ru"),map_label(m.map_id,"en"),*terms[m.id]))]
-
-    def matchup_history(self):
-        """Consistent snapshot of survivor matches and opposing killer seats, without nicknames."""
-        with closing(sqlite3.connect(self.path)) as db, db:
-            db.execute("BEGIN")
-            matches=[MatchData(*r) for r in db.execute(f"SELECT {MATCH_COLUMNS} FROM matches WHERE my_role='survivor' ORDER BY id DESC")]
-            seats=[]
-            for mid,character in db.execute("""SELECT e.match_id,e.character FROM encounters e
-                JOIN matches m ON m.id=e.match_id WHERE m.my_role='survivor' AND e.role='killer'"""):
-                base=canonical_character(character)
-                seats.append((mid,base if CHARACTERS.get(base,{}).get("role")=="killer" else ""))
-        return matches,seats
-
-    def player_history(self):
-        """One consistent read snapshot containing only named encounters."""
-        with closing(sqlite3.connect(self.path)) as db, db:
-            db.execute("BEGIN")
-            entries=[Encounter(*r) for r in db.execute("""SELECT m.played_at,e.nickname,e.character,e.role,e.relation,m.my_role,m.my_character,e.score,m.id,e.outcome,e.status,e.slot,e.perks,COALESCE(i.label,'')
-                FROM encounters e JOIN matches m ON m.id=e.match_id
-                LEFT JOIN player_identity_labels i ON i.match_id=e.match_id AND i.slot=e.slot AND i.nickname_key=e.nickname_key
-                WHERE e.status='player' AND trim(e.nickname)<>'' ORDER BY m.id DESC,e.slot""")]
-            matches={m.id:m for m in (MatchData(*r) for r in db.execute(f"SELECT {MATCH_COLUMNS} FROM matches"))}
-        return entries,matches
-
-    def set_player_identity(self, match_id, slot, nickname, label):
-        """Assign an explicit local label to one encounter; no account ID guessing."""
-        label=" ".join(label.split())[:80]
-        key=text_key(nickname)
-        with closing(sqlite3.connect(self.path)) as db,db:
-            db.execute("BEGIN IMMEDIATE")
-            if not db.execute("SELECT 1 FROM encounters WHERE match_id=? AND slot=? AND nickname_key=? AND status='player'",(match_id,slot,key)).fetchone():
-                raise ValueError("Встреча больше не существует.")
-            if label:
-                others=db.execute("SELECT label FROM player_identity_labels WHERE match_id=? AND nickname_key=? AND slot<>?",(match_id,key,slot))
-                if any(text_key(x[0])==text_key(label) for x in others):
-                    raise ValueError("Два участника одного матча не могут быть одним игроком.")
-                db.execute("INSERT OR REPLACE INTO player_identity_labels VALUES(?,?,?,?)",(match_id,slot,key,label))
-            else:
-                db.execute("DELETE FROM player_identity_labels WHERE match_id=? AND slot=?",(match_id,slot))
-
-    def remember_twitch(self, values):
-        """Keep only positive nickname candidates for actually recorded players."""
-        from dbd_tracker.twitch_api import LOGIN,candidates
-        with closing(sqlite3.connect(self.path)) as db,db:
-            for name,(login,checked) in values.items():
-                if not LOGIN.fullmatch(login) or login not in candidates(name):continue
-                key=text_key(name)
-                db.execute("""INSERT INTO player_twitch_candidates(nickname_key,login,checked_at)
-                    SELECT ?,?,? WHERE EXISTS(SELECT 1 FROM encounters WHERE nickname_key=? AND status='player')
-                    ON CONFLICT(nickname_key,login) DO UPDATE SET checked_at=MAX(checked_at,excluded.checked_at)""",
-                    (key,login,checked,key))
-
-    def player_twitch(self, nickname):
-        with closing(sqlite3.connect(self.path)) as db:
-            return db.execute("SELECT login,checked_at FROM player_twitch_candidates WHERE nickname_key=? ORDER BY checked_at DESC,login",(text_key(nickname),)).fetchall()
-
-    @staticmethod
-    def _prune_player_metadata(db):
-        db.execute("""DELETE FROM player_identity_labels WHERE NOT EXISTS(
-            SELECT 1 FROM encounters e WHERE e.match_id=player_identity_labels.match_id
-            AND e.slot=player_identity_labels.slot AND e.nickname_key=player_identity_labels.nickname_key
-            AND e.status='player')""")
-        db.execute("""DELETE FROM player_twitch_candidates WHERE NOT EXISTS(
-            SELECT 1 FROM encounters e WHERE e.nickname_key=player_twitch_candidates.nickname_key AND e.status='player')""")
-
-    def perk_observations(self):
-        """Read all participant builds in a single snapshot, including anonymous seats."""
-        from dbd_tracker.perk_analysis import Observation
-        with closing(sqlite3.connect(self.path)) as db, db:
-            db.execute("BEGIN")
-            matches=[MatchData(*r) for r in db.execute(f"SELECT {MATCH_COLUMNS} FROM matches")]
-            history=collections.defaultdict(list)
-            for r in db.execute("""SELECT m.played_at,e.nickname,e.character,e.role,e.relation,m.my_role,m.my_character,e.score,m.id,e.outcome,e.status,e.slot,e.perks
-                FROM encounters e JOIN matches m ON m.id=e.match_id ORDER BY m.id,e.slot"""):
-                e=Encounter(*r);history[e.match_id].append(e)
-        result=[]
-        for m in matches:
-            killer_result=(m.dead or 0)/4 if m.complete else None
-            def outcome(role,value):
-                if role=="survivor":
-                    return 1.0 if value=="escaped" else 0.0 if value in ("dead","sacrificed") else None
-                return killer_result if role=="killer" else None
-            def outcome_label(role,value):
-                return ("partial" if m.known and not m.complete else "unknown") if role=="killer" else value
-            result.append(Observation(m.id,m.date,m.role,"self",decode_perks(m.my_perks_json,m.role),
-                                      outcome(m.role,m.my_outcome),canonical_character(m.character),m.score,outcome_label(m.role,m.my_outcome)))
-            for e in fill_legacy_participants(m,history[m.id]):
-                result.append(Observation(m.id,e.date,e.role,e.relation,decode_perks(e.perks_json,e.role),
-                                          outcome(e.role,e.outcome),canonical_character(e.character),e.score,outcome_label(e.role,e.outcome)))
-        return result
-
-    @staticmethod
-    def _load_match(db, match_id, my_nick):
-        item=db.execute(f"SELECT {MATCH_COLUMNS},my_slot FROM matches WHERE id=?",(match_id,)).fetchone()
-        if item is None:raise ValueError("Матч не найден.")
-        m=MatchData(*item[:-1]); own_slot=item[-1]
-        entries=[Encounter(*r) for r in db.execute("""SELECT m.played_at,e.nickname,e.character,e.role,e.relation,m.my_role,m.my_character,e.score,m.id,e.outcome,e.status,e.slot,e.perks
-             FROM encounters e JOIN matches m ON m.id=e.match_id WHERE m.id=? ORDER BY e.slot""",(match_id,))]
-        occupied={e.slot:e for e in entries}
-        if any(slot not in range(1,6) or e.role!=("killer" if slot==5 else "survivor") for slot,e in occupied.items()):
-            raise ValueError("Не удалось безопасно открыть старые строки матча.")
-        if m.role in ("survivor","killer"):
-            choices=[i for i in (range(1,5) if m.role=="survivor" else (5,)) if i not in occupied]
-            if not choices:raise ValueError("Не удалось безопасно открыть старые строки матча.")
-            if own_slot not in choices:own_slot=choices[0]
-        else:own_slot=0
-        legacy=fill_legacy_participants(m,entries)
-        implied=next((e.outcome for e in legacy if e.slot==0 and e.role=="survivor"),"unknown")
-        rows=[]
-        for slot in range(1,6):
-            role="killer" if slot==5 else "survivor"
-            if slot==own_slot:
-                rows.append(Row(slot,m.character,my_nick,role,m.score,"self",1.,False,outcome=m.my_outcome,perks=normalize_perks(decode_perks(m.my_perks_json,role),role)))
-            elif slot in occupied:
-                e=occupied[slot]
-                status=e.status if e.status in ("player","anonymous","skip") else "skip"
-                rows.append(Row(slot,e.character,e.nick if e.named else "",role,e.score,status,1.,False,outcome=e.outcome,perks=normalize_perks(decode_perks(e.perks_json,role),role)))
-            else:
-                rows.append(Row(slot,"","",role,-1,"skip",0.,False,outcome=implied if role=="survivor" else "unknown"))
-        return m,rows
-
-    def load_match(self, match_id, my_nick):
-        with closing(sqlite3.connect(self.path)) as db, db:
-            return self._load_match(db, match_id, my_nick)
-
-    def edit_match(self, match_id, rows, my_nick, *, map_id=None):
-        # The stored seat marked "self" is authoritative in history editing,
-        # even if the configured nickname has changed since that match.
-        if sorted(r.slot for r in rows)!=[1,2,3,4,5] or any(r.role!=("killer" if r.slot==5 else "survivor") for r in rows):
-            raise ValueError("Ожидается пять участников матча.")
-        if sum(r.status=="self" for r in rows)>1:raise ValueError("Выбери только одну собственную строку.")
-        rows,own=normalize_submission(sorted(rows,key=lambda r:r.slot),"")
-        result=match_result(rows,own)
-        fingerprint=signature(rows)
-        with closing(sqlite3.connect(self.path)) as db, db:
-            db.execute("PRAGMA foreign_keys=ON")
-            db.execute("BEGIN IMMEDIATE")
-            old,old_rows=self._load_match(db,match_id,my_nick)
-            # Preserve old aggregate results if a legacy seat had no individual
-            # outcome and only another field was edited.
-            if old.role==own.role and all(a.outcome==b.outcome for a,b in zip(old_rows,rows)):
-                result=(result[0],old.dead,old.escaped,old.left,old.known)
-            saved_identity=db.execute("SELECT fingerprint FROM matches WHERE id=?",(match_id,)).fetchone()[0]
-            if not saved_identity.startswith("session:"):
-                other=db.execute("""SELECT id FROM matches WHERE fingerprint=? AND id<>?
-                                  UNION SELECT match_id FROM match_capture_aliases WHERE fingerprint=? AND match_id<>?""",(fingerprint,match_id,fingerprint,match_id)).fetchone()
-                if other:raise ValueError("Изменения совпадают с другим сохранённым матчем.")
-                db.execute("INSERT OR IGNORE INTO match_capture_aliases(fingerprint,match_id) VALUES(?,?)",(fingerprint,match_id))
-            db.execute("""UPDATE matches SET my_role=?,my_character=?,my_score=?,anonymous_count=?,bot_count=?,skipped_count=?,
-                         my_outcome=?,dead_count=?,escape_count=?,left_count=?,outcome_count=?,my_perks=?,my_slot=?,map_id=?,manually_edited=1 WHERE id=?""",
-                       (*match_values(rows,own,result),old.map_id if map_id is None else canonical_map_id(map_id),match_id))
-            db.execute("DELETE FROM encounters WHERE match_id=?",(match_id,))
-            db.executemany(ENCOUNTER_INSERT,[encounter_values(match_id,r,own) for r in rows if r.status!="self"])
-            self._prune_player_metadata(db)
-
-    def delete_match(self, match_id):
-        with closing(sqlite3.connect(self.path)) as db, db:
-            db.execute("PRAGMA foreign_keys=ON")
-            db.execute("BEGIN IMMEDIATE")
-            played=db.execute("SELECT played_at FROM matches WHERE id=?",(match_id,)).fetchone()
-            if played is None:raise ValueError("Матч не найден.")
-            # Only minimal identity evidence is retained: never reuse IDs or
-            # mistake an explicitly deleted row for an unknown remote record.
-            db.execute("INSERT INTO deleted_matches(id,played_at) VALUES(?,?)",(match_id,played[0]))
-            db.execute("DELETE FROM match_capture_aliases WHERE match_id=?",(match_id,))
-            db.execute("DELETE FROM encounters WHERE match_id=?",(match_id,))
-            self._prune_player_metadata(db)
-            db.execute("DELETE FROM matches WHERE id=?",(match_id,))
-
-    def deleted_match_dates(self):
-        with closing(sqlite3.connect(self.path)) as db, db:
-            return {str(i):local_datetime(date) for i,date in db.execute("SELECT id,played_at FROM deleted_matches")}
-
-    def tables(self, language="en"):
-        with closing(sqlite3.connect(self.path)) as db, db:
-            history=[Encounter(*r) for r in db.execute("""SELECT m.played_at,e.nickname,e.character,e.role,e.relation,m.my_role,m.my_character,e.score,m.id,e.outcome,e.status,e.slot,e.perks
-             FROM encounters e JOIN matches m ON m.id=e.match_id ORDER BY m.id DESC,e.slot""")]
-            matches=[MatchData(*r) for r in db.execute("""SELECT id,played_at,my_role,my_character,my_score,my_outcome,dead_count,escape_count,left_count,outcome_count,my_perks,map_id FROM matches ORDER BY id DESC""")]
-        groups={}
-        by_match=collections.defaultdict(list)
-        for e in history:
-            by_match[e.match_id].append(e)
-            if not e.named:continue
-            key=text_key(e.nick)
-            g=groups.setdefault(key,[e.nick,set(),set(),e.date,e.date])
-            g[1].add(e.match_id)
-            if e.relation in ("ally","opponent"):g[2].add(e.relation)
-            if safe_date_order(e.date)<safe_date_order(g[3]):g[3]=e.date
-            if safe_date_order(e.date)>safe_date_order(g[4]):g[4]=e.date
-        players=[[g[0],len(g[1]),", ".join(RELATIONS[x] for x in ("ally","opponent") if x in g[2]) or "Не определено",local_datetime(g[3]),local_datetime(g[4])] for g in groups.values()]
-        players.sort(key=lambda p:(-p[1],p[0].casefold()))
-        match_rows=[];encounter_rows=[];perk_observations=[]
-        for m in matches:
-            entries=fill_legacy_participants(m,by_match[m.id])
-            named=sum(e.named for e in entries)
-            outcome=OUTCOMES.get(m.my_outcome,"Не определён") if m.role=="survivor" else (f"{m.dead}K" if m.role=="killer" and m.complete else "Частичный итог" if m.known else "Не определён")
-            nickname_coverage=f"{named}/4" if m.role in ("survivor","killer") and len(entries)==4 else ""
-            own_perks=decode_perks(m.my_perks_json,m.role)
-            killer_result=(m.dead/4 if m.complete else None)
-            own_result=(1 if m.my_outcome=="escaped" else 0 if m.my_outcome in ("dead","sacrificed") else None) if m.role=="survivor" else killer_result
-            perk_observations.append((m.role,"self",own_perks,m.date,own_result))
-            match_rows.append([m.id,local_datetime(m.date),ROLES.get(m.role,"Не определена"),character_display_name(m.character,language),m.score if m.score>=0 else "",outcome,m.dead if m.known else "",m.escaped if m.known else "",f"{m.known}/4" if m.known else "",nickname_coverage,*perk_display(own_perks)])
-            for e in entries:
-                perks=decode_perks(e.perks_json,e.role)
-                result=(1 if e.outcome=="escaped" else 0 if e.outcome in ("dead","sacrificed") else None) if e.role=="survivor" else killer_result
-                perk_observations.append((e.role,e.relation,perks,e.date,result))
-                encounter_rows.append([local_datetime(e.date),e.display_nick,character_display_name(e.character,language),ROLES.get(e.role,"Не определена"),RELATIONS.get(e.relation,"Не определено"),ROLES.get(e.my_role,"Не определена"),character_display_name(e.my_character,language),e.score if e.score>=0 else "",e.match_id,OUTCOMES.get(e.outcome,"Не определён") if e.role=="survivor" else "",*perk_display(perks)])
-        match_header=["Матч","Дата","Моя роль","Мой персонаж","Мои очки","Мой итог","Погибло","Сбежало","Исходы выживших","Ники других игроков","Мой перк 1","Мой перк 2","Мой перк 3","Мой перк 4","Перки прочитаны"]
-        role_tables={name:[match_header.copy()]+[row for row in match_rows if row[2]==ROLES[role]] for name,role in ROLE_MATCH_TABS.items()}
-        tables = {
-            "Моя статистика":build_dashboard(matches,language=language),
-            "Игроки":[["Ник","Матчей","Отношение","Первая встреча","Последняя встреча"]]+players,
-            "Встречи":[["Дата","Ник","Персонаж","Роль игрока","Отношение","Моя роль","Мой персонаж","Очки","Матч","Исход игрока","Перк 1","Перк 2","Перк 3","Перк 4","Перки прочитаны"]]+encounter_rows,
-            "Матчи":[match_header]+match_rows,
-            **role_tables,
-            "Мои перки":perk_stats(perk_observations,True),
-            "Перки":perk_stats(perk_observations,False),
-            "Билды":build_stats(perk_observations)
-        }
-
-        # Translate only output cells, after aggregating canonical identities.
-        if language == "ru":
-            columns = {"Встречи":range(10,14), "Матчи":range(10,14),
-                       **{name:range(10,14) for name in ROLE_MATCH_TABS},
-                       "Мои перки":(2,), "Перки":(2,), "Билды":range(2,6)}
-            # Role-specific match tabs share row objects with the master tab.
-            # Localizing a name twice is idempotent.
-            for name, indexes in columns.items():
-                for row in tables[name][1:]:
-                    for i in indexes:
-                        row[i] = perk_display_name(row[i], language)
-        return tables
-
-    def export(self, directory, language="en"):
-        directory=Path(directory)
-        directory.mkdir(parents=True,exist_ok=True)
-        for name,rows in self.tables(language).items():
-            p=directory/(name+".csv")
-            tmp=p.with_suffix(".tmp")
-            with tmp.open("w",encoding="utf-8-sig",newline="") as f:
-                def csv_value(v,r,c):
-                    if isinstance(v,(int,float)) and ((name=="Моя статистика" and dashboard_percentage(r,c)) or (name in ("Мои перки","Перки") and r>0 and c in (7,8,9,11)) or (name=="Билды" and r>0 and c in (8,10))):
-                        v=f"{v:.1%}"
-                    elif isinstance(v,float): v=round(v,2)
-                    # Never execute an arbitrary nickname as a spreadsheet formula.
-                    return "'"+v if isinstance(v,str) and v.lstrip().startswith(("=","+","-","@")) else v
-                csv.writer(f,delimiter=";").writerows([[csv_value(v,r,c) for c,v in enumerate(row)] for r,row in enumerate(rows)])
-            os.replace(tmp,p)
+from dbd_tracker.storage.repositories.matches import Store
 
 def sheet_tab_name(name):
     return name if name in ("Моя статистика","Мои перки") else "DBD_"+name
@@ -3082,7 +2668,16 @@ def run_gui(cfg, store, *, preview_driver=None):
     capture_lock=threading.Lock()
     manual_capture_lock=threading.Lock()
     from dbd_tracker.auto_record import MatchScreenMonitor
+    from dbd_tracker.storage.recognition_queue import PersistentInbox,encode_image,decode_image,bind_live
+    from dbd_tracker.storage.export_queue import ExportQueue
+    from dbd_tracker.storage.backup import daily
+    jobs=store.capture_queue()
+    exports=ExportQueue(store.path)
+    if preview_driver is None:
+        jobs.recover();exports.recover()
     stop=threading.Event()
+    recognition_reset=threading.Event()
+    map_updates=queue.Queue()
     reader=None
     stats_window=None
     heatmap_window=None
@@ -3218,6 +2813,9 @@ def run_gui(cfg, store, *, preview_driver=None):
                 timers.finish_match();overlay.finish_match()
             if isinstance(event,(state_events.MatchStarted,state_events.MatchEnded,state_events.MapConfirmed,state_events.GameStateChanged)):
                 timeline.sync_core_session()
+            if isinstance(event,state_events.MapConfirmed) and event.match_id:
+                session=state_engine.session(event.match_id)
+                if session and session.map_id:map_updates.put((session.match_id,session.map_id))
         state_engine.bus.subscribe(state_changed)
         state_engine.bus.subscribe(lambda event:timers.apply_portraits(event) if isinstance(event,state_events.PortraitsConfirmed) else None)
         state_engine.bus.subscribe(lambda event:timeline.apply_portraits(event) if isinstance(event,state_events.PortraitsConfirmed) else None)
@@ -3234,6 +2832,14 @@ def run_gui(cfg, store, *, preview_driver=None):
         lambda at:bridge.map_for(at) if cfg.get("map_tracking_enabled",True) else "",
         stop,captures.monitor,capture_banner=lambda:captures.watch("map_watch",lambda rect:overlay_region(rect,"map")),on_scoreboard=lambda at:events.put(("scoreboard_seen",at)),session_id=bridge.match_for,always_detect=True,
         ocr_pool=ocr_pool,title_ocr_pool=recognition.title_ocr)
+    def session_evidence(at):
+        session=state_engine.at_capture(at)
+        if not session:return None
+        # A session first seen on a result screen after startup is ambiguous:
+        # it could be the same result already saved before shutdown.
+        verified=session.ended_sequence is None or session.start_sequence!=session.ended_sequence
+        return session.match_id,session.map_id,verified
+    screen_monitor.inbox=PersistentInbox(jobs,lambda snapshot:bool((e:=session_evidence(snapshot.at)) and e[0]==snapshot.match_id and e[2]))
     screen_monitor.map_detector=recognition.maps
     screen_monitor.scoreboard_detector=recognition.scoreboard
     live_timeline_window=None
@@ -3327,7 +2933,7 @@ def run_gui(cfg, store, *, preview_driver=None):
                     overlay.last_verified_map=None;overlay.automatic_map=None
                 timeline.sync_enabled()
                 if live_timeline_window is not None and live_timeline_window.winfo_exists():live_timeline_window.refresh_live()
-                reader=None
+                recognition_reset.set()
                 workspace.relocalize()
                 ref_status.set(ref_text())
                 status.set(L("Настройки сохранены. Можно продолжать играть."))
@@ -3360,7 +2966,7 @@ def run_gui(cfg, store, *, preview_driver=None):
             open_overview_page()
             if cfg.get("auto_sync_google",False) and not imported:manual_sync()
             else:
-                try:store.export(DATA,language_of(cfg))
+                try:exports.request("csv")
                 except (OSError,sqlite3.Error) as exc:status.set(L("CSV не обновлён: ")+str(exc));notify("csv_error")
         if try_demo:open_demo()
     def reference_import():
@@ -3376,7 +2982,7 @@ def run_gui(cfg, store, *, preview_driver=None):
         try:
             refs=PerkReferences()
             added,unmapped=refs.import_pack(location)
-            reader=None
+            store.add_references(refs);recognition_reset.set()
             status.set(L("Эталонов перков: {count}; добавлено вариантов: {added}. Не сопоставлено файлов: {unmapped}.").format(count=refs.count(),added=added,unmapped=unmapped))
             ref_status.set(L("Эталонов перков: {count}").format(count=refs.count()))
             notify("references_saved")
@@ -3478,7 +3084,8 @@ def run_gui(cfg, store, *, preview_driver=None):
         def saved():
             notify("match_edited")
             try:
-                store.export(DATA,language_of(cfg))
+                exports.request("csv")
+                if cfg.get("auto_sync_google",False):exports.request("google")
                 status.set(L("Изменения сохранены локально."))
             except (OSError,sqlite3.Error) as exc:
                 status.set(L("CSV не обновлён: ")+str(exc));notify("csv_error")
@@ -3564,50 +3171,31 @@ def run_gui(cfg, store, *, preview_driver=None):
         status.set(msg);busy.clear()
         refresh_personal_stats();refresh_players();refresh_perk_analysis();refresh_characters();refresh_overview();refresh_history()
         beep(ok)
-    sync_lock=threading.Lock()
-    sync_pending=False
-    sync_running=False
-    def sync_worker():
-        nonlocal sync_pending,sync_running
+    def export_worker(kind):
         while not stop.is_set():
-            with sync_lock:sync_pending=False
             try:
-                msg=L(sync_google(store,dict(cfg)))
-                events.put(("notice","sync_success" if cfg.get("spreadsheet_id") else "sync_unconfigured"))
-                events.put(("sync_complete",msg,True))
-            except Exception as exc:
-                events.put(("notice","sync_error"))
-                events.put(("sync_complete",L("Синхронизация не удалась. Данные в SQLite сохранены; повтори позже. ")+L(str(exc))[:300],False))
-            with sync_lock:
-                if not sync_pending or stop.is_set():
-                    sync_running=False
-                    return
-        with sync_lock:sync_running=False
-    def request_sync():
-        nonlocal sync_pending,sync_running
-        with sync_lock:
-            sync_pending=True
-            if sync_running:return
-            sync_running=True
-            try:threading.Thread(target=sync_worker,daemon=True,name="dbd-google-sync").start()
-            except RuntimeError:
-                sync_running=False
-                raise
-    def manual_sync():
-        if not busy.is_set():
-            busy.set();status.set(L("Синхронизация..."))
-            def prepare():
+                revision=exports.claim(kind)
+                if revision is None:
+                    stop.wait(.5);continue
                 try:
-                    store.export(DATA,language_of(cfg))
-                    events.put(("sync_prepared",True,""))
-                    try:request_sync()
-                    except RuntimeError:
-                        events.put(("notice","sync_error"))
-                        events.put(("sync_complete",L("Синхронизация не удалась."),False))
+                    if kind=="csv":
+                        store.export(DATA,language_of(cfg))
+                        msg=L("CSV обновлён.")
+                    else:
+                        msg=L(sync_google(store,dict(cfg)))
+                    exports.finish(kind,revision)
+                    events.put(("export_done",kind,msg,True))
                 except Exception as exc:
-                    events.put(("notice","sync_error"))
-                    events.put(("sync_prepared",False,str(exc)[:200]))
-            threading.Thread(target=prepare,daemon=True,name="dbd-sync-prepare").start()
+                    exports.finish(kind,revision,exc)
+                    events.put(("export_done",kind,str(exc)[:200],False))
+            except Exception:
+                runtime_log.exception("Derived export worker failed")
+                stop.wait(2)
+    def request_sync():
+        exports.request("google")
+    def manual_sync():
+        exports.request("csv");request_sync()
+        status.set(L("Синхронизация поставлена в очередь."))
     def check_catalog(manual=False):
         nonlocal catalog_checking
         if catalog_checking:return
@@ -3685,48 +3273,23 @@ def run_gui(cfg, store, *, preview_driver=None):
         finally:
             if not downloading:busy.clear()
         return False
-    def save_worker(rows, learning=(), timeline_id=None, played_at=None,map_id="",match_id=""):
-        saved=False
+    def save_worker(job_id,rows,learning=(),map_id=None,map_manual=False,foreground=False,manual=False):
         try:
-            rows,own=normalize_submission(rows,cfg["my_nickname"])
-            added=store.add(rows,cfg["my_nickname"],timeline_id,played_at=played_at,map_id=map_id,match_id=match_id)
-            events.put(("session_saved",match_id,own.role))
-            saved=True
-            events.put(("notice","match_saved" if added else "match_duplicate"))
+            mid,added=store.save_capture(job_id,rows,cfg["my_nickname"],map_id=map_id,manual=manual,map_manual=map_manual,
+                                      google=cfg.get("auto_sync_google",False),learning=learning)
+            job=jobs.get(job_id)
+            events.put(("queue_saved",job_id,job.session_id,mid,added,foreground))
             try:store.remember_twitch(streamers.recent_candidates())
-            except (sqlite3.Error,ValueError):pass  # Optional metadata never blocks a match.
-            named=sum(r.status=="player" for r in rows)
-            participants=sum(r.status!="self" for r in rows)
-            refs=reader.references if reader else PerkReferences()
-            learned=False
-            for role,name,feature in learning:
-                learned=refs.add(role,name,feature) or learned
-            learning_warning=""
-            if learned:
-                try:refs.save()
-                except OSError:learning_warning=L(" Эталоны не удалось сохранить локально. ");events.put(("notice","references_error"))
-            prefix=L("Матч сохранён: участников {participants}, ников {named}. ").format(participants=participants,named=named) if added else L("Этот матч уже сохранён; итог обновлён при наличии новых данных. ")
-            if own.role=="unknown":prefix+=L("Своя роль не определена. ")
-            prefix+=L("Перков определено: {count}/20. ").format(count=sum(v is not None for r in rows for v in r.perks))+learning_warning
-            try:
-                store.export(DATA,language_of(cfg))
-                events.put(("complete",prefix+L("Данные сохранены локально."),True))
-            except Exception as exc:
-                events.put(("notice","csv_error"))
-                events.put(("complete",prefix+L("CSV не обновлён: ")+str(exc),False))
-            if cfg.get("auto_sync_google",False):
-                try:request_sync()
-                except RuntimeError:events.put(("notice","sync_error"))
+            except (sqlite3.Error,ValueError):pass
         except Exception as exc:
-            events.put(("notice","post_save_error" if saved else "match_error"))
-            if not saved:events.put(("session_save_error",match_id))
-            events.put(("complete",L("Ошибка сохранения: ")+L(str(exc)),False))
-    def start_save(rows,learning=(),timeline_id=None,map_id="",match_id=""):
+            # The capture and recognized draft remain available on a save failure.
+            events.put(("queue_save_failed",job_id,str(exc)[:200],foreground))
+    def start_save(rows,learning=(),timeline_id=None,map_id="",match_id="",job_id=None,map_manual=False):
+        if not job_id:raise ValueError("A retained capture is required")
         state_engine.update_session(match_id,save=SaveStatus.SAVING)
         status.set(L("Сохранение..."))
-        saved_at=datetime.now().astimezone().isoformat(timespec="seconds")
-        threading.Thread(target=save_worker,args=(rows,learning,timeline_id,saved_at,map_id,match_id),daemon=True).start()
-    def review(image, rows, *, demo=False, history=None, timeline_id=None,map_id="",capture_time=None,match_id=""):
+        threading.Thread(target=save_worker,args=(job_id,rows,learning,map_id,map_manual,True,True),daemon=True,name="dbd-review-save").start()
+    def review(image, rows, *, demo=False, history=None, timeline_id=None,map_id="",capture_time=None,match_id="",job_id=None):
         editing_history=history is not None
         text_only=image is None
         review_nick="" if editing_history else cfg["my_nickname"]
@@ -3828,7 +3391,7 @@ def run_gui(cfg, store, *, preview_driver=None):
             grid.columnconfigure(j,weight=(2 if j in (1,2) else 1))
             ttk.Label(grid,text=L(t),style="Column.TLabel").grid(row=0,column=j,sticky="w",padx=5,pady=(0,7))
         vals=[]; photos=[]; nick_entries=[]; perk_vars=[]; refresh_rows=[]; first_warning=[]
-        refs=None if text_only else (reader.references if reader else PerkReferences())
+        refs=None if text_only else store.load_references(PerkReferences())
         im=None if text_only else image.convert("RGB").resize((2048,1148),Image.Resampling.LANCZOS)
         for i,r in enumerate(rows):
             y=298+116*i
@@ -3972,7 +3535,7 @@ def run_gui(cfg, store, *, preview_driver=None):
                 history["closed"]()
             else:
                 if not demo:state_engine.update_session(match_id,save=SaveStatus.DRAFT)
-                finish(L("Тестовый матч закрыт. Данные не сохранены." if demo else "Матч отменён. Можно повторить F9."),demo)
+                finish(L("Тестовый матч закрыт. Данные не сохранены." if demo else "Проверка закрыта. Черновик сохранён в очереди."),True)
         def commit(event=None):
             out=[];learning=[]
             for (c,n,s,st,outcome,r),variables in zip(vals,perk_vars):
@@ -3991,7 +3554,7 @@ def run_gui(cfg, store, *, preview_driver=None):
             # ambiguous own row do not prevent saving valid encounters.
             if editing_history:
                 try:
-                    store.edit_match(history["id"],out,cfg["my_nickname"],map_id=map_options.get(map_var.get(),""))
+                    store.edit_match(history["id"],out,cfg["my_nickname"],map_id=map_options.get(map_var.get(),"") if map_edited else None)
                 except (ValueError,sqlite3.Error) as exc:
                     notify("history_error")
                     messagebox.showerror("DBD Tracker",L(str(exc)),parent=win)
@@ -4002,8 +3565,7 @@ def run_gui(cfg, store, *, preview_driver=None):
             fill_late_map()
             selected_map=map_options.get(map_var.get(),"")
             win.destroy()
-            if not demo:root.iconify()
-            dispatch_review(out,learning,cfg["my_nickname"],demo,lambda rows,learning:start_save(rows,learning,timeline_id,selected_map,match_id),
+            dispatch_review(out,learning,cfg["my_nickname"],demo,lambda rows,learning:start_save(rows,learning,timeline_id,selected_map,match_id,job_id,map_edited),
                             lambda:finish(L("Тест завершён. Данные не сохранены.")))
             return "break"
         ttk.Button(foot,text=L("Пробное сохранение (Ctrl+Enter)" if demo else "Сохранить (Ctrl+Enter)"),command=commit,style="Accent.TButton").pack(side="right")
@@ -4075,7 +3637,7 @@ def run_gui(cfg, store, *, preview_driver=None):
         table.columnconfigure(0,weight=1);table.rowconfigure(0,weight=1)
         tree.grid(row=0,column=0,sticky="nsew");vs.grid(row=0,column=1,sticky="ns");hs.grid(row=1,column=0,sticky="ew")
         page_size=100
-        state={"page":0,"matches":[],"after":None}
+        state={"page":0,"matches":[],"total":0,"after":None}
         def selection():
             sel=tree.selection()
             return int(sel[0]) if sel else None
@@ -4084,12 +3646,11 @@ def run_gui(cfg, store, *, preview_driver=None):
             edit_button.configure(state=setting);delete_button.configure(state=setting);timeline_button.configure(state=setting);player_button.configure(state=setting)
         def render(preferred=None):
             previous=selection() if preferred is None else preferred
-            total=len(state["matches"])
+            total=state["total"]
             pages=max(1,(total+page_size-1)//page_size)
             state["page"]=min(max(0,state["page"]),pages-1)
-            start=state["page"]*page_size
             tree.delete(*tree.get_children());pictures.clear()
-            for i,m in enumerate(state["matches"][start:start+page_size]):
+            for i,m in enumerate(state["matches"]):
                 tree.insert("","end",iid=str(m.id),image=pictures.image(m.role,m.character),values=(m.id,local_datetime(m.date),L(ROLES.get(m.role,"Не определена")),character_display_name(m.character,language_of(cfg)),map_label(m.map_id,language_of(cfg)),f"{m.score:,}".replace(","," ") if m.score>=0 else "",L(history_outcome(m)),f"{m.known}/4" if m.known else ""),tags=("odd" if i%2 else "even",))
             if previous is not None and tree.exists(str(previous)):
                 tree.selection_set(str(previous));tree.see(str(previous));tree.focus(str(previous))
@@ -4104,7 +3665,12 @@ def run_gui(cfg, store, *, preview_driver=None):
                 win.after_cancel(state["after"]);state["after"]=None
             if reset:state["page"]=0
             role=next((k for k,v in role_options.items() if v==chosen_role.get()),"")
-            state["matches"]=store.list_matches(role,query.get())
+            total,items=store.page_matches(role,query.get(),state["page"],page_size)
+            state["total"]=total
+            maximum=max(0,(total-1)//page_size)
+            if state["page"]>maximum:
+                state["page"]=maximum;total,items=store.page_matches(role,query.get(),maximum,page_size)
+            state["matches"]=items
             render(preferred)
         def filter_soon(*_):
             if state["after"] is not None:win.after_cancel(state["after"])
@@ -4114,14 +3680,16 @@ def run_gui(cfg, store, *, preview_driver=None):
         query.trace_add("write",filter_soon)
         role_select.bind("<<ComboboxSelected>>",lambda _:refresh(True))
         def turn(delta):
-            state["page"]+=delta;render()
+            state["page"]+=delta;refresh()
         next_page=ttk.Button(nav,text=L("Далее ›"),style="Toolbar.TButton",command=lambda:turn(1))
         next_page.pack(side="right")
         back=ttk.Button(nav,text=L("‹ Назад"),style="Toolbar.TButton",command=lambda:turn(-1))
         back.pack(side="right",padx=(0,8))
         def updated(mid,notice):
             # History mutations are local; CSVs remain a derived export.
-            try:store.export(DATA,language_of(cfg))
+            try:
+                exports.request("csv")
+                if cfg.get("auto_sync_google",False):exports.request("google")
             except (OSError,sqlite3.Error) as exc:notice+=" "+L("CSV не обновлён: ")+str(exc);notify("csv_error")
             refresh(preferred=mid)
             refresh_personal_stats();refresh_players();refresh_perk_analysis();refresh_characters();refresh_overview();refresh_history()
@@ -4154,6 +3722,7 @@ def run_gui(cfg, store, *, preview_driver=None):
             mid=selection()
             if mid is not None:
                 show_history_timeline(mid)
+        ttk.Button(foot,text="Исправления" if language_of(cfg)=="ru" else "Corrections",command=lambda:show_corrections(selection()) if selection() is not None else None).pack(side="right",padx=(0,10))
         timeline_button=ttk.Button(foot,text="Хронология" if language_of(cfg)=="ru" else "Timeline",command=show_timeline);timeline_button.pack(side="right",padx=(0,10))
         delete_button=ttk.Button(foot,text=L("Удалить матч"),command=delete);delete_button.pack(side="right",padx=(0,10))
         player_button=ttk.Menubutton(foot,text="Игроки матча" if language_of(cfg)=="ru" else "Match players")
@@ -4177,10 +3746,7 @@ def run_gui(cfg, store, *, preview_driver=None):
         tree.bind("<Return>",edit);tree.bind("<Delete>",delete)
         def focus_match(mid):
             chosen_role.set(role_options[""]);query.set("")
-            refresh(True)
-            index=next((i for i,m in enumerate(state["matches"]) if m.id==mid),None)
-            if index is not None:
-                state["page"]=index//page_size;render(mid)
+            state["page"]=store.match_page(mid,page_size);refresh(preferred=mid)
         win.refresh_history=refresh
         win.focus_match=focus_match
         try:
@@ -4191,6 +3757,54 @@ def run_gui(cfg, store, *, preview_driver=None):
             messagebox.showerror("DBD Tracker",str(exc),parent=root);return
         history_window=win
         workspace.show("history",win);search.focus_set()
+    queue_window=None
+    storage_window=None
+    def open_job_review(job_id):
+        if busy.is_set() or root.grab_current() is not None:
+            status.set(L("Проверка доступна в очереди после закрытия текущего окна."));return
+        job=jobs.get(job_id);result=jobs.result(job_id)
+        if not job or job.status!="review" or not result:return
+        busy.set()
+        try:
+            rows=[Row(**r) for r in json.loads(result[0])]
+            image=decode_image(result[2]) if result[2] else None
+            review(image,rows,timeline_id=job.session_id,map_id=job.map_id or "",match_id=job.session_id or "",job_id=job_id)
+        except Exception as exc:
+            busy.clear();messagebox.showerror("DBD Tracker",str(exc),parent=root)
+    def open_match_queue():
+        nonlocal queue_window
+        if queue_window is not None and queue_window.winfo_exists():
+            queue_window.lift();return
+        from dbd_tracker.storage.view import open_queue
+        queue_window=open_queue(root,jobs,language_of(cfg),open_job_review,jobs.attach,exports.request)
+    def open_storage():
+        nonlocal storage_window
+        if storage_window is not None and storage_window.winfo_exists():
+            storage_window.lift();return
+        from dbd_tracker.storage.view import open_maintenance
+        def restart_required():
+            messagebox.showinfo("DBD Tracker",L("Закрой и снова запусти приложение для восстановления базы."),parent=root)
+            stop.set();root.quit()
+        storage_window=open_maintenance(root,store,language_of(cfg),restart_required,exports.request)
+    def show_corrections(mid):
+        win=tk.Toplevel(root);win.title("История исправлений" if language_of(cfg)=="ru" else "Correction history")
+        win.geometry("760x400")
+        tree=ttk.Treeview(win,columns=("field","before","after","date","status"),show="headings",selectmode="browse")
+        for key,label in (("field","Поле"),("before","Было"),("after","Стало"),("date","Дата"),("status","Состояние")):
+            tree.heading(key,text=L(label));tree.column(key,width=140)
+        tree.pack(fill="both",expand=True,padx=12,pady=12)
+        def reload():
+            tree.delete(*tree.get_children())
+            for item in store.correction_history(mid):
+                tree.insert("","end",iid=str(item["id"]),values=(item["field"],str(item["before"]),str(item["after"]),local_datetime(item["created_at"]),L("Отменено") if item["undone_at"] else ""))
+        def undo():
+            sel=tree.selection()
+            if not sel:return
+            try:
+                store.undo_correction(mid,int(sel[0]),cfg["my_nickname"]);reload();refresh_history();refresh_overview();refresh_personal_stats();refresh_players()
+            except (ValueError,sqlite3.Error) as exc:messagebox.showerror("DBD Tracker",str(exc),parent=win)
+        ttk.Button(win,text="Отменить исправление" if language_of(cfg)=="ru" else "Undo correction",command=undo).pack(pady=(0,12))
+        reload()
     # Navigation and commands share a single registry; secondary actions stay
     # accessible from the menu without crowding the main workspace.
     workspace.add_nav("overview","Обзор",open_overview_page,("overview","home","главная"),"Ctrl+1")
@@ -4206,6 +3820,8 @@ def run_gui(cfg, store, *, preview_driver=None):
     workspace.add_tool("matchups","Против убийц",open_matchups_window,("matchups","killers","убийцы","маньяки"),visible=False)
     workspace.add_tool("map_stats","Статистика карт",open_map_stats,("maps","карты","map stats"),visible=False)
     workspace.add_tool("heatmap","Тепловая карта",open_heatmap_window,("heatmap","игровые часы"),visible=False)
+    workspace.add_tool("match_queue","Очередь матчей",open_match_queue,("queue","recognition jobs","очередь"))
+    workspace.add_tool("storage","Хранилище",open_storage,("storage","backup","копии"))
     workspace.add_tool("demo","Тестовый матч",open_demo,("demo","test"))
     workspace.add_tool("diagnostics","Диагностика",open_diagnostics,("performance","cpu","производительность","diagnostics"))
     workspace.add_tool("settings","Настройки",edit_settings,("settings","preferences"))
@@ -4217,21 +3833,66 @@ def run_gui(cfg, store, *, preview_driver=None):
     workspace.add_tool("updates","Обновления",lambda:check_updates(True),("update","version"),visible=False)
     workspace.install_updates(lambda:check_updates(True))
     open_overview_page()
-    def recognize(image,automatic=False,match_id=""):
-        nonlocal reader
-        if stop.is_set():return
-        started=time.perf_counter()
-        try:
-            if reader is None: reader=Reader(cfg)
-            rows=recognition.run_retained(lambda:reader.read(image))
-            events.put(("recognized",reader.review_image,rows,automatic,reader.layout_verified))
-            reader.review_image=None
-        except Exception as exc:
-            events.put(("session_recognition_error",match_id))
-            if automatic:events.put(("auto_recognition_failed",))
-            events.put(("notice","recognition_error"))
-            events.put(("complete",L("Ошибка распознавания: ")+L(str(exc)),False))
-        finally:captures.monitor.scan("scoreboard",(time.perf_counter()-started)*1000)
+    def recognition_worker():
+        worker_reader=None
+        while not stop.is_set():
+            job=None
+            try:
+                job=jobs.claim()
+                if job is None:
+                    stop.wait(.2);continue
+                started=time.perf_counter()
+                if worker_reader is None or recognition_reset.is_set():
+                    recognition_reset.clear();worker_reader=Reader(dict(cfg))
+                store.load_references(worker_reader.references)
+                image=decode_image(jobs.image(job.id))
+                rows=recognition.run_retained(lambda:worker_reader.read(image))
+                preview=encode_image(worker_reader.review_image) if worker_reader.review_image is not None else None
+                worker_reader.review_image=None
+                payload=json.dumps([asdict(r) for r in rows],ensure_ascii=False,default=lambda v:v.item())
+                jobs.record_result(job.id,payload,worker_reader.layout_verified,preview)
+                actual=jobs.get(job.id)
+                if actual.automatic and actual.verified and auto_record_ready(rows,cfg["my_nickname"],worker_reader.layout_verified):
+                    save_worker(job.id,rows)
+                else:
+                    events.put(("queue_review",job.id,actual.automatic,actual.session_id))
+                captures.monitor.scan("scoreboard",(time.perf_counter()-started)*1000)
+            except Exception as exc:
+                runtime_log.warning("Recognition job failed (%s)",type(exc).__name__)
+                if job:
+                    try:jobs.fail(job.id,str(exc))
+                    except sqlite3.Error:runtime_log.exception("Could not persist recognition failure")
+                    events.put(("queue_failed",job.id,str(exc)[:200],job.session_id))
+                worker_reader=None
+                stop.wait(.25)
+    def maintenance_worker():
+        imported=False
+        last_daily=None
+        while not stop.is_set():
+            try:
+                bind_live(jobs,session_evidence)
+                store.link_finished_timelines(cfg["my_nickname"])
+                while True:
+                    try:session_id,map_id=map_updates.get_nowait()
+                    except queue.Empty:break
+                    try:
+                        _,changed=store.fill_detected_map(session_fingerprint(session_id),map_id)
+                        if changed:
+                            if cfg.get("auto_sync_google",False):exports.request("google")
+                            events.put(("storage_changed",))
+                    except Exception:
+                        map_updates.put((session_id,map_id));raise
+                if not imported:
+                    store.add_references(PerkReferences());imported=True
+                today=datetime.now().astimezone().date()
+                if last_daily!=today:
+                    daily(store.path,store.storage_setting("backup_keep",7))
+                    jobs.prune(store.storage_setting("capture_days",7))
+                    last_daily=today
+            except Exception as exc:
+                runtime_log.warning("Storage maintenance: %s",type(exc).__name__)
+                stop.wait(2)
+            stop.wait(.5)
     def hotkey_loop():
         u=ctypes.windll.user32
         if not u.RegisterHotKey(None,1,0x4000,0x78): # MOD_NOREPEAT, VK_F9
@@ -4270,36 +3931,11 @@ def run_gui(cfg, store, *, preview_driver=None):
             captures.monitor.capture("scoreboard",False,(time.perf_counter()-started)*1000)
             map_id=bridge.map_for(at) if cfg.get("map_tracking_enabled",True) else ""
             if not screen_monitor.inbox.offer_manual(ScoreboardSnapshot(image,at,map_id,bridge.match_for(at))):
-                raise RuntimeError("Очередь F9 заполнена. Заверши предыдущие проверки." if language_of(cfg)=="ru" else "F9 queue is full; finish previous reviews.")
+                raise RuntimeError("Не удалось записать снимок в очередь" if language_of(cfg)=="ru" else "Capture could not be committed")
             events.put(("manual_captured",))
         except Exception as exc:events.put(("manual_capture_error",str(exc)))
         finally:manual_capture_lock.release()
-    capture_match_id=""
-    capture_map=""
-    capture_at=None
-    capture_automatic=False
-    capture_snapshot=None
     dispatching=""
-    pending_map_saves=[]
-    def backfill_maps():
-        if not cfg.get("map_tracking_enabled",True):
-            pending_map_saves.clear();return
-        if busy.is_set():return
-        changed=False
-        for item in tuple(pending_map_saves):
-            at,fingerprint=item
-            if time.monotonic()-at>180:
-                pending_map_saves.remove(item);continue
-            detected=bridge.map_for(at)
-            if not detected:continue
-            try:found,updated=store.fill_detected_map(fingerprint,detected)
-            except sqlite3.Error:continue
-            if found:pending_map_saves.remove(item)
-            changed=changed or updated
-        if changed:
-            try:store.export(DATA,language_of(cfg))
-            except (OSError,sqlite3.Error):pass
-            refresh_history();refresh_overview();refresh_personal_stats()
     last_health=0.
     last_auto_rejected=0
     ui_heartbeat=time.monotonic()
@@ -4316,15 +3952,14 @@ def run_gui(cfg, store, *, preview_driver=None):
     if preview_driver is None:threading.Thread(target=watch_ui,daemon=True,name="dbd-ui-watch").start()
     def pump_once():
         nonlocal last_health,ui_heartbeat,last_auto_rejected
-        nonlocal update_checking,catalog_checking,pending_update,capture_map,capture_at,update_tag,capture_automatic,capture_snapshot,dispatching,capture_match_id
+        nonlocal update_checking,catalog_checking,pending_update,update_tag,dispatching
         if stop.is_set():captures.close();return
         captures.prune()
         bridge.capture_status(service)
         now=time.monotonic();ui_heartbeat=now
-        queue_state=screen_monitor.inbox.stats()
-        if queue_state["rejected_automatic"]>last_auto_rejected:
-            last_auto_rejected=queue_state["rejected_automatic"]
-            status.set(L("Очередь автозахвата заполнена. Заверши предыдущие проверки; текущий снимок не принят."))
+        if screen_monitor.inbox.rejected_automatic>last_auto_rejected:
+            last_auto_rejected=screen_monitor.inbox.rejected_automatic
+            status.set(L("Не удалось записать автозахват. Проверь свободное место и доступ к базе."))
         if now-last_health>=30:
             last_health=now
             m=service.metrics()
@@ -4337,16 +3972,8 @@ def run_gui(cfg, store, *, preview_driver=None):
                 if time.monotonic()>=deadline:break
                 e=events.get_nowait()
                 dispatching=e[0]
-                if e[0]=="capture_request":
-                    capture_automatic=e[1]
-                    capture_snapshot=e[2]
-                    capture_at=capture_snapshot.at if capture_snapshot else time.monotonic()
-                    capture_match_id=capture_snapshot.match_id or bridge.match_for(capture_at)
-                    capture_map=(bridge.map_for(capture_at) or capture_snapshot.map_id) if cfg.get("map_tracking_enabled",True) else ""
-                    state_engine.update_session(capture_match_id,recognition=RecognitionStatus.PROCESSING)
-                    events.put(("image",capture_snapshot.image,capture_automatic))
-                elif e[0]=="manual_captured":
-                    status.set(L("Кадр F9 получен. Ожидает распознавания."))
+                if e[0]=="manual_captured":
+                    status.set(L("Снимок F9 сохранён. Ожидает распознавания."))
                 elif e[0]=="manual_capture_error":
                     notify("capture_error");status.set(L("Ошибка захвата F9: ")+e[1][:200])
                 elif e[0]=="scoreboard_seen":
@@ -4354,43 +3981,38 @@ def run_gui(cfg, store, *, preview_driver=None):
                 elif e[0]=="map_evidence":
                     if cfg.get("map_tracking_enabled",True):
                         bridge.map_observation(e[1],e[2],e[3],"map_watch")
-                elif e[0]=="auto_recognition_failed":
-                    if capture_automatic and capture_snapshot:screen_monitor.inbox.retry(capture_snapshot,time.monotonic())
                 elif e[0]=="overlay_toggle":
                     overlay.toggle_visibility();timers.toggle_visibility();streamers.toggle_visibility()
                 elif e[0]=="overlay_key_error":
                     status.set(L("F10 недоступна: клавиша занята."));notify("f10_error")
-                elif e[0]=="image":
-                    status.set(L("Распознавание... Можно выйти из итоговой таблицы."))
-                    threading.Thread(target=recognize,args=(e[1],e[2],capture_match_id),daemon=True).start()
-                elif e[0]=="recognized":
-                    rows=e[2]
-                    automatic,layout_verified=e[3:5]
-                    if cfg.get("map_tracking_enabled",True):
-                        capture_map=bridge.map_for(capture_at) or capture_map
-                    # Reader.read verifies the scoreboard heading before returning rows.
-                    # Geometry verification still gates auto-save, not match identity.
-                    resolved=state_engine.resolve_scoreboard(capture_at)
-                    if resolved:capture_match_id=resolved.match_id
-                    if not automatic:screen_monitor.inbox.remember_manual(capture_snapshot.image,capture_match_id)
-                    state_engine.update_session(capture_match_id,recognition=RecognitionStatus.COMPLETE,save=SaveStatus.REVIEW)
-                    timeline_id=capture_match_id or None
-                    if automatic and auto_record_ready(rows,cfg["my_nickname"],layout_verified):
-                        if not capture_map and cfg.get("map_tracking_enabled",True):
-                            normalized,_=normalize_submission(rows,cfg["my_nickname"])
-                            pending_map_saves.append((capture_at,session_fingerprint(capture_match_id) if capture_match_id else signature(normalized)))
-                            del pending_map_saves[:-8]
-                        start_save(rows,timeline_id=timeline_id,map_id=capture_map,match_id=capture_match_id)
-                    else:
-                        review(e[1],rows,timeline_id=timeline_id,map_id=capture_map,capture_time=capture_at,match_id=capture_match_id)
-                elif e[0]=="session_saved":
-                    try:role=PlayerRole(e[2])
-                    except ValueError:role=PlayerRole.UNKNOWN
-                    state_engine.update_session(e[1],save=SaveStatus.SAVED,role=role)
-                elif e[0]=="session_save_error":
-                    state_engine.update_session(e[1],save=SaveStatus.ERROR)
-                elif e[0]=="session_recognition_error":
-                    state_engine.update_session(e[1],recognition=RecognitionStatus.ERROR)
+                elif e[0]=="queue_review":
+                    _,job_id,automatic,session_id=e
+                    state_engine.update_session(session_id,recognition=RecognitionStatus.COMPLETE,save=SaveStatus.REVIEW)
+                    status.set(L("Снимок распознан. Требуется проверка."))
+                    if not busy.is_set() and root.grab_current() is None and not automatic:open_job_review(job_id)
+                elif e[0]=="queue_saved":
+                    _,job_id,session_id,mid,added,foreground=e
+                    state_engine.update_session(session_id,recognition=RecognitionStatus.COMPLETE,save=SaveStatus.SAVED)
+                    notify("match_saved" if added else "match_duplicate")
+                    if foreground:busy.clear()
+                    status.set(L("Матч сохранён локально."))
+                    refresh_personal_stats();refresh_players();refresh_perk_analysis();refresh_characters();refresh_overview();refresh_history()
+                    beep(True)
+                elif e[0]=="queue_failed":
+                    state_engine.update_session(e[3],recognition=RecognitionStatus.ERROR)
+                    notify("recognition_error")
+                    status.set(L("Ошибка распознавания. Снимок сохранён в очереди."))
+                elif e[0]=="queue_save_failed":
+                    if e[3]:busy.clear()
+                    notify("match_error");status.set(L("Ошибка сохранения. Черновик сохранён в очереди: ")+e[2])
+                elif e[0]=="storage_changed":
+                    refresh_history();refresh_overview();refresh_personal_stats()
+                elif e[0]=="export_done":
+                    _,kind,msg,ok=e
+                    if not ok:
+                        notify("csv_error" if kind=="csv" else "sync_error")
+                        status.set(L("Ошибка экспорта. Матчи сохранены локально. ")+msg)
+                    elif kind=="google":notify("sync_success")
                 elif e[0]=="notice":
                     notify(e[1])
                 elif e[0]=="catalog":
@@ -4427,41 +4049,19 @@ def run_gui(cfg, store, *, preview_driver=None):
                 elif e[0]=="installer_error":
                     busy.clear()
                     status.set(L("Обновление не удалось: ")+e[1][:220]);notify("update_error")
-                elif e[0]=="sync_prepared":
-                    busy.clear()
-                    if not e[1]:status.set(L("Синхронизация не удалась. ")+e[2])
-                elif e[0]=="sync_complete":
-                    if not busy.is_set():status.set(e[1])
                 elif e[0]=="complete":
                     finish(e[1],e[2])
-                    if not e[2] and not capture_automatic:
-                        root.deiconify()
-                    capture_automatic=False;capture_snapshot=None
         except queue.Empty:
             pass
-        backfill_maps()
-        # Capturing the screen never waits for the GUI. Only presenting or
-        # saving its retained snapshot waits until the current operation ends.
-        if not busy.is_set() and root.grab_current() is None:
-            with capture_lock:
-                if not busy.is_set():
-                    request=screen_monitor.inbox.claim_request(cfg.get("auto_record_matches",True))
-                    if request:
-                        automatic,snapshot=request
-                        busy.set()
-                        events.put(("capture_request",automatic,snapshot))
         dispatching=""
         offer_update()
 
     def pump():
-        nonlocal capture_snapshot,capture_automatic,dispatching
+        nonlocal dispatching
         try:pump_once()
         except Exception as exc:
             # A single Tk callback/recognition error must not permanently
             # stop the queue and silently disable both capture paths.
-            if dispatching in ("capture_request","image","recognized","auto_recognition_failed"):
-                if capture_snapshot and capture_automatic:screen_monitor.inbox.retry(capture_snapshot,time.monotonic())
-                capture_snapshot=None;capture_automatic=False;busy.clear()
             runtime_log.warning("UI dispatch %s interrupted (%s)",dispatching,type(exc).__name__)
             status.set(L("Ошибка обработки: ")+str(exc)[:200])
             dispatching=""
@@ -4474,8 +4074,12 @@ def run_gui(cfg, store, *, preview_driver=None):
         finally:
             shutdown_gui(root,stop,(overlay,timers,streamers,timeline,phases,screen_monitor,recognition,captures))
         return None
-    try:store.export(DATA,language_of(cfg))
+    try:exports.request("csv")
     except (OSError,sqlite3.Error) as exc:status.set(L("CSV не обновлён: ")+str(exc));notify("csv_error")
+    workers=[threading.Thread(target=recognition_worker,daemon=True,name="dbd-durable-recognition"),
+             threading.Thread(target=maintenance_worker,daemon=True,name="dbd-storage-maintenance"),
+             *[threading.Thread(target=export_worker,args=(kind,),daemon=True,name="dbd-export-"+kind) for kind in ("csv","google")]]
+    for worker in workers:worker.start()
     captures.start()
     hotkey_worker=threading.Thread(target=hotkey_loop,daemon=True,name="dbd-hotkeys")
     hotkey_worker.start()

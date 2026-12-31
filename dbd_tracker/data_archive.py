@@ -1,5 +1,7 @@
 """Versioned, local-only ZIP transfer. Never extract paths or execute imported SQL."""
 from contextlib import closing
+from dbd_tracker.storage.database import read as storage_read, write as storage_write
+from dbd_tracker.storage.migrations import uuid_for
 import json
 import os
 from pathlib import Path
@@ -10,7 +12,7 @@ import unicodedata
 import zipfile
 
 FORMAT = "dbd-tracker-transfer"
-VERSION = 1
+VERSION = 2
 LIMIT = 128 * 1024 * 1024
 GROUPS = {
     "history": ("matches", "encounters", "match_capture_aliases"),
@@ -18,7 +20,7 @@ GROUPS = {
     "players": ("player_identity_labels", "player_twitch_candidates"),
 }
 COLUMNS = {
-    "matches": "id fingerprint played_at my_role my_character my_score anonymous_count bot_count skipped_count my_outcome dead_count escape_count left_count outcome_count my_perks my_slot manually_edited map_id",
+    "matches": "id fingerprint played_at my_role my_character my_score anonymous_count bot_count skipped_count my_outcome dead_count escape_count left_count outcome_count my_perks my_slot manually_edited map_id uuid",
     "encounters": "match_id slot nickname nickname_key character role relation score outcome status perks",
     "match_capture_aliases": "fingerprint match_id",
     "player_identity_labels": "match_id slot nickname_key label",
@@ -124,9 +126,8 @@ def snapshot(db_path, groups, cfg, overlay_dir):
         raise ValueError("Select data to export; timeline and player metadata require history")
     tables = {}
     if "timeline" in groups: TimelineStore(db_path)
-    with closing(sqlite3.connect(db_path)) as db:
+    with storage_read(db_path) as db:
         db.row_factory = sqlite3.Row
-        db.execute("BEGIN")
         for group, names in GROUPS.items():
             if group not in groups: continue
             for name in names:
@@ -166,7 +167,7 @@ def read_archive(path):
 
 
 def validate(data):
-    if not isinstance(data, dict) or data.get("format") != FORMAT or type(data.get("version")) is not int or data["version"] != VERSION:
+    if not isinstance(data, dict) or data.get("format") != FORMAT or type(data.get("version")) is not int or data["version"] not in (1, VERSION):
         raise ValueError("Unsupported DBD Tracker archive version")
     groups=data.get("groups")
     if not isinstance(groups,list) or any(not isinstance(g,str) for g in groups): raise ValueError("Invalid archive groups")
@@ -179,17 +180,19 @@ def validate(data):
     for name, rows in tables.items():
         if not isinstance(rows,list): raise ValueError("Invalid archive rows")
         for r in rows:
-            if not isinstance(r,dict) or set(r)!=set(COLUMNS[name]): raise ValueError("Invalid archive columns")
+            expected=set(COLUMNS[name])
+            if data["version"]==1 and name=="matches":expected.remove("uuid")
+            if not isinstance(r,dict) or set(r)!=expected: raise ValueError("Invalid archive columns")
             for k,v in r.items():
                 if k=="id" and name=="timeline_sessions" or k=="session_id":
                     if not isinstance(v,str) or not v or len(v)>256: raise ValueError("Invalid session ID")
                 elif k in ("id","match_id","slot","event_id","participant_id","my_score","score","anonymous_count","bot_count","skipped_count","dead_count","escape_count","left_count","outcome_count","my_slot","manually_edited","duration_ms","timestamp_ms","partial"):
-                    nullable=k in ("event_id","participant_id","duration_ms","dead_count","escape_count","left_count") and not (k=="duration_ms" and name=="timeline_sessions")
+                    nullable=k in ("event_id","participant_id","duration_ms","dead_count","escape_count","left_count","score","my_score") and not (k=="duration_ms" and name=="timeline_sessions")
                     if not (v is None and nullable) and (type(v) is not int or not -(2**63)<=v<2**63):
                         raise ValueError("Invalid integer value")
                 elif k in ("checked_at","confidence"):
                     if not _number(v,-1e15,1e15): raise ValueError("Invalid numeric value")
-                elif not (v is None and k=="raw_text") and not isinstance(v,str): raise ValueError("Invalid text value")
+                elif not (v is None and k in ("raw_text","map_id")) and not isinstance(v,str): raise ValueError("Invalid text value")
             for k in ("my_perks","perks","names","participants","payload"):
                 if k in r:
                     parsed=json.loads(r[k])
@@ -197,7 +200,8 @@ def validate(data):
                         if not isinstance(parsed,list) or any(p is not None and not isinstance(p,str) for p in parsed): raise ValueError("Invalid perks")
                     elif not isinstance(parsed,dict): raise ValueError("Invalid timeline JSON")
                     elif k=="participants" and any(not isinstance(p,dict) for p in parsed.values()): raise ValueError("Invalid timeline participants")
-            if "fingerprint" in r and not re.fullmatch(r"[0-9a-f]{64}",r["fingerprint"]): raise ValueError("Invalid match fingerprint")
+            if "fingerprint" in r and not re.fullmatch(r"(?:[0-9a-f]{64}|session:[0-9a-f]{32})",r["fingerprint"]): raise ValueError("Invalid match fingerprint")
+            if "uuid" in r and not re.fullmatch(r"[0-9a-f]{32}",r["uuid"]):raise ValueError("Invalid match UUID")
             if name=="player_twitch_candidates":
                 from dbd_tracker.twitch_api import LOGIN
                 if not LOGIN.fullmatch(r["login"]):raise ValueError("Invalid Twitch channel")
@@ -242,6 +246,7 @@ def _insert(db, table, row, ignore=False):
 def _merge(db, data):
     tables=data["tables"]
     counts={"added":0,"duplicates":0,"timelines":0}
+    uuids=dict(db.execute("SELECT uuid,id FROM matches"))
     fingerprints=dict(db.execute("SELECT fingerprint,id FROM matches"))
     fingerprints.update(db.execute("SELECT fingerprint,match_id FROM match_capture_aliases"))
     next_id=db.execute("SELECT MAX(value)+1 FROM (SELECT COALESCE(MAX(id),0) AS value FROM matches UNION ALL SELECT COALESCE(MAX(id),0) FROM deleted_matches)").fetchone()[0]
@@ -250,7 +255,10 @@ def _merge(db, data):
     remap={}; fresh=set()
     for row in sorted(tables.get("matches",[]),key=lambda r:r["id"]):
         old=row["id"]; keys=[row["fingerprint"],*aliases.get(old,[])]
-        found={fingerprints[k] for k in keys if k in fingerprints}
+        # 0.15+ exports identify history by persistent UUID. Never attach a
+        # different UUID because its legacy scoreboard hash happens to match.
+        identity=row.get("uuid")
+        found={uuids[identity]} if identity in uuids else ({fingerprints[k] for k in keys if k in fingerprints} if not identity else set())
         if len(found)>1: raise ValueError("Conflicting match fingerprints")
         if found:
             remap[old]=found.pop();counts["duplicates"]+=1
@@ -260,13 +268,23 @@ def _merge(db, data):
                     fingerprints[key]=remap[old]
             continue
         remap[old]=next_id;fresh.add(old)
-        _insert(db,"matches",{**row,"id":next_id})
+        item={**row,"id":next_id,"uuid":identity or uuid_for(row["fingerprint"])}
+        if identity and row["fingerprint"] in fingerprints:
+            item["fingerprint"]="session:"+identity
+        item["my_score"]=None if item["my_score"] is None or item["my_score"]<0 else item["my_score"]
+        item["map_id"]=item["map_id"] or None
+        _insert(db,"matches",item)
+        uuids[item["uuid"]]=next_id
         for k in keys:fingerprints[k]=next_id
         counts["added"]+=1;next_id+=1
     for table in ("encounters","match_capture_aliases","player_identity_labels"):
         for row in tables.get(table,[]):
             old=row["match_id"]
-            if old in fresh: _insert(db,table,{**row,"match_id":remap[old]})
+            if old in fresh:
+                item={**row,"match_id":remap[old]}
+                if table=="encounters" and (item["score"] is None or item["score"]<0):item["score"]=None
+                if table=="match_capture_aliases" and db.execute("SELECT 1 FROM matches WHERE fingerprint=? UNION SELECT 1 FROM match_capture_aliases WHERE fingerprint=?",(item["fingerprint"],item["fingerprint"])).fetchone():continue
+                _insert(db,table,item)
             elif table=="player_identity_labels":
                 target=remap[old]
                 if db.execute("SELECT 1 FROM encounters WHERE match_id=? AND slot=? AND nickname_key=? AND status='player'",(target,row["slot"],row["nickname_key"])).fetchone():
@@ -305,9 +323,7 @@ def apply_archive(db_path, data, cfg, config_path, overlay_dir):
     original={p:p.read_bytes() if p.exists() else None for p in writes}
     changed=[]
     try:
-        with closing(sqlite3.connect(db_path)) as db, db:
-            db.execute("PRAGMA foreign_keys=ON")
-            db.execute("BEGIN IMMEDIATE")
+        with storage_write(db_path) as db:
             counts=_merge(db,data)
             for path, payload in writes.items():
                 _atomic(path,payload);changed.append(path)

@@ -16,7 +16,7 @@ class HistoryEditorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             store=tracker.Store(Path(directory)/"db.sqlite")
             original=tracker.demo_match("TestUser")
-            self.assertTrue(store.add(original,"TestUser"))
+            self.assertTrue(store.add(original,"TestUser",match_id="1"*32))
             before,rows=store.load_match(1,"TestUser")
             self.assertEqual([r.slot for r in rows],[1,2,3,4,5])
             self.assertEqual(rows[2].nickname,"") # hidden name never restored
@@ -36,8 +36,8 @@ class HistoryEditorTests(unittest.TestCase):
             self.assertEqual([m.id for m in store.list_matches("survivor","алуКард")],[1])
             self.assertEqual([m.id for m in store.list_matches(query="correctedscout")],[1])
             self.assertEqual(store.list_matches("killer"),[])
-            self.assertFalse(store.add(original,"TestUser"))
-            self.assertFalse(store.add(rows,"TestUser"))
+            self.assertFalse(store.add(original,"TestUser",match_id="1"*32))
+            self.assertFalse(store.add(rows,"TestUser",match_id="1"*32))
             self.assertEqual(len(store.list_matches()),1)
             self.assertEqual(store.load_match(1,"TestUser")[1][1].nickname,"CorrectedScout")
             names=[r[0] for r in store.tables()["Игроки"][1:]]

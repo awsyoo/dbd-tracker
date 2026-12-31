@@ -91,8 +91,8 @@ class HistoryTests(unittest.TestCase):
     def test_anonymous_and_repeat(self):
         with tempfile.TemporaryDirectory() as d:
             s=tracker.Store(Path(d)/"db.sqlite")
-            self.assertTrue(s.add(rows(1),"TestSelf"))
-            self.assertFalse(s.add(rows(1),"TestSelf"))
+            self.assertTrue(s.add(rows(1),"TestSelf",match_id="1"*32))
+            self.assertFalse(s.add(rows(1),"TestSelf",match_id="1"*32))
             self.assertTrue(s.add(rows(2,"killer"),"TestSelf"))
             tabs=s.tables()
             self.assertEqual(collections.Counter(r[8] for r in tabs["Встречи"][1:]),{1:4,2:4})
@@ -178,13 +178,13 @@ class CharacterNamesTests(unittest.TestCase):
             match=rows(9,"killer")
             match[4].character="Henry Creel"
             match[3].character="Alucard"
-            self.assertTrue(store.add(match,"TestSelf"))
+            self.assertTrue(store.add(match,"TestSelf",match_id="1"*32))
             with closing(sqlite3.connect(store.path)) as db, db:
                 db.execute("UPDATE matches SET my_character='HENRY CREEL',fingerprint='legacy-skin'")
                 db.execute("UPDATE encounters SET character='ALUCARD' WHERE slot=4")
             match[4].character="Первый"
             match[3].character="Тревор Бельмонт"
-            self.assertFalse(store.add(match,"TestSelf"))
+            self.assertFalse(store.add(match,"TestSelf",match_id="1"*32))
             second=rows(10,"killer")
             second[4].character="THE FIRST"
             self.assertTrue(store.add(second,"TestSelf"))
@@ -213,8 +213,8 @@ class RegressionTests(unittest.TestCase):
             try:
                 with patch.object(tracker.sqlite3,"connect",side_effect=track):
                     store=tracker.Store(path)
-                    self.assertTrue(store.add(rows(1),"TestSelf"))
-                    self.assertFalse(store.add(rows(1),"TestSelf"))
+                    self.assertTrue(store.add(rows(1),"TestSelf",match_id="1"*32))
+                    self.assertFalse(store.add(rows(1),"TestSelf",match_id="1"*32))
                     store.tables()
                     store.export(Path(d)/"csv")
                     with closing(connect(path)) as db, db:

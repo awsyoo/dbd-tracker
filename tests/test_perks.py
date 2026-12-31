@@ -54,10 +54,10 @@ class PerkHistoryTests(unittest.TestCase):
             s=t.Store(Path(d)/"test.sqlite");rows=make_rows()
             rows[0].perks=("Adrenaline",None,None,None)
             rows[4].perks=(None,None,None,None)
-            s.add(rows,"TestSelf")
+            s.add(rows,"TestSelf",match_id="1"*32)
             rows[0].perks=("Bond","Lithe","Hyperfocus","Resilience")
             rows[4].perks=K
-            self.assertFalse(s.add(rows,"TestSelf"))
+            self.assertFalse(s.add(rows,"TestSelf",match_id="1"*32))
             tabs=s.tables()
             self.assertEqual(len(tabs["Матчи"]),2)
             self.assertEqual(tabs["Встречи"][1][10:15],["Adrenaline","Lithe","Hyperfocus","Resilience","4/4"])

@@ -61,3 +61,6 @@ perk-references.tmp
 .vscode/
 
 .venv-build/
+
+# Durable storage backup directory (may contain user screenshots).
+backups/

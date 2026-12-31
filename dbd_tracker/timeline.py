@@ -688,15 +688,12 @@ class TimelineStore:
         with self.connect() as db:db.executescript(SCHEMA)
 
     def connect(self):
-        # contextlib.closing is required on Windows; sqlite context manager alone
-        # does not close the file handle.
-        from contextlib import contextmanager
-        @contextmanager
-        def connection():
-            with closing(sqlite3.connect(self.path)) as db,db:
-                db.execute("PRAGMA foreign_keys=ON")
-                yield db
-        return connection()
+        from dbd_tracker.storage.database import write
+        return write(self.path)
+
+    def read(self):
+        from dbd_tracker.storage.database import read
+        return read(self.path)
 
     def recover(self):
         with self.connect() as db:
@@ -744,7 +741,7 @@ class TimelineStore:
 
     def live(self,session_id):
         if not session_id:return None
-        with self.connect() as db:
+        with self.read() as db:
             row=db.execute("SELECT duration_ms,status,partial,names,participants FROM timeline_sessions WHERE id=?",(session_id,)).fetchone()
             if not row:return None
             duration,status,partial,names,participants=row
@@ -771,7 +768,7 @@ class TimelineStore:
                        (session_id,event_id,max(0,int(timestamp_ms)),verdict,note.strip()[:2000]))
 
     def load(self,match_id):
-        with self.connect() as db:
+        with self.read() as db:
             row=db.execute("SELECT id,duration_ms,status,partial,participants FROM timeline_sessions WHERE match_id=?",(match_id,)).fetchone()
             if not row:return None
             sid,duration,status,partial,participants=row

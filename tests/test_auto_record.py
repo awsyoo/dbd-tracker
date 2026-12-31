@@ -82,17 +82,17 @@ class AutoRecordTests(unittest.TestCase):
             self.assertFalse(tracker.auto_record_ready([changed,*rows[1:]],"Tester"))
         with tempfile.TemporaryDirectory() as d:
             store=tracker.Store(Path(d)/"db.sqlite")
-            self.assertTrue(store.add(rows,"Tester"))
-            self.assertFalse(store.add(rows,"Tester"))
+            self.assertTrue(store.add(rows,"Tester",match_id="1"*32))
+            self.assertFalse(store.add(rows,"Tester",match_id="1"*32))
             self.assertEqual(len(store.list_matches()),1)
 
     def test_late_map_updates_only_unedited_unknown_match(self):
         rows=self.rows()
         with tempfile.TemporaryDirectory() as d:
             store=tracker.Store(Path(d)/"db.sqlite")
-            self.assertTrue(store.add(rows,"Tester"))
+            self.assertTrue(store.add(rows,"Tester",match_id="1"*32))
             normalized,_=tracker.normalize_submission(rows,"Tester")
-            fp=tracker.signature(normalized)
+            fp=tracker.session_fingerprint("1"*32)
             self.assertEqual(store.fill_detected_map(fp,"coaltower"),(True,True))
             self.assertEqual(store.fill_detected_map(fp,"bloodlodge"),(True,False))
             store.edit_match(1,rows,"Tester",map_id="")

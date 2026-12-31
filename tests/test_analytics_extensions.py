@@ -24,14 +24,14 @@ class MapTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             path=Path(d)/"db.sqlite"
             store=Store(path)
-            store.add(rows(1),"TestSelf")
+            store.add(rows(1),"TestSelf",match_id="1"*32)
             with closing(sqlite3.connect(path)) as db,db:
                 db.execute("ALTER TABLE matches DROP COLUMN map_id")
             store=Store(path)
             self.assertEqual(store.list_matches()[0].map_id,"")
-            self.assertFalse(store.add(rows(1),"TestSelf",map_id=A))
+            self.assertFalse(store.add(rows(1),"TestSelf",map_id=A,match_id="1"*32))
             self.assertEqual(store.list_matches()[0].map_id,A)
-            self.assertFalse(store.add(rows(1),"TestSelf",map_id=B))
+            self.assertFalse(store.add(rows(1),"TestSelf",map_id=B,match_id="1"*32))
             self.assertEqual(store.list_matches()[0].map_id,A)
             store.edit_match(1,rows(1),"TestSelf",map_id=B)
             self.assertEqual(store.list_matches()[0].map_id,B)

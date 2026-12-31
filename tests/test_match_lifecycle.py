@@ -92,8 +92,8 @@ class LifecycleTests(unittest.TestCase):
             # Existing history may gain a chronology on a repeat capture,
             # but a different timeline never overwrites an existing link.
             newer=Recorder();newer.begin(13,"map");newer.finish(15,True);ts.flush(newer)
-            self.assertFalse(store.add(rows,"Tester",newer.id))
-            self.assertIsNone(ts.load(2))
+            self.assertTrue(store.add(rows,"Tester",newer.id))
+            self.assertIsNotNone(ts.load(2))
             self.assertTrue(ts.load(1)["partial"])
 
     def test_long_tab_or_settings_pause_preserves_same_session(self):

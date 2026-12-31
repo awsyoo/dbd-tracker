@@ -2,6 +2,16 @@
 
 Recent releases and future changes. The complete historical record is available in the [Russian changelog](CHANGELOG.md). New releases require matching version sections in both files.
 
+## 0.15.6
+
+- **0.15.0:** versioned local schema, pre-migration backup, stable historical IDs and nullable unknown scores/maps.
+- **0.15.1:** durable F9 and automatic captures; screenshot and job are committed together, and interrupted recognition resumes without blocking on review dialogs.
+- **0.15.2:** match UUIDs and independent capture UUIDs; only verified session identity associates recaptures. Ambiguous captures require review.
+- **0.15.3:** per-field manual correction protection, audit history and undo, independent enrichment of missing fields.
+- **0.15.4:** WAL, FIFO writer admission, indexes, paginated history, cached derived tables, independent persistent CSV and Google Sheets jobs.
+- **0.15.5:** full SQLite backups, integrity checks, staged restore, adjustable capture and daily backup retention.
+- **0.15.6:** migration, crash recovery, correction and 50,000-match regression tests.
+
 ## 0.14.6
 
 - Local labelled image/video replay with separate tuning and validation splits, aggregate recognition accuracy, coverage, latency and confirmed-unhook metrics.
