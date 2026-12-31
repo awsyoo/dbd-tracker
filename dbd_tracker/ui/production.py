@@ -100,7 +100,7 @@ class DataPage(QWidget):
         self.debounce.start()
 
     def refresh(self):
-        if self.shell.current!=self.key or not self.shell.ready or not self.loader:
+        if self.shell.current!=self.key or not self.shell.ready or not self.loader or not self.shell.isVisible():
             return
         self.status.setText(self.shell.t("load"))
         function=self.loader()
@@ -592,6 +592,7 @@ class ProductionShell(QMainWindow):
                   (self.tr("Состояние игры","Game state"),snapshot.get("phase","unknown"),""),
                   (self.tr("Хронология","Timeline"),snapshot.get("timeline_status","unknown"),""),
                   (self.tr("Последняя ошибка","Last error"),snapshot.get("error",""),""),
+                  (self.tr("Каталог","Catalog"),snapshot.get("catalog","idle"),""),
                   (self.tr("База данных","Database"),"OK",str(self.runtime.store.path))]
             for key,val in snapshot.get("overlays",{}).items():
                 rows.append((key,val.get("state",""),val.get("reason","") or val.get("error","")))
@@ -807,6 +808,7 @@ class ProductionShell(QMainWindow):
                 ("auto_check_catalog","Проверять каталог","Check catalog automatically","bool"),
                 ("ui_animations","Анимации","Animations","bool")):
                 fields[key]=self.field(form,self.tr(ru,en),values.get(key),kind)
+            fields["auto_review_min_confidence"]=self.field(form,self.tr("Порог автоматического сохранения","Automatic save threshold"),values.get("auto_review_min_confidence",.8),"float",minimum=0,maximum=1)
             fields["language"]=self.field(form,self.tr("Язык","Language"),values.get("language"),"enum",[("Русский","ru"),("English","en")])
             tray=QCheckBox()
             tray.setChecked(str(self.prefs.value("tray","true")).lower()=="true")
@@ -856,6 +858,9 @@ class ProductionShell(QMainWindow):
             button=QPushButton(self.t("check"))
             button.clicked.connect(self.check_update)
             buttons.addWidget(button)
+            catalog=QPushButton(self.tr("Проверить каталог","Check catalog"))
+            catalog.clicked.connect(self.runtime.check_catalog)
+            buttons.addWidget(catalog)
             buttons.addStretch()
             bar=QWidget()
             bar.setLayout(buttons)
@@ -915,14 +920,14 @@ class ProductionShell(QMainWindow):
         self.notify_btn.setToolTip(self.tr("Уведомления","Notifications"))
         if snapshot.get("error"):
             self.message.setText(snapshot["error"])
-        if self.current=="overlays" and getattr(self,"twitch_model",None) is not None:
+        if self.isVisible() and self.current=="overlays" and getattr(self,"twitch_model",None) is not None:
             self.twitch_model.replace(self.twitch_table(snapshot.get("twitch_rows",[])))
         revision=snapshot.get("revision")
-        if self.ready and revision!=self.last_revision:
+        if self.ready and self.isVisible() and revision!=self.last_revision:
             self.last_revision=revision
             if self.current in ("overview","matches","players","perks","statistics","diagnostics"):
                 self.refresh_current()
-        if self.ready and self.current in ("diagnostics","timeline"):
+        if self.ready and self.isVisible() and self.current in ("diagnostics","timeline"):
             page=self.pages.get(self.current)
             if page and page.request._running is None:
                 self.refresh_current()

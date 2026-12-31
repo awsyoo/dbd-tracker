@@ -8,7 +8,6 @@ import math
 import sys
 import time
 
-from PIL import Image
 from PySide6.QtCore import QRectF, Qt, QTimer, QPointF
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QImage, QPainter, QPen, QPolygonF, QGuiApplication
 from PySide6.QtWidgets import QWidget
@@ -95,14 +94,11 @@ class MapWindow:
         self.image = None
         self.key = None
 
-    def show(self, path, rect, cfg):
-        key = (path, path.stat().st_mtime_ns)
+    def show(self, pixels, rect, cfg):
+        key,width,height,rgba=pixels
         if key != self.key:
-            with Image.open(path) as source:
-                image = source.convert("RGBA")
-                self.image = QImage(image.tobytes(), image.width, image.height,
-                                    image.width*4, QImage.Format.Format_RGBA8888).copy()
-            self.key = key
+            self.image=QImage(rgba,width,height,width*4,QImage.Format.Format_RGBA8888).copy()
+            self.key=key
         x,y,w,h = fit_rect(rect, (self.image.width(), self.image.height()), cfg.size, cfg.x, cfg.y)
         def paint(p):
             p.setOpacity(cfg.opacity/100)

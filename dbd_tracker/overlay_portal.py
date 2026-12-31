@@ -48,6 +48,8 @@ class OverlayPortal:
 class PortalWindow:
     def __init__(self, portal, name, epoch):
         self.portal, self.name, self.epoch = portal, name, epoch
+        self._map_key = None
+        self._map_pixels = None
 
     @property
     def presented_count(self):
@@ -59,6 +61,18 @@ class PortalWindow:
 
     def show(self, *args):
         # Settings and player positions are mutable on the core owner.
+        if self.name=="maps":
+            # The core's presentation adapter prepares immutable decoded pixels.
+            # No disk reads or Pillow decoding in the Qt event loop.
+            from PIL import Image
+            path,rect,cfg=args
+            key=(path,path.stat().st_mtime_ns)
+            if key!=self._map_key:
+                with Image.open(path) as source:
+                    image=source.convert("RGBA")
+                    self._map_pixels=(key,image.width,image.height,image.tobytes())
+                self._map_key=key
+            args=(self._map_pixels,rect,cfg)
         self.portal.publish(self.name, self.epoch, "show", deepcopy(args))
         return self.presented_count
 

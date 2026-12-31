@@ -74,6 +74,8 @@ class CoreRuntime:
         self._snapshot = {"status": "starting", "revision": 0}
         self._last_health = 0.
         self._last_rejected = 0
+        self.catalog_status="idle"
+        self.catalog_request=threading.Event()
         self.notices = Notifications(self.data / "notifications.json")
         self.scheduler = RuntimeScheduler(screen_size)
 
@@ -187,6 +189,7 @@ class CoreRuntime:
         self.captures.start()
         self._spawn(self._recognition, "recognition")
         self._spawn(self._maintenance, "maintenance")
+        self._spawn(self._catalog_worker, "catalog")
         for kind in ("csv", "google"):
             self._spawn(lambda kind=kind: self._export(kind), "export-"+kind)
         if self.register_hotkeys and sys.platform == "win32":
@@ -309,6 +312,25 @@ class CoreRuntime:
                 self.stop.wait(2)
             self.stop.wait(.5)
 
+    def _catalog_worker(self):
+        next_check = 0.
+        while not self.stop.is_set():
+            manual=self.catalog_request.is_set()
+            now=time.monotonic()
+            if manual or (self.cfg.get("auto_check_catalog",True) and now>=next_check):
+                self.catalog_request.clear()
+                next_check=now+6*60*60
+                self.events.put(("catalog_status","checking"))
+                try:
+                    document,changed=domain.catalog_updates.check(domain.CATALOG_PATH,domain.CATALOG_CACHE,domain.CATALOG)
+                    self.events.put(("catalog_status",("restart_required: " if changed else "current: ")+str(document["revision"])))
+                except Exception as exc:
+                    self.events.put(("catalog_status","error: "+str(exc)[:120]))
+            self.stop.wait(.5)
+
+    def check_catalog(self):
+        self.catalog_request.set()
+
     def _export(self, kind):
         while not self.stop.is_set():
             try:
@@ -415,6 +437,9 @@ class CoreRuntime:
             self.status = "error"
             self.last_error = str(args[-1])
             self.revision += 1
+        elif kind == "catalog_status":
+            self.catalog_status=args[0]
+            self.revision+=1
         elif kind == "storage_changed":
             self.revision += 1
         elif kind == "manual_captured":
@@ -467,7 +492,7 @@ class CoreRuntime:
                 "twitch_status": self.streamers.status, "twitch_rows": rows,
                 "timeline_status": self.timeline.live_status(diagnostics=False)["status"],
                 "timeline_session": self.timeline.live_status(diagnostics=False)["session_id"],
-                "error": self.last_error, "notifications": self.notices.unread}
+                "error": self.last_error, "catalog":self.catalog_status, "notifications": self.notices.unread}
         with self._snapshot_lock:
             self._snapshot = data
 
