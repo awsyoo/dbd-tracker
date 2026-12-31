@@ -4230,6 +4230,8 @@ def main():
     p.add_argument("--import-perks",type=Path,help="Import local perk reference PNGs/ZIP without changing the game")
     p.add_argument("--import-outcomes",type=Path,help="Import labelled local outcome icon crops")
     p.add_argument("--self-test",action="store_true",help="Initialize the OCR engine without using game data")
+    p.add_argument("--qt-ui",action="store_true",help="Launch the experimental production Qt interface")
+    p.add_argument("--legacy-ui",action="store_true",help="Launch the existing Tk interface")
     args=p.parse_args()
     if args.import_outcomes:
         from dbd_tracker.recognition.detectors.outcomes import OutcomeClassifier
@@ -4293,7 +4295,11 @@ def main():
         cfg=config(require_nick=False)
         store=store_for_gui(DATA/"dbd.sqlite",language_of(cfg))
         if store is None:return
-        update_tag=run_gui(cfg,store)
+        if args.qt_ui and not args.legacy_ui:
+            from dbd_tracker.ui.production import run_production
+            update_tag=run_production(cfg,store)
+        else:
+            update_tag=run_gui(cfg,store)
     finally:
         if installed_mutex:kernel.CloseHandle(installed_mutex)
         kernel.CloseHandle(mutex)

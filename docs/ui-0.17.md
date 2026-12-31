@@ -28,3 +28,22 @@ Gate before continuing:
   it; no dual Tk/Qt event loops and no duplicate capture/timers.
 - Do not claim 0.17 migration complete until feature parity, actual games,
   edit protection, persistence, updates and notification integration are checked.
+
+## Production candidate (unmerged)
+
+Launch the candidate using `python tracker.py --qt-ui` (or installed
+`DBDTracker.exe --qt-ui`). The prior Tk interface is still the default;
+`--legacy-ui` explicitly selects it. Only one instance owns the profile and
+the hotkeys. The new core scheduler is independent of Qt and sends native
+presentation frames through a bounded, coalescing portal.
+
+The nine Qt workspaces now use the real application-services adapter. Retained
+review drafts preserve expected revisions and original perk crops, history
+edits use the existing baseline-aware Store, live and historical events come
+only from persisted timeline data, and the same three overlay components make
+decisions using the common game state. Test mode never writes matches.
+
+A production candidate is not yet a full parity certification. Validate
+the Windows installer, native physical/DPI alignment, both DBD lobby roles,
+F9 and game-state/recovery behavior, the existing legacy advanced views,
+full real-profile migration and performance before making Qt the default.
