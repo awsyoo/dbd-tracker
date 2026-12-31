@@ -67,19 +67,19 @@ def run_smoke():
                 mapping.show(image,rect,cfg)
                 presenter.drain()
                 app.processEvents()
-                assert mapping.presented_count==1 and not mapping.last_error
+                assert mapping.presented_count==1 and not mapping.last_error, (mapping.presented_count,mapping.last_error)
                 timer=portal.window("timers")
                 timer.show([(80,120,50)],[(TimerFace(20,1),TimerFace(6,1),None)],100,90,rect)
                 presenter.drain()
                 app.processEvents()
-                assert timer.presented_count==2 and not timer.last_error
+                assert timer.presented_count==2 and not timer.last_error, (timer.presented_count,timer.last_error)
                 twitch=portal.window("streamers")
                 twitch.show(rect,{"example":SimpleNamespace(box=(.1,.2,.3,.25))},
                             {"example":("offline","example")},True,{"example":2},
                             SimpleNamespace(badge_scale=100))
                 presenter.drain()
                 app.processEvents()
-                assert twitch.presented_count==1 and not twitch.last_error
+                assert twitch.presented_count==1 and not twitch.last_error, (twitch.presented_count,twitch.last_error)
                 twitch.hide()
                 presenter.drain()
                 assert twitch.presented_count==0

@@ -10,7 +10,7 @@ import time
 
 from PIL import Image
 from PySide6.QtCore import QRectF, Qt, QTimer, QPointF
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QImage, QPainter, QPen, QPolygonF
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QImage, QPainter, QPen, QPolygonF, QGuiApplication
 from PySide6.QtWidgets import QWidget
 
 from dbd_tracker.map_overlay import fit_rect
@@ -44,7 +44,7 @@ class Surface(QWidget):
             self.hide()
             return
         if pos != self.position or not self.isVisible():
-            if sys.platform == "win32":
+            if sys.platform == "win32" and QGuiApplication.platformName().casefold()=="windows":
                 from ctypes import wintypes
                 hwnd = int(self.winId())
                 u = ctypes.windll.user32
