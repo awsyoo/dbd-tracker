@@ -22,7 +22,7 @@ managed application; they are retained for existing compatibility tests.
   box; historic manual Twitch offsets are retained only for settings
   compatibility and ignored by the renderer. The size preference is retained.
 - A separate bounded map-banner OCR lane keeps retained introduction evidence
-  independent of the longer lobby/phase OCR tasks.
+  independent of the longer lobby/phase OCR tasks. The managed phase reader also accepts a coherent visual gameplay HUD before initiating expensive OCR when the shared scoreboard structure detector has ruled out a candidate. The independent banner reader retains map evidence.
 - Window focus and geometry are resolved independently of capture freshness; a short capture stall does not restart the detector workers or hide confirmed presentation. Pixel acquisition remains subject to CaptureAdapter freshness rules.
 - F10 hides presentation without cancelling capture or logical countdowns.
   F9 remains the existing manual retained-scoreboard action.

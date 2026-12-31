@@ -142,6 +142,22 @@ class ManagerTests(unittest.TestCase):
         self.windows["timers"].destroy.assert_called_once()
 
 
+class FastPhaseTests(unittest.TestCase):
+    def test_confirmed_hud_does_not_wait_for_map_or_control_ocr(self):
+        from dbd_tracker.game_phase import PhaseController, Evidence
+        from PIL import Image
+        game=SimpleNamespace(bbox=(0,0,1920,1080))
+        broker=Mock();broker.capture.return_value=(Image.new("RGB",(1920,1080)),True,10.)
+        bridge=Mock();bridge.current.return_value="loading"
+        c=PhaseController(Mock(),Path("."),lambda:game,lambda:False,lambda:True,lambda:[],lambda:"en",broker,bridge=bridge)
+        c.scoreboard_detector=Mock()
+        c.scoreboard_detector.inspect.return_value=SimpleNamespace(candidate=False)
+        with patch("dbd_tracker.game_phase.probe_hud",return_value=Evidence("match",role="killer")),patch("dbd_tracker.game_phase.probe",side_effect=AssertionError("slow OCR must not run")):
+            c.scan(c.generation,game,[],"en",True)
+        _,at,evidence,error=c.results.get_nowait()
+        self.assertEqual((at,evidence.phase,evidence.role,error),(10.,"match","killer",""))
+
+
 class ComponentsTests(unittest.TestCase):
     def setUp(self):
         self.game = SimpleNamespace(bbox=(-1920,0,0,1080))

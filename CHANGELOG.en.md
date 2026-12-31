@@ -5,7 +5,7 @@ Recent releases and future changes. The complete historical record is available 
 ## 0.16.6
 
 - A shared manager owns native presentation, visibility, lifecycle, positioning and independent window recovery. F10 suspends presentation without resetting logical countdowns.
-- Maps use the match state; selecting a manual scheme cannot change the confirmed match map. Banner OCR has its own admission lane.
+- Maps use the match state; selecting a manual scheme cannot change the confirmed match map. Banner OCR has its own admission lane; coherent HUD evidence can confirm gameplay before text recognition when scoreboard structure is absent.
 - A single missing portrait no longer discards a recent confirmed anchor. Existing timers survive a temporary HUD or focus interruption. The perk window is explicitly approximate.
 - Twitch badges follow recognized nickname positions, independently refresh players and reject responses from other lobby generations. Manual Twitch positioning has been removed.
 - The editor supports map and both HUD role profiles, reset and an overlay diagnostics page, including HUD acceptance counters.
