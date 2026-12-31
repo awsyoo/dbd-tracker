@@ -16,6 +16,7 @@ Run-Success $installer[0].FullName $argsList
 $exe = Join-Path $installDir 'DBDTracker.exe'
 if (!(Test-Path $exe)) { throw 'Installed app missing' }
 Run-Success $exe @('--self-test')
+Run-Success $exe @('--qt-self-test')
 # A fresh installer must never modify an existing profile, even on reinstall.
 New-Item -ItemType Directory -Force (Join-Path $homeDir 'data') | Out-Null
 $marker = Join-Path $homeDir 'data\dbd.sqlite'
