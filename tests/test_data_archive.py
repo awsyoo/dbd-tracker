@@ -41,6 +41,19 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(self.apply(data)[0]["duplicates"],1)
         self.assertEqual(len(self.dst.list_matches()),2)
 
+    def test_legacy_scoreboard_fingerprint_collision_does_not_merge(self):
+        data=self.snapshot(("history",))
+        data["version"]=1
+        row=data["tables"]["matches"][0]
+        row.pop("uuid")
+        row["fingerprint"]="a"*64
+        self.assertEqual(self.apply(data)[0]["added"],1)
+        self.assertEqual(self.apply(data)[0]["duplicates"],1)
+        # A separate old archive with the same scoreboard hash is ambiguous.
+        row["played_at"]="2026-01-02T03:04:05+00:00"
+        self.assertEqual(self.apply(data)[0]["added"],1)
+        self.assertEqual(len(self.dst.list_matches()),2)
+
     def test_settings_layout_only_and_secrets(self):
         (self.overlay/"streamers.json").write_text(json.dumps({"client_id":"SECRET","enabled":True,"badge_x":.08}))
         data=self.snapshot(("settings","layout"))

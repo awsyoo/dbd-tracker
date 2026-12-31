@@ -3640,7 +3640,31 @@ def run_gui(cfg, store, *, preview_driver=None):
         table.columnconfigure(0,weight=1);table.rowconfigure(0,weight=1)
         tree.grid(row=0,column=0,sticky="nsew");vs.grid(row=0,column=1,sticky="ns");hs.grid(row=1,column=0,sticky="ew")
         page_size=100
-        state={"page":0,"matches":[],"total":0,"after":None}
+        state={"page":0,"matches":[],"total":0,"after":None,"search_poll":None,"generation":0}
+        search_requests=queue.Queue(maxsize=1);search_results=queue.SimpleQueue()
+        search_closed=threading.Event()
+        search_thread=None
+        def read_search():
+            while not search_closed.is_set():
+                try:g,role,term,page,preferred=search_requests.get(timeout=.25)
+                except queue.Empty:continue
+                try:
+                    total,items=store.page_matches(role,term,page,page_size)
+                    maximum=max(0,(total-1)//page_size)
+                    if page>maximum:
+                        page=maximum;total,items=store.page_matches(role,term,page,page_size)
+                    search_results.put((g,page,total,items,preferred,None))
+                except Exception as exc:search_results.put((g,page,0,[],preferred,str(exc)))
+        def poll_search():
+            state["search_poll"]=None
+            while True:
+                try:g,page,total,items,preferred,error=search_results.get_nowait()
+                except queue.Empty:break
+                if g!=state["generation"]:continue
+                if error:message.set(error);enable_actions();return
+                state.update(page=page,total=total,matches=items)
+                render(preferred);return
+            state["search_poll"]=win.after(50,poll_search)
         def selection():
             sel=tree.selection()
             return int(sel[0]) if sel else None
@@ -3664,11 +3688,29 @@ def run_gui(cfg, store, *, preview_driver=None):
             message.set(L("Выбери матч, чтобы открыть его участников и перки." if total else "Матчи не найдены."))
             enable_actions()
         def refresh(reset=False, preferred=None):
+            nonlocal search_thread
+            state["generation"]+=1
+            if state["search_poll"] is not None:
+                win.after_cancel(state["search_poll"]);state["search_poll"]=None
             if state["after"] is not None:
                 win.after_cancel(state["after"]);state["after"]=None
             if reset:state["page"]=0
             role=next((k for k,v in role_options.items() if v==chosen_role.get()),"")
-            total,items=store.page_matches(role,query.get(),state["page"],page_size)
+            term=query.get()
+            if term.strip():
+                # Unfiltered pages use the time index; full Unicode/alias
+                # search is intentionally moved off the Tk event thread.
+                if search_thread is None:
+                    search_thread=threading.Thread(target=read_search,daemon=True,name="dbd-history-search")
+                    search_thread.start()
+                try:search_requests.get_nowait()
+                except queue.Empty:pass
+                search_requests.put_nowait((state["generation"],role,term,state["page"],preferred))
+                message.set("Поиск по истории..." if language_of(cfg)=="ru" else "Searching history...")
+                back.configure(state="disabled");next_page.configure(state="disabled")
+                state["search_poll"]=win.after(50,poll_search)
+                return
+            total,items=store.page_matches(role,term,state["page"],page_size)
             state["total"]=total
             maximum=max(0,(total-1)//page_size)
             if state["page"]>maximum:
@@ -3717,8 +3759,10 @@ def run_gui(cfg, store, *, preview_driver=None):
             finally:
                 busy.clear()
         def on_destroy(event):
-            if event.widget is win and state["after"] is not None:
-                win.after_cancel(state["after"]);state["after"]=None
+            if event.widget is win:
+                search_closed.set()
+                for key in ("after","search_poll"):
+                    if state[key] is not None:win.after_cancel(state[key]);state[key]=None
         win.bind("<Destroy>",on_destroy)
         edit_button=ttk.Button(foot,text=L("Открыть и изменить"),command=edit,style="Accent.TButton");edit_button.pack(side="right")
         def show_timeline():
@@ -4134,6 +4178,32 @@ def offer_portable_import():
         root.destroy()
 
 
+def store_for_gui(path,language):
+    """Offer offline recovery before starting native capture or other DB users."""
+    try:return Store(path)
+    except sqlite3.DatabaseError as exc:
+        import tkinter as tk
+        from tkinter import filedialog,messagebox
+        from dbd_tracker.storage.backup import stage_restore
+        root=tk.Tk();root.withdraw()
+        ru=language=="ru"
+        try:
+            if not messagebox.askyesno("DBD Tracker",
+                ("Не удалось открыть базу. Выбрать резервную копию для восстановления? Текущие файлы сохранятся.\n" if ru else
+                 "Cannot open the database. Select a backup to restore? Current files will be retained.\n")+str(exc),parent=root):
+                return None
+            folder=Path(path).parent/"backups"
+            while True:
+                source=filedialog.askopenfilename(parent=root,initialdir=folder if folder.is_dir() else Path(path).parent,
+                    filetypes=[("SQLite","*.sqlite"),("All files","*.*")])
+                if not source:return None
+                try:
+                    stage_restore(source,path)
+                    return Store(path)
+                except (OSError,ValueError,sqlite3.Error) as error:
+                    messagebox.showerror("DBD Tracker",str(error),parent=root)
+        finally:root.destroy()
+
 def main():
     p=argparse.ArgumentParser(description="Local DBD encounter tracker")
     p.add_argument("--image",type=Path,help="Recognize a saved screenshot without writing history")
@@ -4203,7 +4273,9 @@ def main():
                 raise RuntimeError("DBD Tracker already running.")
             if not offer_portable_import():return
         cfg=config(require_nick=False)
-        update_tag=run_gui(cfg,Store(DATA/"dbd.sqlite"))
+        store=store_for_gui(DATA/"dbd.sqlite",language_of(cfg))
+        if store is None:return
+        update_tag=run_gui(cfg,store)
     finally:
         if installed_mutex:kernel.CloseHandle(installed_mutex)
         kernel.CloseHandle(mutex)

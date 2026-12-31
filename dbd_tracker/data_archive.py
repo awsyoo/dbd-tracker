@@ -1,7 +1,8 @@
 """Versioned, local-only ZIP transfer. Never extract paths or execute imported SQL."""
 from contextlib import closing
 from dbd_tracker.storage.database import read as storage_read, write as storage_write
-from dbd_tracker.storage.migrations import uuid_for
+from uuid import NAMESPACE_URL, UUID, uuid5
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -221,6 +222,8 @@ def validate(data):
         rows=tables.get(name,[])
         if len({tuple(r[k] for k in keys) for r in rows})!=len(rows): raise ValueError("Duplicate archive records")
     if len({r["fingerprint"] for r in tables.get("matches",[])})!=len(matches): raise ValueError("Duplicate match fingerprint")
+    if data["version"]==VERSION and len({r["uuid"] for r in tables.get("matches",[])})!=len(matches):
+        raise ValueError("Duplicate match UUID")
     if len({r["match_id"] for r in tables.get("timeline_sessions",[])})!=len(sessions): raise ValueError("Duplicate timeline")
     aliases={r["fingerprint"]:r["id"] for r in tables.get("matches",[])}
     for row in tables.get("match_capture_aliases",[]):
@@ -253,13 +256,19 @@ def _merge(db, data):
     aliases={}
     for r in tables.get("match_capture_aliases",[]): aliases.setdefault(r["match_id"],[]).append(r["fingerprint"])
     remap={}; fresh=set()
+    # Legacy archives have no installation/match identity. Only the exact
+    # archived history (or explicit session UUID) can be safely replayed.
+    # A matching scoreboard hash by itself is not evidence of identity.
+    legacy_digest=sha256(json.dumps({name:sorted(tables.get(name,[]),key=lambda r:json.dumps(r,sort_keys=True))
+        for name in GROUPS["history"]},sort_keys=True,ensure_ascii=False,separators=(",",":")).encode()).hexdigest() if data["version"]==1 else ""
     for row in sorted(tables.get("matches",[]),key=lambda r:r["id"]):
         old=row["id"]; keys=[row["fingerprint"],*aliases.get(old,[])]
         # 0.15+ exports identify history by persistent UUID. Never attach a
         # different UUID because its legacy scoreboard hash happens to match.
         identity=row.get("uuid")
-        found={uuids[identity]} if identity in uuids else ({fingerprints[k] for k in keys if k in fingerprints} if not identity else set())
-        if len(found)>1: raise ValueError("Conflicting match fingerprints")
+        if not identity:
+            identity=UUID(row["fingerprint"][8:]).hex if row["fingerprint"].startswith("session:") else uuid5(NAMESPACE_URL,f"dbd-tracker/legacy-archive/{legacy_digest}/{old}").hex
+        found={uuids[identity]} if identity in uuids else set()
         if found:
             remap[old]=found.pop();counts["duplicates"]+=1
             for key in keys:
@@ -268,14 +277,14 @@ def _merge(db, data):
                     fingerprints[key]=remap[old]
             continue
         remap[old]=next_id;fresh.add(old)
-        item={**row,"id":next_id,"uuid":identity or uuid_for(row["fingerprint"])}
+        item={**row,"id":next_id,"uuid":identity}
         if identity and row["fingerprint"] in fingerprints:
             item["fingerprint"]="session:"+identity
         item["my_score"]=None if item["my_score"] is None or item["my_score"]<0 else item["my_score"]
         item["map_id"]=item["map_id"] or None
         _insert(db,"matches",item)
         uuids[item["uuid"]]=next_id
-        for k in keys:fingerprints[k]=next_id
+        for k in keys:fingerprints.setdefault(k,next_id)
         counts["added"]+=1;next_id+=1
     for table in ("encounters","match_capture_aliases","player_identity_labels"):
         for row in tables.get(table,[]):
