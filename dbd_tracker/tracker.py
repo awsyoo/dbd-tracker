@@ -31,7 +31,7 @@ from dbd_tracker.capture.window_manager import GameWindow, select_game_window, f
 from dbd_tracker.map_stats import canonical_map_id,map_label,map_choices
 from scripts.update_app import latest_release, validate_checkout, UpdateRateLimited
 
-VERSION = "0.14.0"
+VERSION = "0.14.1"
 FROZEN = bool(getattr(sys, "frozen", False))
 # Bundled assets are in PyInstaller's _internal directory, not beside the exe.
 ROOT = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parents[1]
@@ -3151,17 +3151,19 @@ def run_gui(cfg, store, *, preview_driver=None):
     foreground_window=lambda:captures.find_window(require_foreground=True)
     overlay=OverlayController(root,DATA,foreground_window,live_blocked,captures,ocr_pool)
     timers=TimerController(root,DATA,foreground_window,live_blocked,captures)
+    timers.portrait_detector=recognition.portraits
+    recognition.portraits.set_references(timers.settings.references)
     from dbd_tracker.lobby_streamers import StreamerController
     from dbd_tracker.streamer_view import open_streamers
     streamers=StreamerController(root,DATA,lambda:captures.find_window(require_foreground=False),live_blocked,CHARACTERS,lambda:cfg.get("my_nickname",""),store.encounter_counts,store.remember_twitch,captures,ocr_pool=ocr_pool,window_capture=captures.background_capture,foreground=captures.is_foreground)
     from dbd_tracker.timeline_capture import TimelineController
     try:
         timeline=TimelineController(root,store.path,DATA/"overlays"/"models",foreground_window,live_blocked,lambda:cfg.get("timeline_enabled",False),lambda:list(timers.settings.profiles.values()),lambda:overlay.settings.game_language,captures,ocr_pool)
-        from dbd_tracker.timeline_hud import classify_state
-        timeline.state_reader=classify_state
+        timeline.portrait_detector=recognition.portraits
         from dbd_tracker.game_phase import PhaseController
         phases=PhaseController(root,DATA/"overlays"/"models",foreground_window,live_blocked,
                                lambda:True,lambda:list(timers.settings.profiles.values()),lambda:overlay.settings.game_language,captures,ocr_pool,bridge=bridge)
+        phases.portrait_detector=recognition.portraits
         for controller in (overlay,timers,timeline,streamers):
             controller.state_bridge=bridge
             controller.phase=bridge.current

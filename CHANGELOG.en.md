@@ -2,6 +2,12 @@
 
 Recent releases and future changes. The complete historical record is available in the [Russian changelog](CHANGELOG.md). New releases require matching version sections in both files.
 
+## 0.14.1
+
+- One shared visual portrait classifier for timers, timeline and match phase recognition, including locally calibrated reference features and exact-input cache reuse between consumers.
+- Deep wound is a separate flag; uncertain/invalid results remain unknown. Four positions use the existing calibrated HUD geometry.
+- Transition confirmation moves to a single event source in 0.14.2. Accuracy on an independent set of real matches is not yet measured.
+
 ## 0.14.0
 
 - Recognition pipeline foundation: client-relative regions, bounded crop reuse and opt-in image preparation, preserving source coordinates and capture stamps.

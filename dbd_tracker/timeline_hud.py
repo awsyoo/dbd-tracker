@@ -80,10 +80,13 @@ def injury_slash(image):
     return False
 
 
-def classify_state(image,obs=None):
-    obs=observe_icon(image) if obs is None else obs;refs=references()
-    scores={k:score_bank(obs.vector,refs.get(k,())) for k in ('free','injured','downed','carried','hooked','sacrificed','dead','escaped')}
-    base,confidence=classify_observation(obs,builtin_references())
+def classify_state(image,obs=None,local_refs=None):
+    obs=observe_icon(image) if obs is None else obs;refs=references();local_refs=local_refs or {}
+    scores={k:max(score_bank(obs.vector,refs.get(k,())),score_bank(obs.vector,local_refs.get(k,())))
+            for k in ('free','injured','downed','carried','hooked','sacrificed','dead','escaped')}
+    stock=builtin_references()
+    base_refs={k:(*stock.get(k,()),*local_refs.get(k,())) for k in scores} if local_refs else stock
+    base,confidence=classify_observation(obs,base_refs)
     ranked=sorted(scores,key=scores.get,reverse=True)
     best,runner=ranked[:2];s=scores[best]
     # A slash is stronger evidence than warm-portrait similarity. Keep

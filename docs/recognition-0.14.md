@@ -52,6 +52,23 @@ can justify separately tuned lanes. No GPU provider or model is enabled
 without benchmarks. Existing 0.13 validation remains in GameStateEngine;
 detector-specific evidence/validation is a later migration, not duplicated here.
 
+## 0.14.1 shared portrait classifier
+
+The production composition passes one PortraitDetector instance to timers,
+timeline and phase probing. It reuses the existing numerical shape
+descriptors and explicit skull/hook/slash checks; calibrated references from
+the timer settings are shared and invalidate the cache on change. The cache
+contains only immutable readings and exact-content digests, not images; up
+to 192 entries and single-flight reuse for identical concurrent crops.
+Four slots use the existing calibrated profile geometry. A deep-wound bar
+is a separate tri-state flag; positive evidence also rules out a healthy
+portrait. Unrecognized/invalid observations remain unknown; scores are
+evidence strengths, not calibrated probabilities. Disconnect is not guessed
+from missing HUD; explicit BOT/identity evidence is a later migration.
+Legacy standalone paths are preserved for regression/compatibility tests.
+The two stateful consumers still have legacy transition confirmation until
+0.14.2. Real-game benchmark data is required before claiming accuracy gains.
+
 ## Acceptance gates
 
 - Run `python -m unittest discover -s tests -v` against the exact branch.

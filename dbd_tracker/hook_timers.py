@@ -15,6 +15,7 @@ from PIL import Image
 from dbd_tracker.map_overlay import atomic_bytes
 from dbd_tracker.capture_broker import CaptureCancelled
 from dbd_tracker.recognition_cache import ExactFeatures
+from dbd_tracker.recognition.detectors.portraits import PortraitReading,wound_box
 from dbd_tracker.hook_stage import HookStageTracker, HookFace, bar_box, read_hook_bar
 
 ROLES=("killer","survivor")
@@ -411,11 +412,13 @@ class TimerController:
         self.status="waiting" if self.settings.enabled else "disabled"
         self.last_states={role:[None]*4 for role in ROLES}
         self.on_release=lambda *args:None
+        self.portrait_detector=None
         self._reference_cache=None;self.hud_misses=0;self.hud_last_seen=None;self.last_sample_at=None;self.features=ExactFeatures();self.auto_profile=None
 
     def save(self,reset=False):
         self.settings.save(self.path)
         self._reference_cache=None
+        if self.portrait_detector is not None:self.portrait_detector.set_references(self.settings.references)
         if reset:self.finish_match()
         self.error=""
 
@@ -469,8 +472,12 @@ class TimerController:
         choices=[]
         for p in candidates:
             centres=p.centres(rect)
-            icons=[self.features.read(timer_icon,crop(core_box(c))) for c in centres]
-            states=[classify_live_icon(o,refs) for o in icons]
+            if self.portrait_detector is not None:
+                icons=list(self.portrait_detector.read_slots(crop,centres,with_wounds=True))
+                states=[(o.state,o.strength) for o in icons]
+            else:
+                icons=[self.features.read(timer_icon,crop(core_box(c))) for c in centres]
+                states=[classify_live_icon(o,refs) for o in icons]
             count=sum(name is not None for name,_ in states)
             if count<3:continue
             x,y,d=centres[-1]
@@ -495,6 +502,8 @@ class TimerController:
             l,t,r,b=game.bbox
             flat=[box for group in boxes.values() for box in group]
             flat.extend(box for group in bar_boxes.values() for box in group)
+            if self.portrait_detector is not None:
+                flat.extend(wound_box(c) for cs in centres.values() for c in cs)
             if discover:
                 for profile in dict.fromkeys([*profiles.values(),*suggested_profiles(game.bbox)]):
                     cs=profile.centres(game.bbox);x,y,d=cs[-1]
@@ -518,9 +527,14 @@ class TimerController:
                     self.results.put((generation,{role:icons},"",captured_at,(role,profile)));return
                 if not profiles:
                     self.results.put((generation,{},"",captured_at));return
-            unique={bbox:features.read(timer_icon,cropped(bbox))
-                    for bbox in dict.fromkeys(box for group in boxes.values() for box in group)}
-            result={role:[unique[bbox] for bbox in group] for role,group in boxes.items()}
+            if self.portrait_detector is not None:
+                unique={c:self.portrait_detector.read_slot(cropped,c,with_wounds=True)
+                        for c in dict.fromkeys(c for cs in centres.values() for c in cs)}
+                result={role:[unique[c] for c in cs] for role,cs in centres.items()}
+            else:
+                unique={bbox:features.read(timer_icon,cropped(bbox))
+                        for bbox in dict.fromkeys(box for group in boxes.values() for box in group)}
+                result={role:[unique[bbox] for bbox in group] for role,group in boxes.items()}
             if bar_boxes:
                 readings={bbox:features.read(read_hook_bar,cropped(bbox))
                           for bbox in dict.fromkeys(box for group in bar_boxes.values() for box in group)}
@@ -541,15 +555,16 @@ class TimerController:
             vecs=[v[0] if isinstance(v,tuple) and len(v)==2 else v for v in vecs]
             classified=[]
             for slot,observation in zip(slots,vecs):
-                name,confidence=classify_live_icon(observation,refs,slot.baseline)
+                name,confidence=(observation.state,observation.strength) if isinstance(observation,PortraitReading) else classify_live_icon(observation,refs,slot.baseline)
                 classified.append((name,confidence))
             coherent=sum(name is not None for name,_ in classified)>=2
             for i,(slot,observation,(name,confidence)) in enumerate(zip(slots,vecs,classified)):
                 self.last_states[role][i]=name
-                vec=observation.vector if isinstance(observation,HudObservation) else observation
+                vec=observation.vector if isinstance(observation,HudObservation) else None if isinstance(observation,PortraitReading) else observation
                 released=slot.observe(name if coherent else None,now,self.settings.delay,vec,
                              revive_endurance=self.settings.endurance and self.settings.revive_endurance,
-                             strong=(isinstance(observation,HudObservation) and observation.state_hint is not None and confidence>=.90 and observation.state_hint[0]==name) or (name=="hooked" and bars[i] is not None and confidence>=.75))
+                             strong=(isinstance(observation,PortraitReading) and name is not None and confidence>=.90) or
+                              (isinstance(observation,HudObservation) and observation.state_hint is not None and confidence>=.90 and observation.state_hint[0]==name) or (name=="hooked" and bars[i] is not None and confidence>=.75))
                 if released:
                     releases.append((role,i,slot.end_source,slot.pending_since,name,confidence))
                 if self.settings.hook_stage and coherent and slot.stable=="hooked" and (name=="hooked" or bars[i] is not None):

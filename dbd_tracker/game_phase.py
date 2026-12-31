@@ -70,7 +70,7 @@ def phase_from_controls(right,left=(),heading=()):
     return Evidence()
 
 
-def probe(rect,capture,read,profiles,features,read_map=True,read_control=None,map_during_match=False):
+def probe(rect,capture,read,profiles,features,read_map=True,read_control=None,map_during_match=False,portrait_detector=None):
     l,t,r,b=rect;w=r-l;h=b-t
     control=read_control or read
     def zone(x,y,u,v):return (round(l+w*x),round(t+h*y),round(l+w*u),round(t+h*v))
@@ -102,7 +102,7 @@ def probe(rect,capture,read,profiles,features,read_map=True,read_control=None,ma
         if box[0]>=box[2] or box[1]>=box[3]:continue
         im=capture(box)
         def local(a):return im.crop(tuple(round(v-box[i%2]) for i,v in enumerate(a)))
-        states=[features.read(classify_state,local(core_box(c)))[0] for c in centres]
+        states=[o.state for o in portrait_detector.read_slots(local,centres)] if portrait_detector is not None else [features.read(classify_state,local(core_box(c)))[0] for c in centres]
         if sum(s is not None for s in states)>=3 and any(s in ("free","injured","hooked","downed","carried") for s in states):
             objective,_,role=hud_objectives(local,x,y,d,with_role=True,features=features,read_digit=False,
                 alternate_crop=lambda a:fractional_crop(im,tuple(v-box[i%2] for i,v in enumerate(a))))
@@ -203,7 +203,7 @@ class PhaseController:
         self.bridge=bridge;self.capture_interval=lambda:.85;self.state=PhaseState() if bridge is None else None;self.game=None;self.generation=0;self.timer=None;self.worker=None;self.closed=False
         self.results=queue.Queue();self.last_scan=-1e9;self.last_map=-1e9;self.features=ExactFeatures()
         self.ocr=None;self.ocr_lang=None;self.ocr_cache=None;self.control_cache=None;self.error=""
-        self.map_visit=MapVisit() if bridge is None else None;self.track_maps=lambda:False;self.timeline_maps=lambda:False;self.hud_hint=lambda:None
+        self.map_visit=MapVisit() if bridge is None else None;self.track_maps=lambda:False;self.timeline_maps=lambda:False;self.hud_hint=lambda:None;self.portrait_detector=None
     def current(self):return self.bridge.current() if self.bridge else self.state.current(time.monotonic())
     def streamer_phase(self):return self.current() if self.bridge else self.state.streamer_phase(time.monotonic())
     def scoreboard_visible(self):return self.current()=="results" if self.bridge else self.state.scoreboard_visible(time.monotonic())
@@ -247,7 +247,7 @@ class PhaseController:
             from types import SimpleNamespace
             controls=ExactOCR(lambda:SimpleNamespace(read=engine().read_control),check,self.control_cache)
             with (self.pool.guard(lambda:active() and fresh(frame.captured_at,20,allow_missing=True),priority=Priority.MEDIUM,key="phase") if self.pool is not None else nullcontext()):
-                evidence=probe(game.bbox,frame.capture,reader.read,profiles,self.features,read_map,controls.read,self.track_maps() or self.timeline_maps())
+                evidence=probe(game.bbox,frame.capture,reader.read,profiles,self.features,read_map,controls.read,self.track_maps() or self.timeline_maps(),portrait_detector=self.portrait_detector)
             check();self.results.put((generation,frame.captured_at or now,evidence,""))
         except CaptureCancelled:return
         except Exception as exc:

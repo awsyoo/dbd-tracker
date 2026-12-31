@@ -2,6 +2,7 @@
 from collections import OrderedDict, deque
 from dbd_tracker.recognition.scheduler import Priority
 from dbd_tracker.recognition.validation import fresh
+from dbd_tracker.recognition.detectors.portraits import wound_box
 from dbd_tracker.performance_monitor import measured_scan
 import hashlib
 import queue
@@ -106,7 +107,7 @@ def read_text_snapshot(o,kind,images,ocr):
     return result,diagnostic
 
 
-def read_observation(now,rect,capture,ocr,profiles,recording=False,read_names=False,read_end=True,read_banner=True,read_scores=True,read_counter=True,chase_history=None,features=None,sampled=None,name_slot=None,state_reader=None):
+def read_observation(now,rect,capture,ocr,profiles,recording=False,read_names=False,read_end=True,read_banner=True,read_scores=True,read_counter=True,chase_history=None,features=None,sampled=None,name_slot=None,state_reader=None,portrait_detector=None):
     """Shared screen-region recognition; capture() can read a saved frame."""
     l,t,r,b=rect;w=r-l;h=b-t
     def feature(fn,image):return features.read(fn,image) if features is not None else fn(image)
@@ -122,8 +123,9 @@ def read_observation(now,rect,capture,ocr,profiles,recording=False,read_names=Fa
         shot=capture(group)
         def local(box):
             a,b,c,e=box;return shot.crop(tuple(round(v) for v in (a-group[0],b-group[1],c-group[0],e-group[1])))
-        states=[feature(state_reader or classify_state,local(core_box(c))) for c in centers]
-        choices.append((sum(s is not None for s,c in states),sum(c for s,c in states if s is not None),centers,states,p,shot,group))
+        readings=portrait_detector.read_slots(local,centers) if portrait_detector is not None else None
+        states=[(o.state,o.strength) for o in readings] if readings is not None else [feature(state_reader or classify_state,local(core_box(c))) for c in centers]
+        choices.append((sum(s is not None for s,c in states),sum(c for s,c in states if s is not None),centers,states,p,shot,group,readings))
         if not recording and choices[-1][0]>=3:
             obj,_,_=hud_objectives(local,x,y,d,with_role=True,features=features,read_digit=False,
                 alternate_crop=lambda box:fractional_crop(shot,tuple(v-group[i%2] for i,v in enumerate(box))))
@@ -132,9 +134,13 @@ def read_observation(now,rect,capture,ocr,profiles,recording=False,read_names=Fa
             if obj in ("generator","exit","hatch"):
                 choices=[choices[-1]]
                 break
-    _,_,centers,states,profile,shot,group=max(choices,key=lambda c:c[:2])
+    _,_,centers,states,profile,shot,group,readings=max(choices,key=lambda c:c[:2])
     def local(box):
         a,b,c,e=box;return shot.crop(tuple(round(v) for v in (a-group[0],b-group[1],c-group[0],e-group[1])))
+    if readings is not None:
+        readings=tuple(portrait_detector.with_wound(o,local(wound_box(c))) if o.state in ("free","injured") else o
+                       for o,c in zip(readings,centers))
+        states=[(o.state,o.strength) for o in readings]
     count=sum(s is not None for s,c in states)
     x,y,d=centers[-1]
     gen=None;intro=None;end=None;names=(None,)*4;scores=None;bot_slots=None
@@ -192,7 +198,7 @@ def read_observation(now,rect,capture,ocr,profiles,recording=False,read_names=Fa
                     gen=next(iter(digits)) if len(digits)==1 else None
                     if gen is not None:diagnostic["generator_source"]="ocr"
         if "activity" in groups:
-            deep=tuple(feature(deep_wound,local((x+d*.70,y+d*.18,x+d*2.04,y+d*.53))) if state in ("free","injured")
+            deep=tuple(o.deep_wound for o in readings) if readings is not None else tuple(feature(deep_wound,local((x+d*.70,y+d*.18,x+d*2.04,y+d*.53))) if state in ("free","injured")
                        else None for (x,y,d),(state,_) in zip(centers,states))
             # A visible deep-wound bar rules out a healthy portrait even
             # when the slash blends into a dark background.
@@ -340,7 +346,7 @@ class TimelineController:
         self.ocr=None;self.ocr_key=None;self.error="";self.last_names=0.;self.cooldown=0.
         self.last_observation=None;self.last_observation_at=0.;self.last_objectives=None;self.latest_session_id=None;self.diagnostic={};self.scan_count=0;self.revision=0
         self.ocr_cache=OrderedDict();self.performance=deque(maxlen=120);self.idle_misses=0;self.features=ExactFeatures();self.hud_schedule=HudSchedule()
-        self.last_game=None;self.session_window=None;self.window_alive=lambda hwnd:True;self.last_end_scan=0.;self.last_banner=0.;self.reserved=None;self.reserved_at=0.;self.active_profile=None;self.chase_history={};self.last_score_scan=0.;self.last_counter_scan=0.;self.state_reader=None
+        self.last_game=None;self.session_window=None;self.window_alive=lambda hwnd:True;self.last_end_scan=0.;self.last_banner=0.;self.reserved=None;self.reserved_at=0.;self.active_profile=None;self.chase_history={};self.last_score_scan=0.;self.last_counter_scan=0.;self.state_reader=None;self.portrait_detector=None
 
     def timer_release(self,game,profile,slot,kind,at,seen,state,confidence):
         # Both controllers run this callback on the Tk thread. Never join
@@ -478,7 +484,7 @@ class TimelineController:
             schedule=self.hud_schedule;groups=schedule.due(now,recording)
             # HUD states, objectives and chase are always evaluated without OCR.
             # Text uses the same captured image but runs in an independent worker.
-            observation,profile,diagnostic=read_observation(now,rect,frame.capture,None,profiles,recording,False,False,False,False,False,self.chase_history,features,groups,state_reader=self.state_reader)
+            observation,profile,diagnostic=read_observation(now,rect,frame.capture,None,profiles,recording,False,False,False,False,False,self.chase_history,features,groups,state_reader=self.state_reader,portrait_detector=self.portrait_detector)
             observation=replace(observation,now=frame.captured_at or now)
             foreground_check()
             schedule.mark(now,observation.sampled or groups)
