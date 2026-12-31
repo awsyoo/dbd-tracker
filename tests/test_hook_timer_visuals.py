@@ -29,7 +29,7 @@ class HookTimerVisualTests(unittest.TestCase):
         canvas=Mock()
         draw_slot(canvas,100,100,76,56,6,now=1)
         canvas.create_rectangle.assert_not_called()
-        self.assertEqual([c.kwargs['text'] for c in canvas.create_text.call_args_list],['56','6'])
+        self.assertEqual([c.kwargs['text'] for c in canvas.create_text.call_args_list],['~56','6'])
         self.assertEqual(canvas.create_polygon.call_count,1)
         self.assertEqual(canvas.create_polygon.call_args.kwargs['fill'],'')
         self.assertEqual(canvas.create_arc.call_count,2)

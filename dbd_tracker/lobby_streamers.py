@@ -418,15 +418,19 @@ class LobbyOCR:
             self.label_pass=0;self.gate_reason="main_menu";return False,[]
         # An independent fresh phase confirmation can replace a missed Back
         # label, but never a missing Ready label or a positive Play label.
-        phase_ready=getattr(self,"confirmed_lobby",False) and key(ready) in {"ready","unready","notready","готов","готово","неготов","неготово"}
+        ready_words={"ready","unready","notready","готов","готово","неготов","неготово"}
+        strict_ready=key(ready) in ready_words
+        phase_ready=getattr(self,"confirmed_lobby",False) and strict_ready
         if not lobby_controls(quick) and not phase_ready:
             controls=self.read_zone(image,(.0,.90,.17,.99),scale=1.5)+self.read_zone(image,(.74,.88,.91,.97),scale=1.5)
             control_text=[line.text for line in controls if line.confidence>=.65]
+            strict_ready=strict_ready or any(key(text) in ready_words for text in control_text)
             if any(key(x) in {"play","играть","поискигры","searchingformatch"} for x in control_text):
                 self.label_pass=0;self.gate_reason="main_menu";return False,[]
             if not lobby_controls(control_text):
                 self.gate_reason="lobby_controls"
                 return False,[]
+        if strict_ready:getattr(self,"on_controls",lambda:None)()
         if not killer:
             # Survivor names are above the characters, not in the killer's
             # distant campsite. Require our own visible name before sending
@@ -457,6 +461,13 @@ class LobbyOCR:
                 self.gate_reason="lobby"
                 return True,players
             if observed:
+                # The lobby is confirmed but our identity may still be
+                # unreadable. Show position-only placeholders, never query
+                # Twitch for a potentially own or anonymous nickname.
+                if getattr(self,"confirmed_lobby",False):
+                    tentative=[Observation(f"@unreadable:{key(o.character)}:{round((o.box[0]+o.box[2])*12.5)}",
+                                          o.character,"unreadable",o.confidence,o.box,o.header_box) for o in observed if o.box]
+                    getattr(self,"preview",lambda rows:None)(with_unreadable_labels(lines,tentative,catalog,True))
                 self.gate_reason="survivor_identity"
                 return False,[]
             # Role text may disappear during countdown. After proving Ready
@@ -619,6 +630,7 @@ class StreamerController:
         self.scan_worker=None
         self.visual_worker=None;self.last_visual=-1e9;self.visual_reference=None;self.visual_misses=0;self.visual_last_at=-1e9;self.latest_visual=None;self.last_full_ocr=-1e9
         self.network_worker=None
+        self.network_workers={}
         self.auth_worker=None
         self.client=None
         self.resolver=None
@@ -637,7 +649,7 @@ class StreamerController:
         self.status="disabled"
         self.window=None
         self.listeners=[]
-        self.lobby=False
+        self.lobby=False;self.lobby_epoch=None
 
     def recent_candidates(self):
         # Only a short-lived lookup buffer; durable entries require saved matches.
@@ -674,7 +686,7 @@ class StreamerController:
         self.last_frame=0
         self.last_scan_capture=None
         self.last_lobby_frame=None
-        self.lobby=False;self.frame_wait=False;self.exit_misses=0
+        self.lobby=False;self.lobby_epoch=None;self.frame_wait=False;self.exit_misses=0
         self.visual_reference=None;self.visual_misses=0;self.visual_last_at=-1e9;self.latest_visual=None;self.last_full_ocr=-1e9
         if self.window:self.window.hide()
 
@@ -769,6 +781,12 @@ class StreamerController:
         if self.lobby and self.last_lobby_frame is not None and time.monotonic()-self.last_lobby_frame<12:return False
         return self.confirmed_gameplay()
 
+    def can_scan_lobby(self):
+        # Observe lobby controls independently of an often delayed phase OCR.
+        # Rendering and network requests still require authoritative LOBBY.
+        if getattr(self,"state_bridge",None):return self.phase() in ("unknown","menu","search","lobby")
+        return not self.outside_lobby()
+
     def lobby_visible(self,now):
         if not self.lobby or self.outside_lobby() or self.frame_wait:return False
         if self.phase()=="lobby" and (self.game is None or self.foreground(self.game)):return True
@@ -822,7 +840,7 @@ class StreamerController:
     @measured_scan("streamers","capture_broker")
     def _scan(self,generation,game,language):
         try:
-            def active():return not self.closed and generation==self.generation and not self.blocked() and self.find_window()==game and self.settings.enabled and not self.suspended and not self.outside_lobby()
+            def active():return not self.closed and generation==self.generation and not self.blocked() and self.find_window()==game and self.settings.enabled and not self.suspended and self.can_scan_lobby()
             if not active():return
             if self.ocr is None or self.ocr_language!=language:
                 self.ocr=LobbyOCR(self.home/"models",language,self.ocr_pool) if self.ocr_pool is not None else LobbyOCR(self.home/"models",language);self.ocr_language=language
@@ -879,6 +897,7 @@ class StreamerController:
                     verified=verified_rows(rows,fresh)
                     if verified and active():self.messages.put(("preview",generation,at,verified,fresh))
             self.ocr.preview=preview
+            self.ocr.on_controls=lambda:self.messages.put(("lobby_controls",generation,captured_at)) if active() else None
             with (self.ocr_pool.guard(lambda:active() and fresh(captured_at,20),priority=Priority.NORMAL,key="lobby") if self.ocr_pool is not None else nullcontext()):
                 lobby,players=self.ocr.scan(image,self.catalog,self.my_nick(),audit)
             if not getattr(self.ocr,"partial_scan",False):self.last_full_ocr=time.monotonic()
@@ -919,6 +938,11 @@ class StreamerController:
                     single=PublicResolver(resolver.provider,get=resolver.get,budget=resolver.budget)
                     result=single.check((name,),time.monotonic(),**args)
                     return result,single.status,dict(single.diagnostics)
+                if len(names)==1:
+                    name=names[0]
+                    result,status,diagnostics=resolve(name)
+                    self.messages.put(("lookup",generation,{name:batch[name]},result,status,diagnostics))
+                    return
                 with ThreadPoolExecutor(max_workers=3) as pool:
                     pending={pool.submit(resolve,name):name for name in names}
                     for future in as_completed(pending):
@@ -937,6 +961,33 @@ class StreamerController:
         except TwitchError as exc:self.messages.put(("error",generation,batch,"network_error",exc.retry))
         except Exception:self.messages.put(("error",generation,batch,"network_error",15))
 
+    def _launch_independent(self,batch,now,auth_busy):
+        self.network_workers={key:worker for key,worker in self.network_workers.items() if worker.is_alive()}
+        if not batch or auth_busy or now<self.retry_at:return
+        # The official resolver caches tokens internally: serialize it.
+        # Public providers share a budget but each player has its own worker.
+        limit=1 if self.settings.provider=="official" else 3
+        capacity=max(0,limit-len(self.network_workers))
+        for name,token in list(batch.items())[:capacity]:
+            one={name:token}
+            self.members.started(one)
+            self.journal.request_count+=1
+            self.members.apply(self.journal)
+            try:
+                resolver=self._selected_resolver()
+                worker=threading.Thread(target=self._lookup,args=(self.generation,one,resolver),daemon=True)
+                self.network_workers[(self.generation,name)]=worker
+                worker.start()
+            except AuthRequired:
+                self.status="client_id";self.retry_at=now+30
+                self.members.finished(one,{name:("error","")},retry_seconds=30)
+                self.members.apply(self.journal)
+            except Exception:
+                self.network_workers.pop((self.generation,name),None)
+                self.members.finished(one,{name:("error","")},retry_seconds=20)
+                self.members.apply(self.journal)
+            self.notify()
+
     def tick(self):
         self.timer=None
         if self.closed:return
@@ -953,7 +1004,7 @@ class StreamerController:
             if phase=="lobby" and self.last_phase!="lobby":self.last_scan=-1e9
             self.last_phase=phase
             # Invalidate queued scans and network results before applying them.
-            if self.outside_lobby() and (self.game is not None or self.lobby or self.roster.rows or self.positions or self.journal.active):
+            if not self.can_scan_lobby() and (self.game is not None or self.lobby or self.roster.rows or self.positions or self.journal.active):
                 self.clear("phase_wait");self.game=None
                 self.status="phase_wait" if self.settings.enabled else "disabled"
                 self.notify()
@@ -967,6 +1018,10 @@ class StreamerController:
                         self.status=status;self.retry_at=0;self.notify()
                     continue
                 if args[0]!=self.generation:continue
+                if kind=="lobby_controls":
+                    if getattr(self,"state_bridge",None) and self.can_scan_lobby() and self.outside_lobby():
+                        self.state_bridge.lobby_observation(args[1])
+                    continue
                 if kind=="captured":
                     self.frame_wait=False
                     self.journal.capture_count+=1
@@ -992,7 +1047,9 @@ class StreamerController:
                     self.last_scan=-1e9
                 elif kind=="preview":
                     _,at,rows,*frames=args
-                    if getattr(self,"state_bridge",None) and not self.state_bridge.valid_lobby(at):continue
+                    if getattr(self,"state_bridge",None):
+                        if not self.state_bridge.valid_lobby(at):continue
+                        self.lobby_epoch=self.state_bridge.engine.snapshot().lobby_epoch
                     if self.outside_lobby() or not rows or not 0<=now-at<4:continue
                     if self.last_scan_capture is not None and at<=self.last_scan_capture:continue
                     if self.visual_misses and at<=self.visual_last_at:continue
@@ -1022,7 +1079,10 @@ class StreamerController:
                     self.status="lobby"
                 elif kind=="scan":
                     _,lobby,players,audit,reason,captured_at,*original=args
-                    if getattr(self,"state_bridge",None) and not self.state_bridge.valid_lobby(original[0] if original else captured_at):continue
+                    if getattr(self,"state_bridge",None):
+                        original_at=original[0] if original else captured_at
+                        if not self.state_bridge.valid_lobby(original_at):continue
+                        self.lobby_epoch=self.state_bridge.engine.snapshot().lobby_epoch
                     if self.outside_lobby():continue
                     self.journal.processed_count+=1
                     self.journal.scan_ms=max(0.,(now-(original[0] if original else captured_at))*1000)
@@ -1104,11 +1164,12 @@ class StreamerController:
                     _,self.status=args
                 elif kind=="error":
                     _,batch,status,retry=args
-                    self.status=status;self.retry_at=now+retry
-                    self.members.finished(batch,{n:("error","") for n in batch})
+                    self.status=status
+                    if not getattr(self,"overlay_managed",False) or status=="connect":self.retry_at=now+retry
+                    self.members.finished(batch,{n:("error","") for n in batch},retry_seconds=retry)
                     if self.journal.active:self.members.apply(self.journal)
                 self.notify()
-            active=self.settings.enabled and not self.suspended and sys.platform=="win32" and not self.outside_lobby()
+            active=self.settings.enabled and not self.suspended and sys.platform=="win32" and self.can_scan_lobby()
             if not self.settings.enabled and (self.scan_worker is None or not self.scan_worker.is_alive()):
                 self.ocr=None;self.ocr_language=None
             game=self.find_window() if active else None
@@ -1156,7 +1217,9 @@ class StreamerController:
                 visible=self.lobby_visible(now)
                 batch=self.members.pending(self.presence.visible) if visible and not self.blocked() and (foreground or self.settings.background_capture) else {}
                 auth_busy=self.auth_worker and self.auth_worker.is_alive()
-                if batch and not auth_busy and now>=self.retry_at and (self.network_worker is None or not self.network_worker.is_alive()):
+                if getattr(self,"overlay_managed",False):
+                    self._launch_independent(batch,now,auth_busy)
+                elif batch and not auth_busy and now>=self.retry_at and (self.network_worker is None or not self.network_worker.is_alive()):
                     self.members.started(batch)
                     self.journal.request_count+=1
                     self.members.apply(self.journal);self.notify()
@@ -1168,7 +1231,9 @@ class StreamerController:
                         self.status="client_id";self.retry_at=now+30
                         self.members.finished(batch,{n:("error","") for n in batch})
                         self.members.apply(self.journal);self.notify()
-                if self.badges_visible() and foreground:
+                if getattr(self,"overlay_managed",False):
+                    pass  # The presentation manager owns all native windows.
+                elif self.badges_visible() and foreground:
                     from dbd_tracker.streamer_window import StreamerWindow
                     if self.window is None:self.window=StreamerWindow(self.root)
                     indicators={row.nickname:(row.state,row.channel) for row in self.journal.rows}

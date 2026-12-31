@@ -22,6 +22,7 @@ class GameStateEngine:
         self._map_orphans=deque(maxlen=24)
         self._journal=deque(maxlen=100);self.bus=EventBus();self._dispatch=False
         self._portraits=PortraitValidator()
+        self._portrait_stats={"accepted":0,"coherent":0,"unreadable":0,"transitions":0,"rejected":0,"last_reason":"waiting","last_readings":()}
     def _writer(self):
         if threading.get_ident()!=self._owner or self._dispatch:
             raise RuntimeError("Game state mutations require its owning thread, outside subscribers")
@@ -38,6 +39,7 @@ class GameStateEngine:
         return next((s for s in reversed(self._sessions) if s.started_at<=at and (s.closed_at is None or at<s.closed_at)),None)
     def allows(self,module):return allows(self._snapshot.phase,module)
     def journal(self):return tuple(self._journal)
+    def portrait_stats(self):return dict(self._portrait_stats)
     def _note(self,reason,o=None):
         self._journal.append((self.clock(),reason,o.source if o else "",o.frame_id if o else "",self._snapshot.match_id))
     def _store(self,s):
@@ -203,16 +205,24 @@ class GameStateEngine:
     def observe_portraits(self,frame,layout,readings,*,match_id=None):
         """Only the core can confirm gameplay portrait changes."""
         self._writer();s=self._snapshot
-        if (frame is None or not frame.frame_id or frame.sequence<=0 or
-                frame.window_epoch!=s.window_epoch or s.capture!=C.RUNNING or
-                not self.allows("timers") or not s.session or s.session.ended_at is not None or
-                not math.isfinite(frame.captured_at) or not 0<=self.clock()-frame.captured_at<=2.5):
-            return False
+        stats=self._portrait_stats
+        def reject(reason):
+            stats["rejected"]+=1;stats["last_reason"]=reason;return False
+        if frame is None or not frame.frame_id or frame.sequence<=0:return reject("missing_frame")
+        if frame.window_epoch!=s.window_epoch or s.capture!=C.RUNNING:return reject("capture_epoch_or_health")
+        if not self.allows("timers") or not s.session or s.session.ended_at is not None:return reject("not_gameplay")
+        if not math.isfinite(frame.captured_at) or not 0<=self.clock()-frame.captured_at<=2.5:return reject("stale_frame")
         owner=self.session_for(frame)
         if not owner or owner.match_id!=s.match_id or (match_id is not None and match_id!=s.match_id):
-            return False
-        result=self._portraits.observe(s.match_id,frame,layout,tuple(readings))
-        if result is None:return False
+            return reject("wrong_match")
+        raw=tuple(readings)
+        result=self._portraits.observe(s.match_id,frame,layout,raw)
+        if result is None:return reject("duplicate_or_invalid_layout")
+        stats["accepted"]+=1;stats["coherent"]+=int(result.coherent)
+        stats["unreadable"]+=sum(r.state is None for r in result.readings)
+        stats["transitions"]+=len(result.transitions)
+        stats["last_reason"]="coherent" if result.coherent else "unreadable_hud"
+        stats["last_readings"]=tuple((getattr(r,"state",None),round(r.strength,2) if isinstance(getattr(r,"strength",None),(int,float)) and math.isfinite(r.strength) else 0.) for r in raw)
         self._dispatch=True
         try:self.bus.publish(E.PortraitsConfirmed(s,s,frame.captured_at,s.match_id,"confirmed portrait frame",result))
         finally:self._dispatch=False

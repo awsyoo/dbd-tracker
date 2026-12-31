@@ -90,7 +90,7 @@ class LobbyJournal:
 
 
 class LobbyMembership:
-    """One lookup per stable visible visit; tolerate two missed OCR frames."""
+    """One active lookup per stable visit; refresh expired statuses only."""
     def __init__(self):
         self.sequence=0
         self.visits={}
@@ -98,10 +98,11 @@ class LobbyMembership:
         self.results={}
         self.inflight={}
         self.meetings={}
+        self.retry_until={}
 
     def reset(self):
         self.visits.clear();self.misses.clear();self.results.clear()
-        self.inflight.clear();self.meetings.clear()
+        self.inflight.clear();self.meetings.clear();self.retry_until.clear()
 
     def interrupt(self):
         self.inflight.clear()
@@ -109,7 +110,7 @@ class LobbyMembership:
     def departed(self,names):
         for name in names:
             self.visits.pop(name,None);self.misses.pop(name,None)
-            self.results.pop(name,None);self.inflight.pop(name,None);self.meetings.pop(name,None)
+            self.results.pop(name,None);self.inflight.pop(name,None);self.meetings.pop(name,None);self.retry_until.pop(name,None)
 
     def update(self, current, confirmed):
         current=set(current)
@@ -117,24 +118,33 @@ class LobbyMembership:
             self.misses[name]=0 if name in current else self.misses[name]+1
             if self.misses[name]>=3:
                 self.visits.pop(name);self.misses.pop(name)
-                self.results.pop(name,None);self.inflight.pop(name,None);self.meetings.pop(name,None)
+                self.results.pop(name,None);self.inflight.pop(name,None);self.meetings.pop(name,None);self.retry_until.pop(name,None)
         for name in confirmed:
             if name not in self.visits:
                 self.sequence+=1
                 self.visits[name]=self.sequence;self.misses[name]=0
 
-    def pending(self, confirmed):
-        return {n:self.visits[n] for n in confirmed if n in self.visits and n not in self.results and n not in self.inflight}
+    def pending(self, confirmed, now=None):
+        now=time.time() if now is None else now
+        def expired(name):
+            result=self.results.get(name)
+            if result is None:return True
+            state,_,checked=result
+            ttl=20 if state in ("error","unknown") else 600 if state=="no_channel" else 120
+            return now-checked>=ttl
+        return {n:self.visits[n] for n in confirmed if n in self.visits and n not in self.inflight and now>=self.retry_until.get(n,0.) and expired(n)}
 
     def started(self,batch):
         self.inflight.update(batch)
 
-    def finished(self,batch,outcomes,now=None):
+    def finished(self,batch,outcomes,now=None,*,retry_seconds=0):
         now=time.time() if now is None else now
         for name,token in batch.items():
             if self.visits.get(name)==token and self.inflight.get(name)==token:
                 state,channel=outcomes.get(name,("unknown",""))
                 self.results[name]=(state,channel,now)
+                if retry_seconds>0:self.retry_until[name]=now+retry_seconds
+                else:self.retry_until.pop(name,None)
                 self.inflight.pop(name,None)
 
     def apply(self,journal):
@@ -145,7 +155,7 @@ class LobbyMembership:
                 rows.append(replace(row,meetings=self.meetings.get(n) if row.state=="unsupported" else None));continue
             if n in self.results:
                 state,channel,checked=self.results[n]
-                row=replace(row,state=state,channel=channel,checked_at=checked,refreshing=False)
+                row=replace(row,state=state,channel=channel,checked_at=checked,refreshing=n in self.inflight)
             elif n in self.inflight:
                 row=replace(row,state="checking",refreshing=False)
             elif n in self.visits:

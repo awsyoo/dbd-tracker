@@ -70,6 +70,27 @@ def phase_from_controls(right,left=(),heading=()):
     return Evidence()
 
 
+def probe_hud(rect,capture,profiles,features,portrait_detector=None):
+    """Fast visual gameplay observation, independent from OCR and maps."""
+    l,t,r,b=rect
+    # One snapshot, distinct visible portrait and objective evidence. A dark
+    # loading screen or a random portrait-like background is not a phase.
+    for profile in dict.fromkeys([*profiles,*suggested_profiles(rect)]):
+        centres=profile.centres(rect)
+        x,y,d=centres[-1]
+        box=(max(l,round(x-d*.68)),max(t,round(centres[0][1]-d*.52)),
+             min(r,round(x+d*2.35)),min(b,round(y+d*1.7)))
+        if box[0]>=box[2] or box[1]>=box[3]:continue
+        im=capture(box)
+        def local(a):return im.crop(tuple(round(v-box[i%2]) for i,v in enumerate(a)))
+        states=[o.state for o in portrait_detector.read_slots(local,centres)] if portrait_detector is not None else [features.read(classify_state,local(core_box(c)))[0] for c in centres]
+        if sum(s is not None for s in states)>=3 and any(s in ("free","injured","hooked","downed","carried") for s in states):
+            objective,_,role=hud_objectives(local,x,y,d,with_role=True,features=features,read_digit=False,
+                alternate_crop=lambda a:fractional_crop(im,tuple(v-box[i%2] for i,v in enumerate(a))))
+            if objective is not None:
+                return Evidence("match",role=role)
+    return None
+
 def probe(rect,capture,read,profiles,features,read_map=True,read_control=None,map_during_match=False,portrait_detector=None,map_detector=None,language="en"):
     l,t,r,b=rect;w=r-l;h=b-t
     control=read_control or read
@@ -95,23 +116,8 @@ def probe(rect,capture,read,profiles,features,read_map=True,read_control=None,ma
     banner=None;map_verified=False
     if read_map and map_during_match:
         banner,map_verified=read_banner()
-    # One snapshot, distinct visible portrait and objective evidence. A dark
-    # loading screen or a random portrait-like background is not a phase.
-    for profile in dict.fromkeys([*profiles,*suggested_profiles(rect)]):
-        centres=profile.centres(rect)
-        x,y,d=centres[-1]
-        box=(max(l,round(x-d*.68)),max(t,round(centres[0][1]-d*.52)),
-             min(r,round(x+d*2.35)),min(b,round(y+d*1.7)))
-        if box[0]>=box[2] or box[1]>=box[3]:continue
-        im=capture(box)
-        def local(a):return im.crop(tuple(round(v-box[i%2]) for i,v in enumerate(a)))
-        states=[o.state for o in portrait_detector.read_slots(local,centres)] if portrait_detector is not None else [features.read(classify_state,local(core_box(c)))[0] for c in centres]
-        if sum(s is not None for s in states)>=3 and any(s in ("free","injured","hooked","downed","carried") for s in states):
-            objective,_,role=hud_objectives(local,x,y,d,with_role=True,features=features,read_digit=False,
-                alternate_crop=lambda a:fractional_crop(im,tuple(v-box[i%2] for i,v in enumerate(a))))
-            if objective is not None:
-                map_id=banner
-                return Evidence("match",map_id,map_verified=map_verified,role=role)
+    hud=probe_hud(rect,capture,profiles,features,portrait_detector)
+    if hud:return Evidence("match",banner,map_verified=map_verified,role=hud.role)
     right=control(capture(zone(.75,.90,.89,.95)))
     if detect_end(right):
         heading=read(capture(zone(.005,.045,.39,.19)))
@@ -254,8 +260,17 @@ class PhaseController:
             reader=ExactOCR(engine,check,self.ocr_cache)
             from types import SimpleNamespace
             controls=ExactOCR(lambda:SimpleNamespace(read=engine().read_control),check,self.control_cache)
-            with (self.pool.guard(lambda:active() and fresh(frame.captured_at,20,allow_missing=True),priority=Priority.MEDIUM,key="phase") if self.pool is not None else nullcontext()):
-                evidence=probe(game.bbox,frame.capture,reader.read,profiles,self.features,read_map,controls.read,self.track_maps() or self.timeline_maps(),portrait_detector=self.portrait_detector,map_detector=self.map_detector,language=lang)
+            evidence=None
+            if self.bridge is not None and self.current() in ("unknown","loading","match") and self.scoreboard_detector is not None:
+                # The retained scoreboard watcher and this structural check
+                # share the detector. A non-candidate with a coherent HUD can
+                # establish gameplay without waiting for title/banner OCR.
+                structural=self.scoreboard_detector.inspect(frame.capture(game.bbox),frame.captured_at)
+                if not structural.candidate:
+                    evidence=probe_hud(game.bbox,frame.capture,profiles,self.features,self.portrait_detector)
+            if evidence is None:
+                with (self.pool.guard(lambda:active() and fresh(frame.captured_at,20,allow_missing=True),priority=Priority.MEDIUM,key="phase") if self.pool is not None else nullcontext()):
+                    evidence=probe(game.bbox,frame.capture,reader.read,profiles,self.features,read_map,controls.read,self.track_maps() or self.timeline_maps(),portrait_detector=self.portrait_detector,map_detector=self.map_detector,language=lang)
             if evidence.scoreboard and self.scoreboard_detector is not None:
                 structural=self.scoreboard_detector.inspect(frame.capture(game.bbox),frame.captured_at)
                 if not structural.accepts(True):evidence=Evidence()

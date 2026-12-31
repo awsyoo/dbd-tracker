@@ -82,8 +82,9 @@ def draw_slot(canvas,x,y,d,ds,endurance,scale=100,min_x=0,now=0.,hook=None,max_x
         arc(canvas,x,y,radius,ds.remaining/DS_SECONDS,_pulse(PURPLE,ds.remaining,now),width,**outlines)
         circle(canvas,bx,by,badge,fill=INK,outline=EDGE,width=1,**_stipple(ds),**outlines)
         # Negative Tk font sizes are physical pixels, not DPI-scaled points.
-        canvas.create_text(bx,by,text=str(math.ceil(ds.remaining)),
-                           font=("Segoe UI",-max(5,round(badge*1.18)),"bold"),fill="#ffffff",**_stipple(ds))
+        # A tilde denotes a possible perk window, not perk ownership.
+        canvas.create_text(bx,by,text="~"+str(math.ceil(ds.remaining)),
+                           font=("Segoe UI",-max(5,round(badge*.95)),"bold"),fill="#ffffff",**_stipple(ds))
     if endurance and r>=3.5:
         outlines=_stipple(endurance,True)
         circle(canvas,cx,y,r,fill=INK,outline=EDGE,width=2,**_stipple(endurance),**outlines)

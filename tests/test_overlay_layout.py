@@ -70,7 +70,9 @@ class LayoutUI(unittest.TestCase):
                 s=Mock();s.settings=Settings();s.path=Path(d)/"streamers.json"
                 page=open_layout(root,m,t,s,"en");page.pack(fill="both",expand=True);root.update()
                 combo=next(w for w in page.winfo_children()[2].winfo_children() if isinstance(w,ttk.Combobox))
-                for i in range(4):
+                self.assertEqual(len(combo.cget('values')),3)
+                self.assertNotIn('Twitch',combo.cget('values'))
+                for i in range(3):
                     combo.current(i);combo.event_generate("<<ComboboxSelected>>");root.update()
                 self.assertEqual(errors,[])
                 self.assertFalse(m.settings.enabled)

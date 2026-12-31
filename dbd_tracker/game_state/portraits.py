@@ -56,7 +56,12 @@ class _Slot:
             if name==self.state:self.seen=now
             return None
         if name is None:
-            self.gap();return None
+            # Missing one portrait during an animation is not evidence that
+            # the previous hook ended. Keep a recent anchor, but never
+            # confirm a transition from an unknown frame.
+            if self.seen is None or now-self.seen>MAX_GAP:self.gap()
+            else:self.clear_pending()
+            return None
         if name==self.state and self.anchored:
             self.seen=now;self.clear_pending();return None
         compatible=self.anchored and self.state=="hooked" and self.pending in MOBILE and name in MOBILE

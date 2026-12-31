@@ -18,8 +18,9 @@ class OverlayTabs(ttk.Frame):
         self.bar=ttk.Frame(self,padding=(20,10,20,0))
         self.bar.pack(fill="x")
         labels={"maps":tr("Карты","Maps"),"timers":tr("Таймеры","Timers"),
-                "streamers":tr("Стримеры","Streamers"),"layout":tr("Расположение","Layout")}
-        glyphs={"maps":"overlays","timers":"history","streamers":"streamers","layout":"overlays"}
+                "streamers":tr("Стримеры","Streamers"),"layout":tr("Расположение","Layout"),
+                "diagnostics":tr("Диагностика","Diagnostics")}
+        glyphs={"maps":"overlays","timers":"history","streamers":"streamers","layout":"overlays","diagnostics":"history"}
         for key in labels:
             if key not in self.factories:continue
             cell=ttk.Frame(self.bar);cell.pack(side="left",padx=(0,6))

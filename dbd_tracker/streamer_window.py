@@ -10,7 +10,7 @@ LABELS={"live_dbd":("TV","#ad2439"),"live":("TV","#ad2439"),
         "channel_unknown":("?","#765a2c"),
         "live_cached":("TV~","#ad2439"),"live_dbd_cached":("TV~","#ad2439"),
         "no_channel":("×","#38383d"),"unknown":("?","#765a2c"),"error":("!","#765a2c"),
-        "anonymous":("–","#38383d"),"self":("–","#38383d"),"unsupported":("?","#38383d"),
+        "anonymous":("–","#38383d"),"self":("ME","#38383d"),"unsupported":("?","#38383d"),
         "ambiguous_ocr":("?","#765a2c"),"interrupted":("?","#765a2c")}
 PENDING={"recognizing","queued","checking","unreadable"}
 
@@ -105,20 +105,30 @@ class StreamerWindow:
             if meetings.get(nick) is not None:
                 text=(text+" " if text else "")+f"({meetings[nick]})"
             # Tiny gap and vertical alignment, no overlay over the nickname.
-            x,y=badge_anchor(rect,box,getattr(settings,"badge_x",0.),getattr(settings,"badge_y",0.))
+            x,y=badge_anchor(rect,box)
             try:
                 self.badges[nick].show(text,color,x,y,r,left=l,top=t,bottom=b,scale=getattr(settings,"badge_scale",100))
                 shown+=1
             except (OSError,RuntimeError,tk.TclError):
-                # One failed native window must not blank every other player.
+                # Recreate only the failed badge on the next presentation
+                # attempt. All other players retain their existing windows.
                 self.last_error=True
+                failed=self.badges.pop(nick,None)
+                if failed is not None:
+                    try:failed.destroy()
+                    except (OSError,RuntimeError,tk.TclError):pass
         for nick in set(self.badges)-used:
-            self.badges.pop(nick).destroy()
+            try:self.badges.pop(nick).destroy()
+            except (OSError,RuntimeError,tk.TclError):pass
         return shown
 
     def hide(self):
-        for badge in self.badges.values():badge.hide()
+        for badge in self.badges.values():
+            try:badge.hide()
+            except (OSError,RuntimeError,tk.TclError):pass
 
     def destroy(self):
-        for badge in self.badges.values():badge.destroy()
+        for badge in self.badges.values():
+            try:badge.destroy()
+            except (OSError,RuntimeError,tk.TclError):pass
         self.badges.clear()
