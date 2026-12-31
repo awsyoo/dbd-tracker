@@ -32,6 +32,11 @@ def run_smoke():
              "auto_check_catalog":False,"auto_sync_google":False,"timeline_enabled":False}
         store.add(d.demo_match("SmokeTest"),"SmokeTest")
         before=len(store.list_matches())
+        for query in ("SmokeTest","1","unknown query","Steve"):
+            expected=store.list_matches(query=query)
+            count,result=store.page_matches(query=query,page_size=1)
+            assert count==len(expected)
+            assert [m.id for m in result]==[m.id for m in expected[:1]]
         runtime=CoreRuntime(cfg,store,path,path/"config.json",register_hotkeys=False)
         services=ProductionServices(runtime,language="en")
         window=ProductionShell(runtime,services,prefs=QSettings(str(path/"ui.ini"),QSettings.Format.IniFormat))

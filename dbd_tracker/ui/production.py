@@ -9,7 +9,7 @@ from PySide6.QtCore import QSettings, QTimer, Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QVBoxLayout,QHBoxLayout,QGridLayout,
     QFrame,QLabel,QLineEdit,QPushButton,QStackedWidget,QComboBox,QCheckBox,QSpinBox,QDoubleSpinBox,
-    QFormLayout,QScrollArea,QTabWidget,QMessageBox,QFileDialog,QInputDialog,QDialog,QSystemTrayIcon,QMenu)
+    QFormLayout,QProgressBar,QScrollArea,QTabWidget,QMessageBox,QFileDialog,QInputDialog,QDialog,QSystemTrayIcon,QMenu)
 
 from .components import GridModel,grid,selected_key,combo,muted
 from .theme import stylesheet
@@ -358,6 +358,7 @@ class ProductionShell(QMainWindow):
         page.button(self.t("edit"),lambda:self.edit_match(page))
         page.button(self.t("delete"),lambda:self.remove_match(page))
         page.button(self.tr("Хронология","Timeline"),lambda:self.show_match_timeline(page))
+        page.button(self.tr("Исправления","Corrections"),lambda:self.show_corrections(page))
         page.button(self.tr("Повторить","Retry"),lambda:self.queue_action(page,"retry"))
         page.button(self.tr("Отменить","Discard"),lambda:self.queue_action(page,"discard"))
         previous=page.button(self.t("previous"),lambda:self.go_page(page,-1),True)
@@ -423,6 +424,30 @@ class ProductionShell(QMainWindow):
         if QMessageBox.question(self,"DBD Tracker",self.tr("Удалить выбранный матч?","Delete selected match?"))==QMessageBox.StandardButton.Yes:
             self.run_command(lambda:self.services.delete_match(key),lambda _:page.refresh())
 
+    def show_corrections(self,page):
+        match=selected_key(page.table,page.model)
+        if self.queue_mode or match is None:
+            return
+        def display(table):
+            dialog=QDialog(self)
+            dialog.setWindowTitle(self.tr("Журнал исправлений","Correction history"))
+            dialog.resize(780,480)
+            layout=QVBoxLayout(dialog)
+            model=GridModel(dialog)
+            model.replace(table)
+            view=grid(model)
+            layout.addWidget(view)
+            button=QPushButton(self.tr("Отменить исправление","Undo correction"))
+            def undo():
+                correction=selected_key(view,model)
+                if correction is not None and QMessageBox.question(dialog,"DBD Tracker",self.tr("Отменить это исправление?","Undo this correction?"))==QMessageBox.StandardButton.Yes:
+                    dialog.accept()
+                    self.run_command(lambda:self.services.undo_correction(match,correction),lambda _:page.refresh())
+            button.clicked.connect(undo)
+            layout.addWidget(button)
+            dialog.exec()
+        self.run_command(lambda:self.services.corrections(match),display)
+
     def queue_action(self,page,action):
         key=selected_key(page.table,page.model)
         if not self.queue_mode or key is None:
@@ -473,6 +498,18 @@ class ProductionShell(QMainWindow):
         button.clicked.connect(open_match)
         layout.addWidget(button)
         view.doubleClicked.connect(lambda _:open_match())
+        identity=QPushButton(self.tr("Уточнить личность игрока","Set player identity"))
+        def set_identity():
+            rows=view.selectionModel().selectedRows()
+            if not rows:return
+            match,slot,nickname,old=data["seats"][rows[0].row()]
+            name,ok=QInputDialog.getText(dialog,self.tr("Метка игрока","Player label"),
+                self.tr("Локальная метка (пусто для удаления)","Local label (empty to clear)"),text=old)
+            if ok:
+                dialog.accept()
+                self.run_command(lambda:self.services.set_identity(match,slot,nickname,name),lambda _:self.refresh_current())
+        identity.clicked.connect(set_identity)
+        layout.addWidget(identity)
         dialog.exec()
 
     def page_perks(self):
@@ -504,6 +541,23 @@ class ProductionShell(QMainWindow):
             args=days.currentData(),role.currentData(),group.currentData()
             return lambda:self.services.statistics(*args)
         page.loader=loader
+        bars=QWidget()
+        chart=QVBoxLayout(bars)
+        chart.setContentsMargins(0,0,0,0)
+        page.layout.insertWidget(1,bars)
+        def render(data):
+            page.show_table(data)
+            while chart.count():
+                item=chart.takeAt(0)
+                if item.widget():item.widget().deleteLater()
+            largest=max((row[2] for row in data.rows),default=1)
+            for name,role,count,_,result in data.rows[:5]:
+                bar=QProgressBar()
+                bar.setRange(0,largest)
+                bar.setValue(count)
+                bar.setFormat(f"{name} · {count} · {result}")
+                chart.addWidget(bar)
+        page.on_result=render
         return page
 
     def page_timeline(self):
@@ -684,9 +738,16 @@ class ProductionShell(QMainWindow):
                     journal=GridModel(panel)
                     snapshot=self.runtime.snapshot()
                     rows=snapshot.get("twitch_rows",[])
-                    journal.replace(Table(("Nickname","Channel","State","Meetings"),
-                        tuple((r["nickname"],r["channel"],r["state"],r["meetings"]) for r in rows)))
-                    vertical.addWidget(grid(journal),1)
+                    journal.replace(self.twitch_table(rows))
+                    view=grid(journal)
+                    self.twitch_model=journal
+                    def channel_link(index,model=journal):
+                        if 0<=index.row()<len(model.rows):
+                            login=model.rows[index.row()][1]
+                            if login and all(c.isascii() and (c.isalnum() or c=="_") for c in login):
+                                QDesktopServices.openUrl(QUrl("https://www.twitch.tv/"+login))
+                    view.doubleClicked.connect(channel_link)
+                    vertical.addWidget(view,1)
                 buttons=QHBoxLayout()
                 save=QPushButton(self.t("save"))
                 save.setProperty("primary",True)
@@ -700,6 +761,12 @@ class ProductionShell(QMainWindow):
                     preview.clicked.connect(lambda _,name=name:self.run_command(lambda:self.runtime.preview_overlay(name)))
                     buttons.addWidget(preview)
                 if name=="maps":
+                    manual=QPushButton(self.tr("Выбрать вручную","Select manually"))
+                    def select_manual(fields=fields):
+                        chosen=fields["selected"][1]()
+                        if chosen:self.run_command(lambda:self.runtime.choose_map(chosen))
+                    manual.clicked.connect(select_manual)
+                    buttons.addWidget(manual)
                     def import_file(fields=fields):
                         path,_=QFileDialog.getOpenFileName(self,self.tr("Выбрать схему","Choose map image"),"", "Images (*.png *.jpg *.jpeg *.webp)")
                         if path:
@@ -836,6 +903,11 @@ class ProductionShell(QMainWindow):
         if page:
             page.refresh()
 
+    def twitch_table(self,rows):
+        return Table(tuple(self.tr(ru,en) for ru,en in (("Ник","Nickname"),("Канал","Channel"),("Статус","State"),("Встречи","Meetings"))),
+            tuple((r["nickname"],r["channel"],r["state"],r["meetings"]) for r in rows),
+            tuple(r["nickname"] for r in rows),len(rows))
+
     def poll(self):
         snapshot=self.runtime.snapshot()
         self.game_status.setText(snapshot.get("capture","starting")+" · "+snapshot.get("phase","unknown"))
@@ -843,6 +915,8 @@ class ProductionShell(QMainWindow):
         self.notify_btn.setToolTip(self.tr("Уведомления","Notifications"))
         if snapshot.get("error"):
             self.message.setText(snapshot["error"])
+        if self.current=="overlays" and getattr(self,"twitch_model",None) is not None:
+            self.twitch_model.replace(self.twitch_table(snapshot.get("twitch_rows",[])))
         revision=snapshot.get("revision")
         if self.ready and revision!=self.last_revision:
             self.last_revision=revision

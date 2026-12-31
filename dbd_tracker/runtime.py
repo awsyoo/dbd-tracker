@@ -534,6 +534,12 @@ class CoreRuntime:
             return True
         return self.scheduler.submit(apply).result(timeout=8)
 
+    def choose_map(self, map_id):
+        def apply():
+            self.overlay.set_manual(map_id)
+            self.revision += 1
+        return self.scheduler.submit(apply).result(timeout=8)
+
     def calibrate(self, role, box, width, height):
         def apply():
             if role not in ("survivor", "killer"):

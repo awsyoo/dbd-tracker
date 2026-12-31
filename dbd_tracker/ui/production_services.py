@@ -20,6 +20,7 @@ from dbd_tracker.player_directory import build_players, filter_players
 from dbd_tracker.perk_analysis import build_analysis
 from dbd_tracker.storage.recognition_queue import decode_image
 from dbd_tracker.timeline import TimelineStore
+from dbd_tracker.timeline_catalog import event_label
 from dbd_tracker.storage.backup import daily
 
 
@@ -58,6 +59,18 @@ def _percent(n,d):
     return f"{100*n/d:.1f}%" if d else "—"
 
 
+UI_EN={
+    "Матч":"Match","Дата":"Date","Роль":"Role","Персонаж":"Character","Карта":"Map",
+    "Исход":"Outcome","Очки":"Score","Статус":"Status","Ошибка":"Error","Попытки":"Attempts",
+    "Поле":"Field","Раньше":"Before","Теперь":"After","Игрок":"Player","Матчи":"Matches",
+    "Союзники":"Allies","Противники":"Opponents","Первая встреча":"First encounter",
+    "Последняя встреча":"Last encounter","Отношение":"Relation","Перки":"Perks",
+    "Использований":"Uses","С известным итогом":"Known outcome","Частота":"Usage",
+    "Эффективность":"Effectiveness","Группа":"Group","Результат":"Result","Время":"Time",
+    "Событие":"Event","Уверенность":"Confidence","Подробности":"Details",
+}
+
+
 class ProductionServices:
     def __init__(self, runtime, *, language=None):
         self.runtime=runtime
@@ -66,7 +79,7 @@ class ProductionServices:
         self.language=language or d.language_of(runtime.cfg)
 
     def L(self, text):
-        return d.translate(self.language,text)
+        return UI_EN.get(text,d.translate(self.language,text)) if self.language=="en" else text
 
     def set_language(self, language):
         self.language=language
@@ -226,9 +239,13 @@ class ProductionServices:
         rows=tuple((e.match_id,d.local_datetime(e.date),d.character_display_name(e.character,self.language),
                     self.L(d.RELATIONS.get(e.relation,e.relation)),self.L(d.OUTCOMES.get(e.outcome,e.outcome))) for e in player.encounters)
         channels=self.store.player_twitch(player.nick)
-        return {"title":player.label,"channels":channels,"table":Table(
+        return {"title":player.label,"channels":channels,"seats":tuple((e.match_id,e.slot,e.nick,getattr(e,"identity","")) for e in player.encounters),"table":Table(
             tuple(self.L(x) for x in ("Матч","Дата","Персонаж","Отношение","Исход")),rows,
             tuple(e.match_id for e in player.encounters),len(rows))}
+
+    def set_identity(self,match_id,slot,nickname,label):
+        self.store.set_player_identity(match_id,slot,nickname,label)
+        self.runtime.events.put(("storage_changed",))
 
     def perks(self,role="survivor",source="self",days=None,query="",builds=False):
         a=build_analysis(self.store.perk_observations(),role=role,source=source,days=days)
@@ -274,8 +291,8 @@ class ProductionServices:
             seconds=(ms or 0)//1000
             return f"{seconds//60:02d}:{seconds%60:02d}"
         return Table(tuple(self.L(x) for x in ("Время","Событие","Игрок","Уверенность","Подробности")),
-            tuple((stamp(e["timestamp_ms"]),e["type"],e.get("participant_id") or "",
-                   f"{e.get('confidence',0):.2f}",json.dumps(e.get("payload",{}),ensure_ascii=False))
+            tuple((stamp(e["timestamp_ms"]),event_label(e,self.language=="ru") or e["type"],e.get("participant_id") or "",
+                   f"{(e.get('confidence') or 0):.2f}",json.dumps(e.get("payload",{}),ensure_ascii=False))
                    for e in events),
             tuple(e["id"] for e in events),len(events))
 
