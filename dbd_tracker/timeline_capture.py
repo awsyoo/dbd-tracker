@@ -625,11 +625,11 @@ class TimelineController:
                          confirmed=bool(ended and ended.ended_at is not None and snap.phase.value=="results"))
                 self.flush(r)
             if not s or r.id!=s.match_id:
-                self.recorder=Recorder(managed=True);self.generation+=1;self.text_epoch+=1
+                self.recorder=Recorder(managed=True,shared_portraits=True);self.generation+=1;self.text_epoch+=1
                 self.session_window=None;self.active_profile=None;self.chase_history={};self.hud_schedule=HudSchedule()
                 self.last_observation=None;self.last_objectives=None
         if s and s.ended_at is None and self.recorder.id!=s.match_id:
-            self.recorder=Recorder(managed=True);self.recorder.begin(s.started_at,s.map_id or None,match_id=s.match_id)
+            self.recorder=Recorder(managed=True,shared_portraits=True);self.recorder.begin(s.started_at,s.map_id or None,match_id=s.match_id)
             self.recorder.partial=s.partial
             self.recorder.awaiting_hud=snap.phase.value=="loading"
             if s.map_id:self.recorder.intro=(s.map_id,s.started_at)
@@ -638,6 +638,13 @@ class TimelineController:
             self.last_observation=None;self.last_objectives=None;self.flush(self.recorder)
         elif s and self.recorder.id==s.match_id and s.map_id:
             self.recorder.intro=(s.map_id,s.started_at)
+
+    def apply_portraits(self,event):
+        if not self.enabled() or self.closed:return
+        self.sync_core_session()
+        if self.recorder.id!=event.match_id:return
+        self.recorder.apply_portraits(event.result)
+        if self.recorder.events:self.flush(self.recorder)
 
     def begin_from_map(self,map_id,now):
         """Called only for an automatically confirmed map, never manual selection."""

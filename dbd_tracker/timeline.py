@@ -125,8 +125,8 @@ class StateCandidate:
 
 class Recorder:
     """Confirm coherent observations with shared boundaries, never invent unseen stages."""
-    def __init__(self,managed=False):
-        self.managed=managed
+    def __init__(self,managed=False,shared_portraits=False):
+        self.managed=managed;self.shared_portraits=shared_portraits;self.portrait_sequence=0
         self.id=None; self.started=0.; self.last=0.; self.partial=True
         self.start_candidate=None; self.intro=None; self.awaiting_hud=False; self.ended_at=None; self.end_hits=0; self.end_seen=None
         self.stable=[None]*4; self.pending=[None]*4; self.intervals={}
@@ -210,15 +210,16 @@ class Recorder:
             self.activities[slot]=None if state=="downed" and current is None else "idle"
             self.activity_pending.pop(slot,None);self.activity_seen.pop(slot,None)
 
-    def commit_state(self,slot,candidate,confidence,sequence=False,source="hud"):
+    def commit_state(self,slot,candidate,confidence,sequence=False,source="hud",*,confirmed_kind=None,continuous=True):
         state,at=candidate.state,candidate.at
         old=self.stable[slot]
         # A direct jump from the ground to a hook has an unobserved carrying
         # stage. Keep a common visual boundary, but do not claim its duration.
         missing=(old,state) in SKIPPED_STATES
         approximate=candidate.approximate or sequence or missing
-        self.close_interval(slot,at,complete=not missing,approximate=approximate,missing_intermediate=missing)
-        if missing:self.partial=True
+        end=at if continuous else self.state_seen[slot] if self.state_seen[slot] is not None else at
+        self.close_interval(slot,end,complete=not missing and continuous,approximate=approximate,missing_intermediate=missing)
+        if missing or not continuous and old is not None:self.partial=True
         self.stable[slot]=state;self.state_seen[slot]=at;self.state_since[slot]=at
         self.hook_pending.pop(slot,None)
         self.stop_incompatible_actions(slot,state,at)
@@ -233,7 +234,8 @@ class Recorder:
         elif old=="carried" and state in ("free","injured"):kind="released"
         elif old=="carried" and state=="downed":kind="dropped"
         elif old=="injured" and state=="free":kind="healed"
-        payload={"previous":old,"initial":old is None}
+        if confirmed_kind is not None:kind=state if confirmed_kind=="observed" else confirmed_kind
+        payload={"previous":old,"initial":old is None or not continuous}
         if approximate:payload["approximate"]=True
         if sequence:payload["sequence_confirmed"]=True
         if missing:payload["missing_intermediate"]=True
@@ -243,8 +245,36 @@ class Recorder:
             if not duplicate:self.last_release[slot]=(kind,at)
         elif state in ("hooked","downed") and old!=state:
             self.last_release.pop(slot,None)
-        if (state!="free" or old is not None) and not duplicate:self.emit(kind,"state",at,slot,confidence=confidence,payload=payload,source=source)
-        if state in STATE_INTERVALS:self.intervals[slot]=(state,at,confidence,old is not None,approximate)
+        if (state!="free" or old is not None) and not duplicate and not (confirmed_kind=="observed" and old==state):self.emit(kind,"state",at,slot,confidence=confidence,payload=payload,source=source)
+        if state in STATE_INTERVALS:self.intervals[slot]=(state,at,confidence,old is not None and continuous,approximate)
+
+    def apply_portraits(self,result):
+        """Apply the owner's confirmed states; no independent transition inference."""
+        if not self.shared_portraits or self.status!="recording" or result.frame.sequence<=self.portrait_sequence:return
+        now=result.frame.captured_at
+        if now<self.started:return
+        self.portrait_sequence=result.frame.sequence
+        if result.coherent:self.last=max(self.last,now)
+        changes={t.slot:t for t in result.transitions}
+        for i,state in enumerate(result.states):
+            t=changes.get(i)
+            if t is not None:
+                continuous=t.continuous and self.stable[i]==t.previous
+                kind=t.kind
+                self.commit_state(i,StateCandidate(t.state,max(self.started,t.at),t.strength,not continuous),
+                                  t.strength,source="portrait_core",confirmed_kind=kind,continuous=continuous)
+            elif state is not None and self.stable[i]!=state and result.anchored[i]:
+                # Timeline enabled mid-match or after a local HUD gap:
+                # synchronize the visible state without replaying an old event.
+                self.commit_state(i,StateCandidate(state,now,result.readings[i].strength,True),
+                                  result.readings[i].strength,source="portrait_core",confirmed_kind="observed",continuous=False)
+            if result.anchored[i] and state==self.stable[i] and result.readings[i].state==state:
+                self.state_seen[i]=self.slot_seen[i]=result.seen[i]
+                self.state_unknown[i]=False
+            elif not result.anchored[i]:
+                self.state_unknown[i]=True
+                if self.state_seen[i] is not None and now-self.state_seen[i]>=STATE_TIMEOUT:
+                    self.close_interval(i,self.state_seen[i],False)
 
     def release_duplicate(self,slot,kind,at):
         previous=self.last_release.get(slot)
@@ -358,7 +388,8 @@ class Recorder:
         for slot,value in enumerate(o.deep_wounds):
             key=("deep_wound",slot);old=self.flags.get(key)
             if self.stable[slot] in BLOCKED_CHASE_STATES:continue
-            if (self.slot_seen[slot] is not None and o.now<self.slot_seen[slot]) or 0<o.confidence[slot]<.65:
+            boundary=self.state_since[slot] if self.shared_portraits else self.slot_seen[slot]
+            if (boundary is not None and o.now<boundary) or 0<o.confidence[slot]<.65:
                 self.flag_pending.pop(key,None);continue
             if value is True and o.states[slot]!="injured":
                 self.flag_pending.pop(key,None);continue
@@ -442,9 +473,10 @@ class Recorder:
                       confidence=.80,payload={"complete":complete and known})
 
     def mobile_evidence(self,o,slot):
+        boundary=self.state_since[slot] if self.shared_portraits else self.slot_seen[slot]
         if (self.stable[slot] not in MOBILE_STATES or o.states[slot] not in MOBILE_STATES
                 or 0<o.confidence[slot]<.65
-                or (self.slot_seen[slot] is not None and o.now<self.slot_seen[slot])):
+                or (boundary is not None and o.now<boundary)):
             return False
         pending=self.pending[slot]
         return not (pending and pending.bridge and pending.bridge.state in BLOCKED_CHASE_STATES)
@@ -626,7 +658,7 @@ class Recorder:
         self.awaiting_hud=False
         if self.gap:
             self.emit("resume","match",o.now);self.gap=False
-        self.last=o.now
+        self.last=max(self.last,o.now) if self.shared_portraits else o.now
         if o.sampled_group("activity") and any(s=="free" and w is True for s,w in zip(o.states,o.deep_wounds)):
             # A visible deep-wound progress bar is incompatible with a
             # healthy portrait. Keep both observations internally coherent.
@@ -642,7 +674,8 @@ class Recorder:
             self.gen_pending=None
         self.observe_names(o)
         confirmed_terminal_count=len(self.terminal)
-        for i,state in enumerate(o.states):self.observe_state(o,i,state,confirmed_terminal_count)
+        if not self.shared_portraits:
+            for i,state in enumerate(o.states):self.observe_state(o,i,state,confirmed_terminal_count)
         self.flags_observe(o)
         self.survivor_observe(o)
         self.observe_counter(o)

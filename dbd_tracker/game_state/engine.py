@@ -3,6 +3,7 @@ from collections import deque
 from dataclasses import replace
 import threading
 import time
+import math
 from dbd_tracker.game_state import events as E
 from dbd_tracker.game_state.event_bus import EventBus
 from dbd_tracker.game_state.models import Snapshot, GamePhase as P, CaptureHealth as C, PlayerRole
@@ -10,6 +11,7 @@ from dbd_tracker.game_state.machine import ACTIVE, IDLE, decision, allows
 from dbd_tracker.game_state.observations import Kind
 from dbd_tracker.game_state.session import new_session, contains
 from dbd_tracker.game_state.validation import validate
+from dbd_tracker.game_state.portraits import PortraitValidator
 
 class GameStateEngine:
     def __init__(self,clock=time.monotonic):
@@ -18,6 +20,7 @@ class GameStateEngine:
         self._pending=None;self._hits=0;self._phase_seq=0
         self._seen=deque(maxlen=512);self._map_pending={}
         self._journal=deque(maxlen=100);self.bus=EventBus();self._dispatch=False
+        self._portraits=PortraitValidator()
     def _writer(self):
         if threading.get_ident()!=self._owner or self._dispatch:
             raise RuntimeError("Game state mutations require its owning thread, outside subscribers")
@@ -53,6 +56,7 @@ class GameStateEngine:
         if health==before.capture and new_epoch==before.window_epoch:return
         if new_epoch!=before.window_epoch or health!=C.RUNNING:
             self._pending=None;self._hits=0
+            self._portraits.interrupt()
         events=[]
         if before.capture!=C.RUNNING and health==C.RUNNING:events.append((E.CaptureRestored,before.match_id))
         elif before.capture==C.RUNNING and health!=C.RUNNING:events.append((E.CaptureUnavailable,before.match_id))
@@ -168,3 +172,21 @@ class GameStateEngine:
         self._dispatch=True
         try:self.bus.publish(E.TimerReleased(s,s,at,s.match_id,"HUD release",tuple(payload)))
         finally:self._dispatch=False
+
+    def observe_portraits(self,frame,layout,readings,*,match_id=None):
+        """Only the core can confirm gameplay portrait changes."""
+        self._writer();s=self._snapshot
+        if (frame is None or not frame.frame_id or frame.sequence<=0 or
+                frame.window_epoch!=s.window_epoch or s.capture!=C.RUNNING or
+                not self.allows("timers") or not s.session or s.session.ended_at is not None or
+                not math.isfinite(frame.captured_at) or not 0<=self.clock()-frame.captured_at<=2.5):
+            return False
+        owner=self.session_for(frame)
+        if not owner or owner.match_id!=s.match_id or (match_id is not None and match_id!=s.match_id):
+            return False
+        result=self._portraits.observe(s.match_id,frame,layout,tuple(readings))
+        if result is None:return False
+        self._dispatch=True
+        try:self.bus.publish(E.PortraitsConfirmed(s,s,frame.captured_at,s.match_id,"confirmed portrait frame",result))
+        finally:self._dispatch=False
+        return True

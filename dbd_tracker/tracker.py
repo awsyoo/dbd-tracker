@@ -31,7 +31,7 @@ from dbd_tracker.capture.window_manager import GameWindow, select_game_window, f
 from dbd_tracker.map_stats import canonical_map_id,map_label,map_choices
 from scripts.update_app import latest_release, validate_checkout, UpdateRateLimited
 
-VERSION = "0.14.1"
+VERSION = "0.14.2"
 FROZEN = bool(getattr(sys, "frozen", False))
 # Bundled assets are in PyInstaller's _internal directory, not beside the exe.
 ROOT = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parents[1]
@@ -3171,16 +3171,16 @@ def run_gui(cfg, store, *, preview_driver=None):
             controller.capture_interval=lambda module=module:capture_interval(cfg,module)
         overlay.map_hint=timeline.map_hint=bridge.map_hint
         phases.track_maps=lambda:cfg.get("map_tracking_enabled",True)
-        timers.on_release=bridge.timer_release
+        timers.portrait_tracking=lambda:timers.settings.enabled or timeline.enabled()
         def state_changed(event):
             if isinstance(event,state_events.LobbyExited):streamers.finish_match()
             if isinstance(event,(state_events.MatchStarted,state_events.MatchEnded)):
                 timers.finish_match();overlay.finish_match()
             if isinstance(event,(state_events.MatchStarted,state_events.MatchEnded,state_events.MapConfirmed,state_events.GameStateChanged)):
                 timeline.sync_core_session()
-            if isinstance(event,state_events.TimerReleased):
-                timeline.timer_release(*event.payload)
         state_engine.bus.subscribe(state_changed)
+        state_engine.bus.subscribe(lambda event:timers.apply_portraits(event) if isinstance(event,state_events.PortraitsConfirmed) else None)
+        state_engine.bus.subscribe(lambda event:timeline.apply_portraits(event) if isinstance(event,state_events.PortraitsConfirmed) else None)
     except Exception:
         shutdown_gui(root,stop,(overlay,timers,streamers,recognition,captures))
         raise

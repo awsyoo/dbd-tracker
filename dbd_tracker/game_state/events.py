@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from dbd_tracker.game_state.models import Snapshot
+from dbd_tracker.game_state.portraits import PortraitResult
 
 @dataclass(frozen=True, slots=True)
 class GameEvent:
@@ -21,3 +22,7 @@ class GameStateChanged(GameEvent): pass
 @dataclass(frozen=True, slots=True)
 class TimerReleased(GameEvent):
     payload: tuple = ()
+
+@dataclass(frozen=True, slots=True)
+class PortraitsConfirmed(GameEvent):
+    result: PortraitResult

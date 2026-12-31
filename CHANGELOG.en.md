@@ -2,6 +2,12 @@
 
 Recent releases and future changes. The complete historical record is available in the [Russian changelog](CHANGELOG.md). New releases require matching version sections in both files.
 
+## 0.14.2
+
+- The game state engine confirms four portrait states once. Timers and timeline consume the same confirmed unhook event and timestamp.
+- Duplicate frames, weak evidence, capture interruptions and layout changes cannot manufacture an unhook or a skipped intermediate event. Portrait sampling runs with timeline enabled even if timer overlays are disabled.
+- Synthetic transition tests do not establish real-game accuracy or latency.
+
 ## 0.14.1
 
 - One shared visual portrait classifier for timers, timeline and match phase recognition, including locally calibrated reference features and exact-input cache reuse between consumers.

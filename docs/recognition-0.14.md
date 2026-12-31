@@ -66,8 +66,25 @@ portrait. Unrecognized/invalid observations remain unknown; scores are
 evidence strengths, not calibrated probabilities. Disconnect is not guessed
 from missing HUD; explicit BOT/identity evidence is a later migration.
 Legacy standalone paths are preserved for regression/compatibility tests.
-The two stateful consumers still have legacy transition confirmation until
-0.14.2. Real-game benchmark data is required before claiming accuracy gains.
+Real-game benchmark data is required before claiming accuracy gains.
+
+## 0.14.2: confirmed gameplay transitions
+
+The existing fast HUD sampling worker submits one four-slot observation batch
+to GameStateEngine, even when timer overlays are disabled but timeline is on.
+It verifies the HUD layout and never decides the transition in managed mode.
+The owner rejects duplicate, stale, foreign-session and obsolete-epoch frames.
+The validator maintains four confirmed states, independent candidate evidence,
+and continuity. Strong mobile/hook transitions require distinct frames;
+terminal matches require three strong readings and cannot revert in the same
+match. A missing or weak portrait, changed layout, or capture outage breaks
+continuity; an observed new state may be recorded without claiming an unhook.
+No intermediate stage is inferred. Hooks released after positive, continuous
+observations produce one timestamped transition in PortraitsConfirmed, consumed
+by timers and timeline in independent subscribers. The timeline's remaining
+HUD activity, generator and score logic is unchanged. Standalone legacy
+confirmation paths remain for compatibility tests, not managed desktop use.
+Thresholds and latency targets must be validated with real local recordings.
 
 ## Acceptance gates
 

@@ -1,7 +1,7 @@
 """Canonical, pixel-only portrait classification shared by the live consumers."""
 from collections import OrderedDict
 from concurrent.futures import Future
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from hashlib import blake2b
 from math import isfinite
 import threading
@@ -9,17 +9,10 @@ import threading
 import numpy as np
 
 from dbd_tracker.capture_broker import CaptureCancelled
+from dbd_tracker.recognition.observations import PortraitReading
 
 STATES=("free","injured","downed","carried","hooked","sacrificed","dead","escaped")
 MOBILE=("free","injured")
-
-
-@dataclass(frozen=True, slots=True)
-class PortraitReading:
-    # Strength measures similarity/evidence, not a calibrated probability.
-    state: str | None
-    strength: float
-    deep_wound: bool | None = None
 
 
 def wound_box(centre):
