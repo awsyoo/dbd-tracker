@@ -63,6 +63,7 @@ class SchedulerTests(unittest.TestCase):
             finally:
                 runtime.close()
             self.assertTrue(runtime.stop.is_set())
+            self.assertFalse(any(w.is_alive() for w in runtime._workers if w.name in ("dbd-maintenance","dbd-export-csv")))
 
 
 if __name__=="__main__":

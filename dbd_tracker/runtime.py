@@ -67,6 +67,9 @@ class CoreRuntime:
         self._controllers = []
         self._started = False
         self._closed = False
+        self._close_lock=threading.Lock()
+        self._close_done=threading.Event()
+        self._capture_thread=None
         self.status = "starting"
         self.revision = 0
         self.last_error = ""
@@ -369,8 +372,9 @@ class CoreRuntime:
                         continue
                     try:
                         request = self.captures.begin_key()
-                        threading.Thread(target=self._capture_key, args=(request,), daemon=True,
-                                         name="dbd-f9-capture").start()
+                        self._capture_thread=threading.Thread(target=self._capture_key,args=(request,),daemon=True,
+                                                              name="dbd-f9-capture")
+                        self._capture_thread.start()
                     except Exception as exc:
                         self.manual_lock.release()
                         self.events.put(("error", str(exc)))
@@ -587,9 +591,14 @@ class CoreRuntime:
         return self.scheduler.submit(preview).result(timeout=8)
 
     def close(self):
-        if self._closed:
+        # Idempotent and safe even if a second caller arrives while the first
+        # is still closing the durable transactions.
+        with self._close_lock:
+            already=self._closed
+            self._closed=True
+        if already:
+            self._close_done.wait()
             return
-        self._closed = True
         self.stop.set()
         def shutdown():
             for component in reversed(self._controllers):
@@ -600,6 +609,22 @@ class CoreRuntime:
         try:
             self.scheduler.submit(shutdown).result(timeout=12)
         finally:
-            self.scheduler.close()
-            for worker in self._workers:
-                worker.join(timeout=.25)
+            try:
+                self.scheduler.close()
+                # Stop the producer of new F9 workers before inspecting it.
+                for worker in self._workers:
+                    if worker.name=="dbd-hotkeys":
+                        worker.join(timeout=2)
+                if self._capture_thread is not None:
+                    self._capture_thread.join(timeout=8)
+                for worker in self._workers:
+                    if worker.name in ("dbd-maintenance","dbd-export-csv"):
+                        # SQLite backup and local atomic export own open files.
+                        # Return only after their current transaction has exited.
+                        worker.join()
+                    elif worker.name!="dbd-hotkeys":
+                        worker.join(timeout=2)
+                        if worker.is_alive():
+                            LOG.warning("Worker still stopping: %s",worker.name)
+            finally:
+                self._close_done.set()
