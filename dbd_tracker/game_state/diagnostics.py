@@ -21,7 +21,8 @@ def add_panel(parent,engine,language="ru"):
                 ("Роль" if ru else "Role",s.role.value if s else "…"),
                 ("Распознавание" if ru else "Recognition",s.recognition.value if s else "…"),
                 ("Сохранение" if ru else "Storage",s.save.value if s else "…"))
-        status.configure(text="   ".join(f"{k}: {v}" for k,v in values)+"\n"+snap.reason+" | "+snap.pending.value)
+        portrait=engine.portrait_stats()
+        status.configure(text="   ".join(f"{k}: {v}" for k,v in values)+"\n"+snap.reason+" | "+snap.pending.value+"\nHUD: "+str(portrait))
         history.configure(state="normal");history.delete("1.0","end")
         history.insert("end","\n".join(f"{at:.2f}  {reason}  {source}  {frame}  {mid or ''}" for at,reason,source,frame,mid in engine.journal()[-12:]))
         history.configure(state="disabled")

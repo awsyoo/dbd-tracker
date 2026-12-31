@@ -33,7 +33,7 @@ from dbd_tracker.capture.window_manager import GameWindow, select_game_window, f
 from dbd_tracker.map_stats import canonical_map_id,map_label,map_choices
 from scripts.update_app import latest_release, validate_checkout, UpdateRateLimited
 
-VERSION = "0.15.6"
+VERSION = "0.16.6"
 FROZEN = bool(getattr(sys, "frozen", False))
 # Bundled assets are in PyInstaller's _internal directory, not beside the exe.
 ROOT = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parents[1]
@@ -2781,7 +2781,12 @@ def run_gui(cfg, store, *, preview_driver=None):
     bridge=StateBridge(state_engine)
     ocr_pool=recognition.live_ocr
     live_blocked=stop.is_set
-    foreground_window=lambda:captures.find_window(require_foreground=True)
+    def foreground_window():
+        # Window identity/focus is independent of whether the capture engine
+        # has produced a new frame in the last 300 ms. CaptureAdapter still
+        # validates freshness at the actual pixel request.
+        target=captures.find_window(require_foreground=False)
+        return target if target is not None and captures.is_foreground(target) else None
     overlay=OverlayController(root,DATA,foreground_window,live_blocked,captures,ocr_pool)
     timers=TimerController(root,DATA,foreground_window,live_blocked,captures)
     timers.portrait_detector=recognition.portraits
@@ -2791,11 +2796,11 @@ def run_gui(cfg, store, *, preview_driver=None):
     streamers=StreamerController(root,DATA,lambda:captures.find_window(require_foreground=False),live_blocked,CHARACTERS,lambda:cfg.get("my_nickname",""),store.encounter_counts,store.remember_twitch,captures,ocr_pool=ocr_pool,window_capture=captures.background_capture,foreground=captures.is_foreground)
     from dbd_tracker.timeline_capture import TimelineController
     try:
-        timeline=TimelineController(root,store.path,DATA/"overlays"/"models",foreground_window,live_blocked,lambda:cfg.get("timeline_enabled",False),lambda:list(timers.settings.profiles.values()),lambda:overlay.settings.game_language,captures,ocr_pool)
+        timeline=TimelineController(root,store.path,DATA/"overlays"/"models",foreground_window,live_blocked,lambda:cfg.get("timeline_enabled",False),lambda:list(timers._profiles().values()),lambda:overlay.settings.game_language,captures,ocr_pool)
         timeline.portrait_detector=recognition.portraits
         from dbd_tracker.game_phase import PhaseController
         phases=PhaseController(root,DATA/"overlays"/"models",foreground_window,live_blocked,
-                               lambda:True,lambda:list(timers.settings.profiles.values()),lambda:overlay.settings.game_language,captures,ocr_pool,bridge=bridge)
+                               lambda:True,lambda:list(timers._profiles().values()),lambda:overlay.settings.game_language,captures,ocr_pool,bridge=bridge)
         phases.portrait_detector=recognition.portraits
         phases.map_detector=recognition.maps
         phases.scoreboard_detector=recognition.scoreboard
@@ -2807,17 +2812,28 @@ def run_gui(cfg, store, *, preview_driver=None):
         overlay.map_hint=timeline.map_hint=bridge.map_hint
         phases.track_maps=lambda:cfg.get("map_tracking_enabled",True)
         timers.portrait_tracking=lambda:timers.settings.enabled or timeline.enabled()
-        def state_changed(event):
-            if isinstance(event,state_events.LobbyExited):streamers.finish_match()
-            if isinstance(event,(state_events.MatchStarted,state_events.MatchEnded)):
-                timers.finish_match();overlay.finish_match()
-            if isinstance(event,(state_events.MatchStarted,state_events.MatchEnded,state_events.MapConfirmed,state_events.GameStateChanged)):
-                timeline.sync_core_session()
+        def persist_confirmed_map(event):
             if isinstance(event,state_events.MapConfirmed) and event.match_id:
                 session=state_engine.session(event.match_id)
                 if session and session.map_id:map_updates.put((session.match_id,session.map_id))
-        state_engine.bus.subscribe(state_changed)
-        state_engine.bus.subscribe(lambda event:timers.apply_portraits(event) if isinstance(event,state_events.PortraitsConfirmed) else None)
+        # Each subscriber has its own error boundary. A failed journal write
+        # must not suppress a timer reset or a confirmed map update.
+        state_engine.bus.subscribe(persist_confirmed_map)
+        from dbd_tracker.overlays import OverlayManager
+        from dbd_tracker.overlays.components.map_overlay import MapComponent
+        from dbd_tracker.overlays.components.hook_timers import TimerComponent
+        from dbd_tracker.overlays.components.twitch_overlay import TwitchComponent
+        from dbd_tracker.overlay_window import OverlayWindow
+        from dbd_tracker.hook_timer_window import TimerWindow
+        from dbd_tracker.streamer_window import StreamerWindow
+        overlay_manager=OverlayManager(root,state_engine,foreground_window,live_blocked)
+        overlay_manager.register("maps",MapComponent(overlay),OverlayWindow)
+        overlay_manager.register("timers",TimerComponent(timers),TimerWindow)
+        overlay_manager.register("streamers",TwitchComponent(streamers),StreamerWindow)
+        timers.overlay_managed=True;streamers.overlay_managed=True
+        root._overlay_manager=overlay_manager
+        state_engine.bus.subscribe(overlay_manager.handle_event)
+        state_engine.bus.subscribe(lambda event:timeline.sync_core_session() if isinstance(event,(state_events.MatchStarted,state_events.MatchEnded,state_events.MapConfirmed,state_events.GameStateChanged)) else None)
         state_engine.bus.subscribe(lambda event:timeline.apply_portraits(event) if isinstance(event,state_events.PortraitsConfirmed) else None)
     except Exception:
         shutdown_gui(root,stop,(overlay,timers,streamers,recognition,captures))
@@ -2827,11 +2843,11 @@ def run_gui(cfg, store, *, preview_driver=None):
         lambda:captures.watch("scoreboard_watch"),DATA/"overlays"/"models",
         lambda:overlay.settings.game_language,
         lambda:cfg.get("auto_record_matches",True),
-        lambda:cfg.get("map_tracking_enabled",True) and (bridge.current() in ("unknown","loading","lobby") or bridge.current()=="match" and not bridge.map_hint()),
+        lambda:cfg.get("map_tracking_enabled",True) and bridge.current() in ("unknown","menu","search","loading","lobby","match") and not bridge.map_hint(),
         lambda map_id,at,verified:events.put(("map_evidence",map_id,at,verified)),
         lambda at:bridge.map_for(at) if cfg.get("map_tracking_enabled",True) else "",
         stop,captures.monitor,capture_banner=lambda:captures.watch("map_watch",lambda rect:overlay_region(rect,"map")),on_scoreboard=lambda at:events.put(("scoreboard_seen",at)),session_id=bridge.match_for,always_detect=True,
-        ocr_pool=ocr_pool,title_ocr_pool=recognition.title_ocr)
+        ocr_pool=recognition.banner_ocr,title_ocr_pool=recognition.title_ocr)
     def session_evidence(at):
         session=state_engine.at_capture(at)
         if not session:return None
@@ -2879,12 +2895,14 @@ def run_gui(cfg, store, *, preview_driver=None):
         if overlay_page is None or not overlay_page.winfo_exists():
             from dbd_tracker.overlay_workspace import OverlayTabs
             from dbd_tracker.overlay_layout_view import open_layout
+            from dbd_tracker.overlays.diagnostics import open_diagnostics
             lang=language_of(cfg)
             overlay_page=OverlayTabs(workspace.content,lang,(
                 ("maps",lambda parent:open_overlay(parent,overlay,lang)),
                 ("timers",lambda parent:open_timers(parent,timers,lang)),
                 ("streamers",lambda parent:open_streamers(parent,streamers,lang)),
                 ("layout",lambda parent:open_layout(parent,overlay,timers,streamers,lang)),
+                ("diagnostics",lambda parent:open_diagnostics(parent,overlay_manager,lang)),
             ))
         workspace.show("overlays",overlay_page)
     def open_overview_page():
@@ -4030,7 +4048,7 @@ def run_gui(cfg, store, *, preview_driver=None):
                     if cfg.get("map_tracking_enabled",True):
                         bridge.map_observation(e[1],e[2],e[3],"map_watch")
                 elif e[0]=="overlay_toggle":
-                    overlay.toggle_visibility();timers.toggle_visibility();streamers.toggle_visibility()
+                    overlay_manager.toggle_visibility()
                 elif e[0]=="overlay_key_error":
                     status.set(L("F10 недоступна: клавиша занята."));notify("f10_error")
                 elif e[0]=="queue_review":
@@ -4120,7 +4138,7 @@ def run_gui(cfg, store, *, preview_driver=None):
             root.update_idletasks()
             preview_driver(root,open_demo,edit_settings)
         finally:
-            shutdown_gui(root,stop,(overlay,timers,streamers,timeline,phases,screen_monitor,recognition,captures))
+            shutdown_gui(root,stop,(overlay_manager,overlay,timers,streamers,timeline,phases,screen_monitor,recognition,captures))
         return None
     try:exports.request("csv")
     except (OSError,sqlite3.Error) as exc:status.set(L("CSV не обновлён: ")+str(exc));notify("csv_error")
@@ -4132,7 +4150,7 @@ def run_gui(cfg, store, *, preview_driver=None):
     hotkey_worker=threading.Thread(target=hotkey_loop,daemon=True,name="dbd-hotkeys")
     hotkey_worker.start()
     root.after(100,pump)
-    phases.start();overlay.start();timers.start();streamers.start();timeline.start();screen_monitor.start()
+    phases.start();timers.start();streamers.start();timeline.start();screen_monitor.start();overlay_manager.start()
     if first_demo:root.after(400,open_demo)
     if cfg.get("spreadsheet_id") and cfg.get("auto_sync_google",False):
         root.after(400,manual_sync)
@@ -4142,7 +4160,7 @@ def run_gui(cfg, store, *, preview_driver=None):
     try:
         root.mainloop()
     finally:
-        shutdown_gui(root,stop,(overlay,timers,streamers,timeline,phases,screen_monitor,recognition,captures))
+        shutdown_gui(root,stop,(overlay_manager,overlay,timers,streamers,timeline,phases,screen_monitor,recognition,captures))
         hotkey_worker.join(timeout=.25)
     return update_tag
 

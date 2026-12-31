@@ -59,17 +59,17 @@ class PortraitEventTests(unittest.TestCase):
         self.assertEqual([e.type for e in r.events].count("unhook"),1)
         self.assertAlmostEqual(slot.ds_start,events[-1].at)
 
-    def test_unknown_gap_and_capture_restart_do_not_release(self):
+    def test_short_unknown_preserves_hook_but_capture_restart_does_not_release(self):
         self.sample("hooked");self.sample("hooked")
         self.sample(None)
         self.sample("injured");self.sample("injured")
-        self.assertEqual([t.kind for t in self.transitions()],["observed","observed"])
+        self.assertEqual([t.kind for t in self.transitions()],["observed","unhook"])
         self.sample("hooked");self.sample("hooked")
         self.core.set_capture(CaptureHealth.RECOVERING,1)
         self.core.set_capture(CaptureHealth.RUNNING,2)
         self.sample("free",frame=self.frame(epoch=2))
         self.sample("free",frame=self.frame(epoch=2))
-        self.assertNotIn("unhook",[t.kind for t in self.transitions()])
+        self.assertEqual([t.kind for t in self.transitions()].count("unhook"),1)
 
     def test_gap_geometry_and_missing_intermediate(self):
         self.sample("hooked");self.sample("hooked")

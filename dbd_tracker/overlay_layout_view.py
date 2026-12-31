@@ -1,14 +1,13 @@
-"""One local, editable screen preview for map, HUD and lobby overlays."""
+"""Editable screen preview for map and role-specific player HUD layouts."""
 import sys
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 from PIL import Image, ImageTk
 from dbd_tracker import desktop_theme as theme
-from dbd_tracker.hook_timers import HudProfile, suggested_profile, adjust_box
+from dbd_tracker.hook_timers import HudProfile, suggested_profile, adjust_box, TimerSettings
 from dbd_tracker.hook_timer_window import draw_slot
 from dbd_tracker.hook_stage import HookFace
-from dbd_tracker.map_overlay import fit_rect
-from dbd_tracker.streamer_window import badge_anchor
+from dbd_tracker.map_overlay import fit_rect, OverlaySettings
 
 
 def clamp(v,lo,hi):
@@ -28,7 +27,7 @@ def open_layout(parent,maps,timers,streamers,language):
     ttk.Label(page,text=tr("Перетаскивай элементы. У карты и HUD можно менять размер за углы.",
                           "Drag elements. Resize the map and HUD using their corner handles."),style="Muted.TLabel").pack(anchor="w",pady=(4,8))
     toolbar=ttk.Frame(page);toolbar.pack(fill="x")
-    modes=[tr("Карта","Map"),tr("HUD убийцы","Killer HUD"),tr("HUD выжившего","Survivor HUD"),tr("Twitch","Twitch")]
+    modes=[tr("Карта","Map"),tr("HUD убийцы","Killer HUD"),tr("HUD выжившего","Survivor HUD")]
     mode=tk.StringVar(master=page,value=modes[0])
     select=ttk.Combobox(toolbar,textvariable=mode,values=modes,state="readonly",width=22);select.pack(side="left")
     status=tk.StringVar(master=page)
@@ -47,18 +46,16 @@ def open_layout(parent,maps,timers,streamers,language):
     def role():return "killer" if select.current()==1 else "survivor"
     def reload():
         draft.update(x=maps.settings.x,y=maps.settings.y,map_size=maps.settings.size,map_opacity=maps.settings.opacity,
-                     profiles=dict(timers.settings.profiles),timer_size=timers.settings.scale,timer_opacity=timers.settings.opacity,
-                     badge_x=streamers.settings.badge_x,badge_y=streamers.settings.badge_y,badge_size=streamers.settings.badge_scale)
+                     profiles=dict(timers.settings.profiles),timer_size=timers.settings.scale,timer_opacity=timers.settings.opacity)
         switch()
     def switch(_=None):
         nonlocal updating
         drag.clear();updating=True
         i=select.current()
         if i==0:lo,hi,val,op=10,65,draft["map_size"],draft["map_opacity"]
-        elif i==3:lo,hi,val,op=70,150,draft["badge_size"],100
         else:lo,hi,val,op=70,130,draft["timer_size"],draft["timer_opacity"]
         scale.configure(from_=lo,to=hi);size.set(round(val));opacity.set(round(op))
-        alpha.configure(from_=15 if i==0 else 30,state="disabled" if i==3 else "normal")
+        alpha.configure(from_=15 if i==0 else 30,state="normal")
         updating=False;render()
     def render(_=None):
         canvas.delete("all")
@@ -102,30 +99,17 @@ def open_layout(parent,maps,timers,streamers,language):
                 if n==1:draw_slot(canvas,x,y,d,None,None,draft["timer_size"],min_x=l,hook=HookFace(1,22),max_x=l+w)
                 else:draw_slot(canvas,x,y,d,35,7,draft["timer_size"],min_x=l,max_x=l+w)
             box=p.box(rect)
-        else:
-            anchors=[(.32,.36,.39,.39),(.43,.31,.50,.34),(.54,.39,.61,.42),(.65,.33,.72,.36)]
-            for n,anchor in enumerate(anchors):
-                x0,y0,x1,y1=anchor
-                if not shot:canvas.create_text(l+(x0+x1)*w/2,t+(y0+y1)*h/2,text=f"Player {n+1}",fill="#dedee4")
-                x,y=badge_anchor(rect,anchor,draft["badge_x"],draft["badge_y"])
-                bw=max(20,round(40*draft["badge_size"]/100));bh=max(14,round(20*draft["badge_size"]/100))
-                x,y=clamp(x,l,l+w-bw),clamp(y-bh/2,t,t+h-bh)
-                canvas.create_rectangle(x,y,x+bw,y+bh,fill="#ad2439" if n==0 else "#4a4a50",outline="")
-                canvas.create_text(x+bw/2,y+bh/2,text="TV" if n==0 else "×",fill="white",font=("Segoe UI",-max(8,round(11*draft["badge_size"]/100)),"bold"))
-                if n==0:box=(x,y,x+bw,y+bh)
         geometry["box"]=box
         if box:
             canvas.create_rectangle(*box,outline="#c193ff",width=2,dash=(4,3))
-            if i!=3:
-                for x,y in ((box[0],box[1]),(box[2],box[3]),(box[0],box[3]),(box[2],box[1])):
-                    canvas.create_rectangle(x-4,y-4,x+4,y+4,fill="#c193ff",outline="")
+            for x,y in ((box[0],box[1]),(box[2],box[3]),(box[0],box[3]),(box[2],box[1])):
+                canvas.create_rectangle(x-4,y-4,x+4,y+4,fill="#c193ff",outline="")
         size_label.configure(text=tr("Размер","Size")+f" {size.get()}%")
         opacity_label.configure(text=tr("Непрозрачность","Opacity")+f" {opacity.get()}%")
     def slider(_=None):
         if updating:return
         i=select.current()
         if i==0:draft.update(map_size=size.get(),map_opacity=opacity.get())
-        elif i==3:draft["badge_size"]=size.get()
         else:draft.update(timer_size=size.get(),timer_opacity=opacity.get())
         render()
     scale.configure(command=slider);alpha.configure(command=slider)
@@ -136,8 +120,8 @@ def open_layout(parent,maps,timers,streamers,language):
         if not (x0-8<=e.x<=x1+8 and y0-8<=e.y<=y1+8):return
         horiz="w" if abs(e.x-x0)<=8 else "e" if abs(e.x-x1)<=8 else ""
         vert="n" if abs(e.y-y0)<=8 else "s" if abs(e.y-y1)<=8 else ""
-        handle=(vert+horiz or "move") if select.current()!=3 else "move"
-        drag.update(x=e.x,y=e.y,box=box,handle=handle,size=draft["map_size"],bx=draft["badge_x"],by=draft["badge_y"])
+        handle=vert+horiz or "move"
+        drag.update(x=e.x,y=e.y,box=box,handle=handle,size=draft["map_size"])
     def move(e):
         if not drag:return
         dx,dy=e.x-drag["x"],e.y-drag["y"];box=drag["box"];handle=drag["handle"]
@@ -151,8 +135,6 @@ def open_layout(parent,maps,timers,streamers,language):
                 left=box[2]-new_w if "w" in handle else box[0]
                 top=box[3]-new_h if "n" in handle else box[1]
                 draft["x"],draft["y"]=map_position((l,t,r,b),geometry["image_size"],draft["map_size"],left,top)
-        elif i==3:
-            draft["badge_x"]=clamp(drag["bx"]+dx/w,-.15,.15);draft["badge_y"]=clamp(drag["by"]+dy/h,-.15,.15)
         else:
             local=tuple(v-(l if j%2==0 else t) for j,v in enumerate(box))
             # Use full-resolution geometry so the minimum HUD size is not tied to the preview size.
@@ -195,13 +177,22 @@ def open_layout(parent,maps,timers,streamers,language):
             if select.current() in (1,2) and state["shot"] is not None:
                 draft["profiles"].setdefault(role(),suggested_profile())
             t=timers.settings;changed=t.profiles!=draft["profiles"];t.profiles=dict(draft["profiles"]);t.scale=draft["timer_size"];t.opacity=draft["timer_opacity"];timers.save(changed)
-            s=streamers.settings;s.badge_x=draft["badge_x"];s.badge_y=draft["badge_y"];s.badge_scale=draft["badge_size"];s.save(streamers.path)
             status.set(tr("Сохранено","Saved"))
         except OSError as exc:messagebox.showerror("DBD Tracker",str(exc),parent=page)
     ttk.Button(footer,text=tr("Загрузить снимок","Open screenshot"),command=choose_file).pack(side="left")
     ttk.Button(footer,text=tr("Снимок через 3 с","Capture in 3s"),command=capture,state="normal" if sys.platform=="win32" else "disabled").pack(side="left",padx=6)
     ttk.Button(footer,text=tr("Сохранить","Save"),style="Accent.TButton",command=save).pack(side="right")
     ttk.Button(footer,text=tr("Отменить изменения","Discard changes"),command=reload).pack(side="right",padx=6)
+    def reset_selected():
+        if select.current()==0:
+            defaults=OverlaySettings()
+            draft.update(x=defaults.x,y=defaults.y,map_size=defaults.size,map_opacity=defaults.opacity)
+        else:
+            defaults=TimerSettings()
+            draft["profiles"][role()]=suggested_profile()
+            draft.update(timer_size=defaults.scale,timer_opacity=defaults.opacity)
+        switch()
+    ttk.Button(footer,text=tr("Сбросить выбранное","Reset selected"),command=reset_selected).pack(side="right",padx=6)
     def dispose(e):
         if e.widget is page and state["job"] is not None:page.after_cancel(state["job"])
     page.bind("<Destroy>",dispose,add="+")

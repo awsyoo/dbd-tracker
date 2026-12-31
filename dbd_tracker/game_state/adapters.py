@@ -12,7 +12,7 @@ class StateBridge:
         return "match" if phase==P.MATCH_START else phase.value
 
     def capture_status(self,service):
-        latest=service.buffer.latest(max_age=.5)
+        latest=service.buffer.latest(max_age=1.5)
         value=service.status.value
         health=(C.RUNNING if value=="running" and latest is not None else
                 C.RECOVERING if value in ("connecting","recovering") else
@@ -35,6 +35,8 @@ class StateBridge:
     def map_observation(self,map_id,at,verified=False,source="map"):
         map_id=canonical_map_id(map_id)
         return bool(map_id and self._submit(Kind.MAP,at,source,map_id=map_id,verified=verified))
+    def lobby_observation(self,at):
+        return self._submit(Kind.PHASE,at,"lobby_controls",phase=P.LOBBY)
     def scoreboard(self,at):
         return self._submit(Kind.SCOREBOARD,at,"scoreboard_watch",verified=True)
     def results_hint(self,at):

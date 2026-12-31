@@ -196,17 +196,18 @@ class JournalTests(unittest.TestCase):
 
 
 class MembershipTests(unittest.TestCase):
-    def test_no_recheck_on_new_player_or_time(self):
+    def test_only_new_players_or_expired_status_are_rechecked(self):
         m=LobbyMembership()
         m.update(["one"],["one"])
-        batch=m.pending(["one"]);m.started(batch);m.finished(batch,{"one":("offline","one")},1)
+        batch=m.pending(["one"],now=1);m.started(batch);m.finished(batch,{"one":("offline","one")},1)
         for _ in range(30):
             m.update(["one"],["one"])
-            self.assertEqual(m.pending(["one"]),{})
+            self.assertEqual(m.pending(["one"],now=30),{})
         m.update(["one","two"],["one","two"])
-        self.assertEqual(set(m.pending(["one","two"])),{"two"})
+        self.assertEqual(set(m.pending(["one","two"],now=40)),{"two"})
         m.interrupt()
-        self.assertEqual(set(m.pending(["one","two"])),{"two"})
+        self.assertEqual(set(m.pending(["one","two"],now=40)),{"two"})
+        self.assertEqual(set(m.pending(["one","two"],now=122)),{"one","two"})
 
     def test_departure_and_rejoin_rejects_late_result(self):
         m=LobbyMembership();m.update(["one"],["one"])
