@@ -47,6 +47,10 @@ class CalibrationPage(QWidget):
 
     def deactivate(self):pass
 
+    def close_request(self):
+        # Commands are owned and closed by ProductionShell, not this page.
+        self.deactivate()
+
     def populate(self,*_):
         prior=self.area.currentData();group=self.group.currentData();entries=self.entries()
         self.area.blockSignals(True);self.area.clear()
