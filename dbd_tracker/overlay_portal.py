@@ -65,14 +65,14 @@ class PortalWindow:
             # The core's presentation adapter prepares immutable decoded pixels.
             # No disk reads or Pillow decoding in the Qt event loop.
             from PIL import Image
-            path,rect,cfg=args
+            path,rect,cfg,*hint=args
             key=(path,path.stat().st_mtime_ns)
             if key!=self._map_key:
                 with Image.open(path) as source:
                     image=source.convert("RGBA")
                     self._map_pixels=(key,image.width,image.height,image.tobytes())
                 self._map_key=key
-            args=(self._map_pixels,rect,cfg)
+            args=(self._map_pixels,rect,cfg,*hint)
         self.portal.publish(self.name, self.epoch, "show", deepcopy(args))
         return self.presented_count
 

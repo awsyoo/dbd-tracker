@@ -105,7 +105,7 @@ def run_smoke():
             presenter=QtOverlayPresenter(portal,window)
             try:
                 mapping=portal.window("maps")
-                mapping.show(image,rect,cfg)
+                mapping.show(image,rect,cfg,"Ctrl+Alt+M · Show / hide")
                 presenter.drain()
                 app.processEvents()
                 assert mapping.presented_count==1 and not mapping.last_error, (mapping.presented_count,mapping.last_error)
@@ -117,7 +117,7 @@ def run_smoke():
                 surface.repaint()
                 app.processEvents()
                 assert mapping.last_error
-                mapping.show(image,rect,cfg)
+                mapping.show(image,rect,cfg,"Ctrl+Alt+M · Show / hide")
                 presenter.drain();app.processEvents()
                 assert not mapping.last_error
                 timer=portal.window("timers")

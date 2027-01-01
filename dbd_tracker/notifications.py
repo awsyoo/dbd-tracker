@@ -44,6 +44,7 @@ EVENTS = {
     "import_success": ("success", "Импорт завершён", "Import completed", "Добавлено матчей: {added}. Уже существовали: {duplicates}. Хронологий: {timelines}.", "Matches added: {added}. Already present: {duplicates}. Timelines: {timelines}."),
     "import_error": ("error", "Ошибка импорта", "Import failed", "Проверь ZIP-архив и доступ к файлам.", "Check the ZIP archive and file access."),
     "f9_error": ("warning", "F9 недоступна", "F9 unavailable", "Горячая клавиша может быть занята другой программой.", "Another program may be using the hotkey."),
+    "map_hotkey_error": ("warning", "Ctrl+Alt+M недоступно", "Ctrl+Alt+M unavailable", "Горячая клавиша карты может быть занята. Если F10 доступна, она скрывает все оверлеи.", "Another program may be using the map shortcut. If available, F10 hides all overlays."),
     "f10_error": ("warning", "F10 недоступна", "F10 unavailable", "Горячая клавиша оверлеев может быть занята.", "Another program may be using the overlay hotkey."),
 }
 

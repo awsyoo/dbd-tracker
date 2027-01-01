@@ -159,7 +159,7 @@ class CoreRuntime:
                     self.map_updates.put((session.match_id, session.map_id))
         self.engine.bus.subscribe(persist_map)
         self.manager = self._own(OverlayManager(root, self.engine, self.foreground, blocked))
-        for name, component in (("maps", MapComponent(self.overlay)),
+        for name, component in (("maps", MapComponent(self.overlay,lambda:domain.language_of(cfg))),
                                 ("timers", TimerComponent(self.timers)),
                                 ("streamers", TwitchComponent(self.streamers))):
             self.manager.register(name, component, lambda _, name=name: self.portal.window(name))
@@ -359,15 +359,17 @@ class CoreRuntime:
     def _hotkeys(self):
         from ctypes import wintypes
         u = ctypes.windll.user32
-        if not u.RegisterHotKey(None, 1, 0x4000, 0x78):
-            self.events.put(("error", "F9 unavailable"))
-            return
-        overlay_key = bool(u.RegisterHotKey(None, 2, 0x4000, 0x79))
-        if not overlay_key:
-            self.events.put(("error", "F10 unavailable"))
-        try:
+        from dbd_tracker.hotkeys import registered_hotkeys, CAPTURE_ID, OVERLAYS_ID, MAP_ID
+        with registered_hotkeys(u) as registered:
+            if CAPTURE_ID not in registered:
+                self.events.put(("error", "F9 unavailable"))
+            if OVERLAYS_ID not in registered:
+                self.events.put(("error", "F10 unavailable"))
+            self.events.put(("map_hotkeys", MAP_ID in registered, OVERLAYS_ID in registered))
             for msg in domain.hotkey_messages(u, self.stop, wintypes.MSG()):
-                if msg.message == 0x0312 and msg.wParam == 1:
+                if msg.message != 0x0312 or msg.wParam not in registered:
+                    continue
+                if msg.wParam == CAPTURE_ID:
                     if not self.manual_lock.acquire(blocking=False):
                         self.events.put(("error", "F9 capture already in progress"))
                         continue
@@ -379,12 +381,10 @@ class CoreRuntime:
                     except Exception as exc:
                         self.manual_lock.release()
                         self.events.put(("error", str(exc)))
-                elif msg.message == 0x0312 and msg.wParam == 2:
+                elif msg.wParam == OVERLAYS_ID:
                     self.events.put(("overlay_toggle",))
-        finally:
-            u.UnregisterHotKey(None, 1)
-            if overlay_key:
-                u.UnregisterHotKey(None, 2)
+                elif msg.wParam == MAP_ID:
+                    self.events.put(("map_toggle",))
 
     def _capture_key(self, request):
         try:
@@ -419,6 +419,11 @@ class CoreRuntime:
             self.bridge.scoreboard(args[0])
         elif kind == "overlay_toggle":
             self.manager.toggle_visibility()
+        elif kind == "map_toggle":
+            self.manager.toggle_map_visibility()
+        elif kind == "map_hotkeys":
+            self.manager.set_map_hotkeys(*args)
+            if not args[0]:self._notify("map_hotkey_error")
         elif kind == "queue_review":
             job, automatic, session = args
             self.engine.update_session(session, recognition=RecognitionStatus.COMPLETE, save=SaveStatus.REVIEW)

@@ -766,6 +766,10 @@ class ProductionShell(QMainWindow):
                 def add(key,ru,en,kind,options=(),minimum=0,maximum=100):
                     fields[key]=self.field(form,self.tr(ru,en),values.get(key),kind,options,minimum,maximum)
                 if name=="maps":
+                    from dbd_tracker.hotkeys import MAP_SHORTCUT
+                    shortcut_hint=QLabel(self.tr(f"{MAP_SHORTCUT} · Скрыть / показать карту",f"{MAP_SHORTCUT} · Show / hide map"))
+                    shortcut_hint.setStyleSheet("color: #a3a3aa; font-size: 11px;")
+                    vertical.addWidget(shortcut_hint)
                     add("enabled","Включён","Enabled","bool")
                     add("automatic","Автоматическое определение","Automatic map","bool")
                     add("selected","Карта","Map","enum",list(self.services.map_options().items()))

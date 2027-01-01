@@ -12,7 +12,7 @@ from PySide6.QtCore import QRectF, Qt, QTimer, QPointF
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QImage, QPainter, QPen, QPolygonF, QGuiApplication
 from PySide6.QtWidgets import QWidget
 
-from dbd_tracker.map_overlay import fit_rect
+from dbd_tracker.map_overlay import map_window_layout, map_hint_width
 from dbd_tracker.hook_timer_window import draw_slot, hook_badge_geometry, _face
 from dbd_tracker.streamer_window import LABELS, PENDING, badge_anchor
 from dbd_tracker.twitch_api import advertises, unverified_advertisement
@@ -101,15 +101,27 @@ class MapWindow:
         self.image = None
         self.key = None
 
-    def show(self, pixels, rect, cfg):
+    def show(self, pixels, rect, cfg, hint=""):
         key,width,height,rgba=pixels
         if key != self.key:
             self.image=QImage(rgba,width,height,width*4,QImage.Format.Format_RGBA8888).copy()
             self.key=key
-        x,y,w,h = fit_rect(rect, (self.image.width(), self.image.height()), cfg.size, cfg.x, cfg.y)
+        (x,y,w,h),image_box,band,font_size=map_window_layout(
+            rect,(self.image.width(),self.image.height()),cfg,hint)
         def paint(p):
             p.setOpacity(cfg.opacity/100)
-            p.drawImage(QRectF(0,0,w,h),self.image)
+            if band:
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor(32,33,37,210))
+                caption_width=min(w,map_hint_width(hint,font_size))
+                caption_left=(w-caption_width)/2
+                p.drawRoundedRect(QRectF(caption_left,0,caption_width,band),3,3)
+                font=QFont("Segoe UI")
+                font.setPixelSize(font_size)
+                p.setFont(font)
+                p.setPen(QColor("#cfd0d4"))
+                p.drawText(QRectF(caption_left+5,0,caption_width-10,band),Qt.AlignmentFlag.AlignCenter,hint)
+            p.drawImage(QRectF(*image_box),self.image)
         self.surface.draw = paint
         self.surface.place(x,y,w,h)
         return 1

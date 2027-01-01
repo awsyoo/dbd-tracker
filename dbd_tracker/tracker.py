@@ -33,7 +33,7 @@ from dbd_tracker.capture.window_manager import GameWindow, select_game_window, f
 from dbd_tracker.map_stats import canonical_map_id,map_label,map_choices
 from scripts.update_app import latest_release, validate_checkout, UpdateRateLimited
 
-VERSION = "0.17.14"
+VERSION = "0.17.15"
 FROZEN = bool(getattr(sys, "frozen", False))
 # Bundled assets are in PyInstaller's _internal directory, not beside the exe.
 ROOT = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parents[1]
@@ -2829,7 +2829,7 @@ def run_gui(cfg, store, *, preview_driver=None):
         from dbd_tracker.hook_timer_window import TimerWindow
         from dbd_tracker.streamer_window import StreamerWindow
         overlay_manager=OverlayManager(root,state_engine,foreground_window,live_blocked)
-        overlay_manager.register("maps",MapComponent(overlay),OverlayWindow)
+        overlay_manager.register("maps",MapComponent(overlay,lambda:language_of(cfg)),OverlayWindow)
         overlay_manager.register("timers",TimerComponent(timers),TimerWindow)
         overlay_manager.register("streamers",TwitchComponent(streamers),StreamerWindow)
         timers.overlay_managed=True;streamers.overlay_managed=True
@@ -3963,16 +3963,16 @@ def run_gui(cfg, store, *, preview_driver=None):
             stop.wait(.5)
     def hotkey_loop():
         u=ctypes.windll.user32
-        if not u.RegisterHotKey(None,1,0x4000,0x78): # MOD_NOREPEAT, VK_F9
-            events.put(("notice","f9_error"))
-            events.put(("complete",L("Не удалось зарегистрировать F9. Возможно, клавиша уже занята."),False))
-            return
-        overlay_key=bool(u.RegisterHotKey(None,2,0x4000,0x79)) # F10
-        if not overlay_key:events.put(("overlay_key_error",))
-        msg=wintypes.MSG()
-        try:
-            for msg in hotkey_messages(u,stop,msg):
-                if msg.message==0x0312 and msg.wParam==1:
+        from dbd_tracker.hotkeys import registered_hotkeys, CAPTURE_ID, OVERLAYS_ID, MAP_ID
+        with registered_hotkeys(u) as registered:
+            if CAPTURE_ID not in registered:
+                events.put(("notice","f9_error"))
+                events.put(("complete",L("Не удалось зарегистрировать F9. Возможно, клавиша уже занята."),False))
+            if OVERLAYS_ID not in registered:events.put(("overlay_key_error",))
+            events.put(("map_hotkeys",MAP_ID in registered,OVERLAYS_ID in registered))
+            for msg in hotkey_messages(u,stop,wintypes.MSG()):
+                if msg.message!=0x0312 or msg.wParam not in registered:continue
+                if msg.wParam==CAPTURE_ID:
                     if manual_capture_lock.acquire(blocking=False):
                         try:
                             request=captures.begin_key()
@@ -3982,11 +3982,10 @@ def run_gui(cfg, store, *, preview_driver=None):
                             events.put(("manual_capture_error",str(exc)))
                     else:
                         events.put(("manual_capture_error","F9 capture is already in progress"))
-                elif msg.message==0x0312 and msg.wParam==2:
+                elif msg.wParam==OVERLAYS_ID:
                     events.put(("overlay_toggle",))
-        finally:
-            u.UnregisterHotKey(None,1)
-            if overlay_key:u.UnregisterHotKey(None,2)
+                elif msg.wParam==MAP_ID:
+                    events.put(("map_toggle",))
     def capture_worker(request):
         if stop.is_set():
             manual_capture_lock.release();return
@@ -4051,6 +4050,11 @@ def run_gui(cfg, store, *, preview_driver=None):
                         bridge.map_observation(e[1],e[2],e[3],"map_watch",e[4])
                 elif e[0]=="overlay_toggle":
                     overlay_manager.toggle_visibility()
+                elif e[0]=="map_toggle":
+                    overlay_manager.toggle_map_visibility()
+                elif e[0]=="map_hotkeys":
+                    overlay_manager.set_map_hotkeys(e[1],e[2])
+                    if not e[1]:notify("map_hotkey_error")
                 elif e[0]=="overlay_key_error":
                     status.set(L("F10 недоступна: клавиша занята."));notify("f10_error")
                 elif e[0]=="queue_review":

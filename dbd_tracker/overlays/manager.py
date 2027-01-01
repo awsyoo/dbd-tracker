@@ -45,6 +45,17 @@ class OverlayManager:
                 except Exception:pass
         self.refresh()
 
+    def set_map_hotkeys(self, map_key, all_key):
+        self.components["maps"].set_hotkeys(map_key, all_key)
+        self.refresh()
+
+    def toggle_map_visibility(self):
+        # Do not change the in-game map when a shortcut is pressed in another app.
+        if self.closed or self.blocked() or self.foreground_game() is None:
+            return
+        self.components["maps"].toggle_visibility()
+        self.refresh()
+
     def handle_event(self, event):
         if self.closed:return
         for name, component in self.components.items():

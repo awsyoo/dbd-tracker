@@ -105,6 +105,35 @@ def fit_rect(rect, image_size, size, x, y):
     width=max(1,round(iw*scale));height=max(1,round(ih*scale))
     return (left+round((w-width)*x),top+round((h-height)*y),width,height)
 
+
+def map_hint_width(hint,font):
+    return round(len(hint)*font*.67)+18
+
+def map_window_layout(rect, image_size, settings, hint=""):
+    """Reserve a caption above the map, preserving its anchor where possible.
+
+    Coordinates are physical screen pixels; the entire surface stays within
+    the target monitor, including negative desktop origins.
+    """
+    x,y,w,h=fit_rect(rect,image_size,settings.size,settings.x,settings.y)
+    left,top,right,bottom=rect
+    if not hint or bottom-top<100:
+        return (x,y,w,h), (0,0,w,h), 0, 0
+    font=max(10,min(18,round((right-left)/175)))
+    band=font+7
+    gap=3
+    max_height=bottom-top-band-gap
+    if h>max_height:
+        w=max(1,round(w*max_height/h))
+        h=max_height
+        x=left+round((right-left-w)*settings.x)
+        y=top+round((bottom-top-h)*settings.y)
+    surface_width=max(w,min(right-left,map_hint_width(hint,font)))
+    surface_height=h+band+gap
+    sx=max(left,min(x+(w-surface_width)//2,right-surface_width))
+    sy=max(top,min(y-band-gap,bottom-surface_height))
+    return (sx,sy,surface_width,surface_height), (x-sx,band+gap,w,h), band, font
+
 def region(rect, zone):
     x,y,r,b=rect;w,h=r-x,b-y
     bounds=(.015,.76,.68,.97) if zone=="map" else (.76,.85,.99,.99)

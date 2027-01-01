@@ -2,6 +2,11 @@
 
 Recent releases and future changes. The complete historical record is available in the [Russian changelog](CHANGELOG.md). New releases require matching version sections in both files.
 
+## 0.17.15
+
+- Add a small subdued hint above the map: Ctrl+Alt+M · Show / hide, localized to the interface language. The shortcut toggles only the in-game map presentation without clearing the recognized map, hiding timers or hiding Twitch. F10 still controls all overlays.
+- Fall back to an appropriately labeled F10 hint if the map shortcut is taken and F10 is available; register F9, F10 and Ctrl+Alt+M independently. Tested hide/restore, placement on multiple monitors and Qt rendering; real in-game shortcut availability and positioning still require Windows gameplay validation.
+
 ## 0.17.14
 
 - Preserve a confirmed hook through brief HUD animation. Four sustained weak but consistent healthy/injured readings with readable neighboring slots confirm release. Endurance and Decisive Strike timers start once; capture gaps and match changes cannot manufacture a release.

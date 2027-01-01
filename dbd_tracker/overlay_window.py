@@ -3,7 +3,7 @@ import sys
 import ctypes
 import tkinter as tk
 from PIL import Image,ImageTk
-from dbd_tracker.map_overlay import fit_rect
+from dbd_tracker.map_overlay import map_window_layout, map_hint_width
 
 KEY="#010203"
 def monitor_rects():
@@ -52,18 +52,25 @@ class OverlayWindow:
         self.win.attributes("-topmost",True)
         if sys.platform=="win32":self.win.attributes("-transparentcolor",KEY)
         self.label=tk.Label(self.win,bg=KEY,bd=0,highlightthickness=0,padx=0,pady=0)
-        self.label.pack(fill="both",expand=True)
+        self.header=tk.Label(self.win,bg="#202125",fg="#cfd0d4",bd=0,highlightthickness=0,padx=0,pady=0)
         self.photo=None;self.cache=None;self.image=None;self.image_key=None;self.visible=False;self.placement=None;self.opacity=None
-    def show(self,path,rect,settings):
+    def show(self,path,rect,settings,hint=""):
         image_key=(path,path.stat().st_mtime_ns)
         if self.image_key!=image_key:
             with Image.open(path) as im:self.image=im.convert("RGBA")
             self.image_key=image_key
-        x,y,w,h=fit_rect(rect,self.image.size,settings.size,settings.x,settings.y)
-        key=(image_key,w,h)
+        (x,y,w,h),(ix,iy,iw,ih),band,font=map_window_layout(rect,self.image.size,settings,hint)
+        key=(image_key,iw,ih)
         if key!=self.cache:
-            self.photo=ImageTk.PhotoImage(self.image.resize((w,h),Image.Resampling.LANCZOS),master=self.win)
+            self.photo=ImageTk.PhotoImage(self.image.resize((iw,ih),Image.Resampling.LANCZOS),master=self.win)
             self.label.configure(image=self.photo);self.cache=key
+        self.label.place(x=ix,y=iy,width=iw,height=ih)
+        if band:
+            self.header.configure(text=hint,font=("Segoe UI",-font))
+            caption_width=min(w,map_hint_width(hint,font))
+            self.header.place(x=(w-caption_width)//2,y=0,width=caption_width,height=band)
+        else:
+            self.header.place_forget()
         if self.opacity!=settings.opacity:
             self.win.attributes("-alpha",settings.opacity/100);self.opacity=settings.opacity
         position=(x,y,w,h)

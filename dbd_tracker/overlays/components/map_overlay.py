@@ -1,14 +1,26 @@
 """Map presentation: an explicit manual override never changes the match map."""
 from dbd_tracker.overlay_window import output_rect
+from dbd_tracker.hotkeys import map_hint
 from dbd_tracker.game_state import events
 from dbd_tracker.overlays.models import Decision, RenderFrame, Lifecycle as L
 from dbd_tracker.overlays.visibility import visibility
 
 
 class MapComponent:
-    def __init__(self, controller):
+    def __init__(self, controller, language=lambda:"en"):
         self.controller = controller
         self.match_id = None
+        self.language = language
+        self.hidden = False
+        self.map_key = False
+        self.all_key = False
+
+    def set_hotkeys(self, map_key, all_key):
+        self.map_key, self.all_key = map_key, all_key
+
+    def toggle_visibility(self):
+        self.hidden = not self.hidden
+        self.cancel_preview()
 
     def on_event(self, event):
         if isinstance(event,(events.MatchStarted,events.MatchEnded)):
@@ -41,6 +53,8 @@ class MapComponent:
             c.notify()
         preview = context.now < c.preview_until
         decision = visibility("maps", context, enabled=cfg.enabled, preview=preview)
+        if self.hidden and not preview and decision.state == L.VISIBLE:
+            return Decision(L.HIDDEN, "map_hotkey")
         if decision.state not in (L.VISIBLE, L.PREVIEW):
             return decision
         if preview:
@@ -53,5 +67,6 @@ class MapComponent:
         if not c.library.available(map_id):
             return Decision(L.WAITING, "map_image_missing")
         path = c.library.image_path(map_id)
-        key = (map_id, path.stat().st_mtime_ns, rect, cfg.size, cfg.opacity, cfg.x, cfg.y)
-        return Decision(decision.state, decision.reason, RenderFrame((path, rect, cfg), key, preview=preview))
+        hint = map_hint(self.language(), self.map_key, self.all_key)
+        key = (map_id, path.stat().st_mtime_ns, rect, cfg.size, cfg.opacity, cfg.x, cfg.y, hint)
+        return Decision(decision.state, decision.reason, RenderFrame((path, rect, cfg, hint), key, preview=preview))

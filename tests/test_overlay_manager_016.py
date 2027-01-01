@@ -207,6 +207,43 @@ class ComponentsTests(unittest.TestCase):
             self.assertEqual(component.plan(Context(Snapshot(phase=P.LOADING,session=self.session),self.game,14.,False)).state,L.VISIBLE)
             self.assertEqual(component.plan(Context(Snapshot(phase=P.LOADING),self.game,14.,False)).state,L.WAITING)
 
+    def test_map_shortcut_hides_only_map_preserving_match(self):
+        with TemporaryDirectory() as d:
+            c=OverlayController(Mock(),d,lambda:None)
+            c.settings.enabled=True
+            path=Path(d)/"map.png";path.touch()
+            c.library.available=Mock(return_value=True)
+            c.library.image_path=Mock(return_value=path)
+            component=MapComponent(c,lambda:"ru")
+            root=Mock()
+            current_game=[self.game]
+            manager=OverlayManager(root,SimpleNamespace(snapshot=lambda:self.snapshot),
+                                   lambda:current_game[0],clock=lambda:14.)
+            map_window,timer_window=FakeWindow(),FakeWindow()
+            manager.register("maps",component,lambda _:map_window)
+            manager.register("timers",FakeComponent("timers"),lambda _:timer_window)
+            manager.set_map_hotkeys(True,True)
+            self.assertEqual(map_window.show.call_args.args[-1],"Ctrl+Alt+M · Скрыть / показать")
+            manager.toggle_map_visibility()
+            self.assertEqual(manager.states["maps"].reason,"map_hotkey")
+            self.assertEqual(manager.states["timers"].state,L.VISIBLE)
+            timer_window.hide.assert_not_called()
+            self.assertEqual(c.state.current,"coaltower")
+            self.assertEqual(self.snapshot.session.map_id,"coaltower")
+            manager.toggle_visibility()
+            manager.toggle_visibility()
+            self.assertEqual(manager.states["maps"].reason,"map_hotkey")
+            current_game[0]=None
+            manager.toggle_map_visibility()
+            self.assertTrue(component.hidden)
+            current_game[0]=self.game
+            manager.toggle_map_visibility()
+            self.assertFalse(component.hidden)
+            self.assertEqual(manager.states["maps"].state,L.VISIBLE)
+            manager.set_map_hotkeys(False,True)
+            self.assertEqual(map_window.show.call_args.args[-1],"F10 · Все оверлеи")
+            manager.close()
+
     def test_countdown_survives_missing_hud_and_focus(self):
         with TemporaryDirectory() as d:
             c=TimerController(Mock(),d,lambda:None)

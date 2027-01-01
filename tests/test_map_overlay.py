@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 from dbd_tracker.map_download import parse_classic_index, download_missing, safe_url
 from PIL import Image
 from dbd_tracker.map_catalog import MAPS, match_map, match_filename
-from dbd_tracker.map_overlay import OverlaySettings,MapLibrary,DetectionState,detect_map,detect_end,fit_rect,region,OverlayController
+from dbd_tracker.map_overlay import OverlaySettings,MapLibrary,DetectionState,detect_map,detect_end,fit_rect,region,OverlayController,map_window_layout
 
 class MapOverlayTests(unittest.TestCase):
     def test_transient_error_retries_after_backoff(self):
@@ -178,6 +178,40 @@ class MapOverlayTests(unittest.TestCase):
         for zone in ("map","end"):
             x,y,r,b=region(rect,zone)
             self.assertTrue(rect[0]<=x<r<=rect[2] and rect[1]<=y<b<=rect[3])
+    def test_hotkey_caption_layout_stays_on_screen(self):
+        from dbd_tracker.hotkeys import map_hint
+        for rect in ((0,0,1920,1080),(-2560,0,0,1440),(0,0,800,600),(0,0,200,100)):
+            for x in (0,.5,1):
+                for y in (0,.5,1):
+                    for size in (10,65):
+                        for image in ((500,1000),(500,300)):
+                            cfg=OverlaySettings(size=size,x=x,y=y)
+                            surface,box,band,font=map_window_layout(rect,image,cfg,map_hint("ru"))
+                            sx,sy,sw,sh=surface;ix,iy,iw,ih=box
+                            self.assertTrue(rect[0]<=sx<=sx+sw<=rect[2],surface)
+                            self.assertTrue(rect[1]<=sy<=sy+sh<=rect[3],surface)
+                            self.assertTrue(0<=ix<=ix+iw<=sw,box)
+                            self.assertTrue(0<band<iy<iy+ih<=sh,box)
+                            self.assertLessEqual(font,18)
+        cfg=OverlaySettings()
+        rect=(0,0,1920,1080)
+        self.assertEqual(map_window_layout(rect,(500,400),cfg)[0],
+                         fit_rect(rect,(500,400),cfg.size,cfg.x,cfg.y))
+
+    def test_independent_hotkey_registration_and_cleanup(self):
+        from dbd_tracker.hotkeys import registered_hotkeys, map_hint, CAPTURE_ID, OVERLAYS_ID, MAP_ID
+        user32=Mock()
+        user32.RegisterHotKey.side_effect=[False,True,True]
+        with registered_hotkeys(user32) as keys:
+            self.assertEqual(keys,{OVERLAYS_ID,MAP_ID})
+            self.assertNotIn(CAPTURE_ID,keys)
+            user32.RegisterHotKey.assert_any_call(None,MAP_ID,0x4003,0x4D)
+        self.assertEqual([call.args[1] for call in user32.UnregisterHotKey.call_args_list],[OVERLAYS_ID,MAP_ID])
+        self.assertEqual(map_hint("ru"),"Ctrl+Alt+M · Скрыть / показать")
+        self.assertEqual(map_hint("en"),"Ctrl+Alt+M · Show / hide")
+        self.assertEqual(map_hint("ru",False,True),"F10 · Все оверлеи")
+        self.assertEqual(map_hint("en",False,False),"")
+
     def test_finish_and_toggle_invalidates_work(self):
         with tempfile.TemporaryDirectory() as d:
             c=OverlayController(Mock(),Path(d),lambda:None)
@@ -214,7 +248,9 @@ class MapOverlayTests(unittest.TestCase):
                     btn=next(w for w in walk(page) if isinstance(w,ttk.Button) and w.cget("text")==label)
                     self.assertTrue(btn.winfo_ismapped(),label)
                 win=OverlayWindow(root)
-                win.show(c.library.image_path("coaltower"),(0,0,1000,650),c.settings);root.update()
+                win.show(c.library.image_path("coaltower"),(0,0,1000,650),c.settings,"Ctrl+Alt+M · Скрыть / показать");root.update()
+                self.assertTrue(win.header.winfo_ismapped())
+                self.assertEqual(win.header.cget("text"),"Ctrl+Alt+M · Скрыть / показать")
                 self.assertTrue(win.visible);win.hide();self.assertFalse(win.visible)
                 win.destroy();page.destroy();c.close()
         finally:root.destroy()
