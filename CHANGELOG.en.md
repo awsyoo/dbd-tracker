@@ -2,6 +2,14 @@
 
 Recent releases and future changes. The complete historical record is available in the [Russian changelog](CHANGELOG.md). New releases require matching version sections in both files.
 
+## 0.18.2
+
+- Fixes downed and escaped HUD glyph recognition and initializes live names/current status thumbnails when joining a match mid-session.
+- Reads nickname regions attached to the calibrated portraits; recognizes partially depleted endgame collapse bars. The exit glyph confirms the final generator without conflating a missing digit or hatch with completion.
+- Matches complete map/realm labels with or without an article; accelerates automatic scoreboard verification with single-line score OCR.
+- Each lobby nickname rectangle can be moved independently without invalidating existing calibration. Lobby OCR uses raw text first and contrast recovery if needed.
+- Live validation of the intro, results and lobby remains necessary.
+
 ## 0.18.1
 
 - Restores the legacy Tk interface as the default; Qt remains available with `--qt-ui` and its interface is unchanged.

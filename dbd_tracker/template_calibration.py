@@ -96,16 +96,49 @@ def bounds(shapes):
     return min(b[0] for b in boxes),min(b[1] for b in boxes),max(b[2] for b in boxes),max(b[3] for b in boxes)
 
 
-def placement(name,size,x,y,scale):
+def placement(name,size,x,y,scale,offsets=None):
     size_key(size)
     if not all(type(v) in (float,int) and math.isfinite(v) for v in (x,y,scale)) or scale<=0:
         raise ValueError("Invalid template transform")
-    shapes=tuple(s.transformed(x,y,scale) for s in template(name))
+    offsets=offsets or {}
+    keys={s.key for s in template(name)} if name.startswith("lobby-") else set()
+    if not isinstance(offsets,dict) or set(offsets)-keys:raise ValueError("Invalid individual placement")
+    for delta in offsets.values():
+        if not isinstance(delta,(tuple,list)) or len(delta)!=2 or not all(type(v) in (int,float) and math.isfinite(v) for v in delta):
+            raise ValueError("Invalid individual offset")
+    shapes=tuple(s.transformed(x+offsets.get(s.key,(0,0))[0]*scale,
+                               y+offsets.get(s.key,(0,0))[1]*scale,scale) for s in template(name))
     for shape in shapes:
         l,t,r,b=shape.bounds
         if not (0<=l<r<=size[0] and 0<=t<b<=size[1]):raise ValueError("Template outside screenshot")
         shape.box(size)
+    if name.startswith("lobby-"):
+        for i,a in enumerate(shapes):
+            l,t,r,b=a.bounds
+            for other in shapes[i+1:]:
+                x1,y1,x2,y2=other.bounds
+                if l<x2 and x1<r and t<y2 and y1<b:raise ValueError("Nickname regions overlap")
     return shapes
+
+
+def hud_auxiliary_shapes(shapes,size):
+    # Derived nickname region moves/scales with each confirmed portrait.
+    result=[]
+    for parent in shapes:
+        if parent.key.startswith("hud.portrait."):
+            x,y,r=parent.coords;d=2*r
+            regions=[Shape(parent.key.replace("portrait","nick"),"rect",(x+d*.60,y-d*.01,d*3.20,d*.35))]
+        elif parent.key=="hud.generators":
+            x,y,w,h=parent.coords
+            # The current HUD replaces the numeral with an exit glyph and
+            # may show an adjacent hatch glyph. Both move with the digit ROI.
+            regions=[Shape("hud.exit","rect",(x+w*.12,y,w*1.44,h)),
+                     Shape("hud.hatch","rect",(x+w*1.70,y,w*1.40,h))]
+        else:continue
+        for region in regions:
+            l,t,r,b=region.bounds
+            if 0<=l<r<=size[0] and 0<=t<b<=size[1]:result.append(region)
+    return tuple(result)
 
 
 def initial_placement(name,size):
@@ -129,9 +162,10 @@ class TemplateCalibration:
                 if raw["version"]!=1 or not isinstance(raw["templates"],dict):raise ValueError("Invalid file")
                 for name,data in raw["templates"].items():
                     size=tuple(data["size"]);x,y,scale=data["transform"]
-                    shapes=placement(name,size,x,y,scale)
+                    offsets=data.get("offsets",{})
+                    shapes=placement(name,size,x,y,scale,offsets)
                     if data["regions"]!={s.key:list(s.box(size)) for s in shapes}:raise ValueError("Geometry mismatch")
-                    self._placements[name]=(size,x,y,scale,shapes)
+                    self._placements[name]=(size,x,y,scale,shapes,offsets)
             except (ValueError,TypeError,KeyError,AttributeError,IndexError,OSError,OverflowError):
                 self._placements={};self.error="Invalid SVG calibration; recalibrate"
 
@@ -148,6 +182,11 @@ class TemplateCalibration:
             p=self._placements.get(name)
             return p[1:4] if p and p[0]==size else None
 
+    def offsets(self,name,size):
+        with self._lock:
+            p=self._placements.get(name)
+            return {k:tuple(v) for k,v in p[5].items()} if p and p[0]==size else {}
+
     def configured(self,name,size=None):
         with self._lock:
             p=self._placements.get(name)
@@ -161,14 +200,15 @@ class TemplateCalibration:
     def _save(self,updated):
         from dbd_tracker.map_overlay import atomic_bytes
         raw={"version":1,"templates":{name:{"size":list(p[0]),"transform":list(p[1:4]),
-            "regions":{s.key:list(s.box(p[0])) for s in p[4]}} for name,p in updated.items()}}
+            "regions":{s.key:list(s.box(p[0])) for s in p[4]},"offsets":p[5]} for name,p in updated.items()}}
         self.path.parent.mkdir(parents=True,exist_ok=True)
         atomic_bytes(self.path,json.dumps(raw,ensure_ascii=False,indent=2).encode("utf-8"))
         self._placements=updated;self.revision+=1;self.error=""
 
-    def save_template(self,name,size,x,y,scale):
-        size=tuple(size);shapes=placement(name,size,x,y,scale)
-        with self._lock:self._save({**self._placements,name:(size,x,y,scale,shapes)})
+    def save_template(self,name,size,x,y,scale,offsets=None):
+        size=tuple(size);offsets={k:tuple(v) for k,v in (offsets or {}).items()}
+        shapes=placement(name,size,x,y,scale,offsets)
+        with self._lock:self._save({**self._placements,name:(size,x,y,scale,shapes,offsets)})
 
     def clear_template(self,name):
         with self._lock:self._save({k:v for k,v in self._placements.items() if k!=name})
@@ -177,7 +217,7 @@ class TemplateCalibration:
         with self._lock:
             for p in self._placements.values():
                 if p[0]==size:
-                    for shape in p[4]:
+                    for shape in (*p[4],*hud_auxiliary_shapes(p[4],size)):
                         if shape.key==key:return shape
         return None
 

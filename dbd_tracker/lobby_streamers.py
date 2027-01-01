@@ -514,7 +514,7 @@ class LobbyOCR:
         for points,txt,conf in result or []:
             xs=[p[0]/scale+l for p in points]
             ys=[p[1]/scale+t for p in points]
-            lines.append(Line(str(txt).strip(),float(conf),(min(xs)/w,min(ys)/h,max(xs)/w,max(ys)/h)))
+            lines.append(Line(str(txt).strip(),float(conf),(max(l,min(xs))/w,max(t,min(ys))/h,min(r,max(xs))/w,min(b,max(ys))/h)))
         return lines
 
     def read_control(self,image,zone):
@@ -664,20 +664,29 @@ class LobbyOCR:
                 token=(image.size,role,i,box,getattr(self,"language","en"),hashlib.blake2b(crop.tobytes(),digest_size=16).digest())
                 if token in cache:lines=cache[token]
                 else:
-                    lines=self.read_zone(image,region,mask="local",scale=2)
+                    # Read natural text first. Local contrast can erase
+                    # antialiased names against fog in the killer lobby.
+                    lines=self.read_zone(image,region,scale=2)
+                    if calibrated_slot_observation(lines,catalog,own,region) is None:
+                        lines=self.read_zone(image,region,mask="local",scale=2)
                     all_cached=False
                 next_cache[token]=lines
                 row=calibrated_slot_observation(lines,catalog,own,region)
                 if row:rows.append(row)
             rows=[replace(o,state="ambiguous_ocr") if sum(q.nickname.casefold()==o.nickname.casefold() for q in rows)>1 else o for o in rows]
-            strong=[o for o in rows if o.confidence>=.80 and o.state in ("candidate","anonymous","self")]
+            strong=[o for o in rows if o.confidence>=.78 and o.state in ("candidate","anonymous","self","unsupported")]
             self_seen=any(o.state=="self" for o in strong)
             # A survivor lobby needs the configured own nickname. A killer
             # lobby needs several independent readable peer labels.
             if (role=="survivor" and self_seen and len(strong)>=2) or (
-                    role=="killer" and not self_seen and len(strong)>=3):
+                    role=="killer" and not self_seen and (len(strong)>=3 or
+                    len(strong)>=2 and all(o.confidence>=.85 for o in strong))):
                 eligible.append((role,rows))
         self.calibrated_cache=next_cache;self.partial_scan=all_cached
+        # The user's own exact nickname uniquely identifies the survivor
+        # role even if another template intersects two unrelated text labels.
+        survivor=[v for v in eligible if v[0]=="survivor"]
+        if survivor:eligible=survivor
         if len(eligible)!=1:
             self.gate_reason="lobby_role";return False,[]
         self.lobby_role,rows=eligible[0];self.gate_reason="lobby"

@@ -559,6 +559,8 @@ class TimerController:
             if calibration is not None:
                 box=calibration.box("hud.portraits",(r-l,b-t))
                 if box is None or not (l+box[0]<=region[0]<region[2]<=l+box[2] and t+box[1]<=region[1]<region[3]<=t+box[3]):return
+                if getattr(calibration,"svg_templates",False):
+                    region=(l+box[0],t+box[1],l+box[2],t+box[3])
             def active():return not self.closed and (self.portrait_tracking() if managed else self.settings.enabled) and (self.phase()=="match" if managed else self.phase()!="results") and generation==self.generation and not self.blocked() and self.find_window()==game
             if self.capture_broker is None:raise CaptureCancelled("Shared capture unavailable")
             shot,_,captured_at=self.capture_broker.capture(game,"timers",region,active,include_timestamp=True)
@@ -566,7 +568,7 @@ class TimerController:
             features=self.features
             def cropped(box):return shot.crop((box[0]-region[0],box[1]-region[1],box[2]-region[0],box[3]-region[1]))
             if self.portrait_detector is not None:
-                unique={c:self.portrait_detector.read_slot(cropped,c)
+                unique={c:(self.portrait_detector.read_slot(cropped,c,wide=True) if getattr(calibration,"svg_templates",False) else self.portrait_detector.read_slot(cropped,c))
                         for c in dict.fromkeys(c for cs in centres.values() for c in cs)}
                 result={role:[unique[c] for c in cs] for role,cs in centres.items()}
             else:

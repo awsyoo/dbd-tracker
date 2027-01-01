@@ -3,7 +3,7 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 from PIL import Image, ImageTk, ImageOps
 
-from dbd_tracker.template_calibration import TEMPLATES, template, bounds, placement, initial_placement
+from dbd_tracker.template_calibration import TEMPLATES, template, bounds, placement, initial_placement, hud_auxiliary_shapes
 
 
 class CalibrationPage(ttk.Frame):
@@ -12,7 +12,7 @@ class CalibrationPage(ttk.Frame):
         self.store=store;self.capture=capture;self.on_changed=on_changed
         self.ru=language=="ru";self.model_folder=model_folder;self.game_language=game_language
         self.image=None;self.photo=None;self.draw_scale=1.;self.offset=(0,0)
-        self.name=next(iter(TEMPLATES));self.transform=None;self.drag=None
+        self.name=next(iter(TEMPLATES));self.transform=None;self.drag=None;self.offsets={};self.individual=tk.BooleanVar(master=self,value=False)
         self.capture_job=None
         self.label=tk.StringVar(master=self);self.status=tk.StringVar(master=self)
         self.size_text=tk.StringVar(master=self)
@@ -35,6 +35,8 @@ class CalibrationPage(ttk.Frame):
         self.spin.pack(side="left",padx=5)
         self.spin.bind("<Return>",lambda e:self.scale_changed())
         self.spin.bind("<FocusOut>",lambda e:self.scale_changed())
+        self.individual_button=ttk.Checkbutton(controls,text=self.t("По одному нику","Move individual names"),variable=self.individual)
+        self.individual_button.pack(side="left",padx=5)
         ttk.Label(controls,textvariable=self.size_text).pack(side="left",padx=8)
         ttk.Button(controls,text=self.t("Сбросить положение","Reset placement"),command=self.reset).pack(side="right")
         self.canvas=tk.Canvas(self,bg="#17191c",highlightthickness=0,width=650,height=350)
@@ -59,6 +61,7 @@ class CalibrationPage(ttk.Frame):
             (f"{p[0]}×{p[1]}" if (p:=self.store.ready_size(name)) else self.t("не настроено","not set"))
             for name,names in TEMPLATES.items()]
         self.select.current(index)
+        self.individual_button.configure(state="normal" if self.name.startswith("lobby-") else "disabled")
         self.status.set(self.store.error or self.t("Перетащите шаблон мышью. Колесо меняет общий масштаб.",
                                                 "Drag the template. The wheel changes its uniform scale."))
 
@@ -95,6 +98,8 @@ class CalibrationPage(ttk.Frame):
 
     def reset(self,saved=False):
         if self.image is None:return
+        self.offsets=self.store.offsets(self.name,self.image.size) if saved else {}
+        self.individual_button.configure(state="normal" if self.name.startswith("lobby-") else "disabled")
         self.transform=(self.store.transform(self.name,self.image.size) if saved else None) or initial_placement(self.name,self.image.size)
         self.sync_scale();self.redraw()
 
@@ -109,7 +114,10 @@ class CalibrationPage(ttk.Frame):
         maximum=min(self.image.width/(r-l),self.image.height/(b-t))
         s2=max(.05,min(maximum,new_scale))
         cx=x+(l+r)*s/2;cy=y+(t+b)*s/2
-        self.transform=self.clamp(cx-(l+r)*s2/2,cy-(t+b)*s2/2,s2)
+        proposal=self.clamp(cx-(l+r)*s2/2,cy-(t+b)*s2/2,s2)
+        try:placement(self.name,self.image.size,*proposal,self.offsets)
+        except ValueError:self.sync_scale();return
+        self.transform=proposal
         self.sync_scale();self.redraw()
 
     def scale_changed(self):
@@ -125,12 +133,30 @@ class CalibrationPage(ttk.Frame):
         return max(-l*s,min(x,self.image.width-r*s)),max(-t*s,min(y,self.image.height-b*s)),s
 
     def press(self,event):
-        if self.transform:self.drag=(event.x,event.y,*self.transform)
+        if not self.transform:return
+        if self.name.startswith("lobby-") and self.individual.get():
+            ox,oy=self.offset;px=(event.x-ox)/self.draw_scale;py=(event.y-oy)/self.draw_scale
+            for shape in placement(self.name,self.image.size,*self.transform,self.offsets):
+                l,t,r,b=shape.bounds
+                if l<=px<=r and t<=py<=b:
+                    self.drag=(event.x,event.y,shape.key,*self.offsets.get(shape.key,(0,0)));return
+            self.drag=None;return
+        self.drag=(event.x,event.y,*self.transform)
 
     def move(self,event):
         if not self.drag or not self.transform:return
         ex,ey,x,y,s=self.drag
-        self.transform=self.clamp(x+(event.x-ex)/self.draw_scale,y+(event.y-ey)/self.draw_scale,s)
+        if isinstance(x,str):
+            scale=self.transform[2]*self.draw_scale
+            candidate={**self.offsets,x:(y+(event.x-ex)/scale,s+(event.y-ey)/scale)}
+            try:placement(self.name,self.image.size,*self.transform,candidate)
+            except ValueError:return
+            self.offsets=candidate
+        else:
+            proposal=self.clamp(x+(event.x-ex)/self.draw_scale,y+(event.y-ey)/self.draw_scale,s)
+            try:placement(self.name,self.image.size,*proposal,self.offsets)
+            except ValueError:return
+            self.transform=proposal
         self.redraw()
 
     def redraw(self):
@@ -151,10 +177,11 @@ class CalibrationPage(ttk.Frame):
         if not self.transform:return
         x,y,s=self.transform
         def screen(a,b):return ox+a*self.draw_scale,oy+b*self.draw_scale
-        for item in template(self.name):
-            item=item.transformed(x,y,s)
+        shapes=placement(self.name,self.image.size,x,y,s,self.offsets)
+        for item in (*shapes,*hud_auxiliary_shapes(shapes,self.image.size)):
             l,t,r,b=item.bounds
             color="#42ed99"
+            if item.key.startswith("hud.nick.") or item.key in ("hud.exit","hud.hatch"):color="#41cfff"
             if ".row." in item.key:color="#ffffff"
             if ".perk." in item.key:color="#d7ff91"
             if item.kind=="polygon":
@@ -167,7 +194,7 @@ class CalibrationPage(ttk.Frame):
     def save(self):
         if self.image is None:return
         try:
-            self.store.save_template(self.name,self.image.size,*self.transform)
+            self.store.save_template(self.name,self.image.size,*self.transform,self.offsets)
             self.on_changed();self.refresh()
             self.status.set(self.t("Шаблон сохранён. Распознавание использует только его области.",
                                    "Template saved. Recognition uses its regions only."))
@@ -181,7 +208,7 @@ class CalibrationPage(ttk.Frame):
 
     def preview(self):
         if self.image is None:return
-        try:shapes=placement(self.name,self.image.size,*self.transform)
+        try:shapes=placement(self.name,self.image.size,*self.transform,self.offsets);shapes=(*shapes,*hud_auxiliary_shapes(shapes,self.image.size))
         except ValueError as exc:messagebox.showerror("DBD Tracker",str(exc),parent=self);return
         win=tk.Toplevel(self);win.title(self.t("Проверка областей","Crop inspection"))
         win.geometry("850x600")
@@ -227,6 +254,9 @@ class CalibrationPage(ttk.Frame):
                             value=f"{state or '?'} ({confidence:.0%})"
                         elif key=="hud.generators":
                             digit=recognize_counter_robust(crop);value=str(digit) if digit is not None else "?"
+                        elif key in ("hud.exit","hud.hatch"):
+                            from dbd_tracker.timeline_hud import template_objective_icon
+                            value=("OK" if template_objective_icon(crop,key.split(".")[-1]) else "?")
                         else:
                             if reader is None:
                                 effective=lang if lang!="ru" or (self.model_folder/"cyrillic.onnx").is_file() else "en"

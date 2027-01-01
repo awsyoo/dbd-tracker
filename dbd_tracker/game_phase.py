@@ -208,7 +208,7 @@ def probe_calibrated_hud(rect,capture,calibration,features,portrait_detector=Non
     def local(box):
         return image.crop(tuple(round(v-boundary[i%2]) for i,v in enumerate(box)))
     centres=profile.centres(rect)
-    states=[o.state for o in portrait_detector.read_slots(local,centres)] if portrait_detector is not None else [features.read(classify_state,local(core_box(c)))[0] for c in centres]
+    states=[o.state for o in (portrait_detector.read_slots(local,centres,wide=True) if getattr(calibration,"svg_templates",False) else portrait_detector.read_slots(local,centres))] if portrait_detector is not None else [features.read(classify_state,local(core_box(c)))[0] for c in centres]
     if sum(s is not None for s in states)<3 or not any(s in ("free","injured","hooked","downed","carried") for s in states):return None
     if getattr(calibration,"svg_templates",False):
         # Three coherent calibrated portraits are the phase evidence.

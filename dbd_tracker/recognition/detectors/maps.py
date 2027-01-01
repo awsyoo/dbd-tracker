@@ -25,10 +25,12 @@ def _ocr_map(text, *, fuzzy=True):
 _MAP_WITH_REALM={}
 for _map in MAPS:
     _realm=normalize(_map.realm)
+    _realm_variants={_realm, _realm.removeprefix("the") if _realm.startswith("the") else "the"+_realm}
     for _name in (_map.en,_map.ru,*_map.aliases):
         _label=normalize(_name)
-        _MAP_WITH_REALM[_label+_realm]=_map
-        _MAP_WITH_REALM[_realm+_label]=_map
+        for _variant in _realm_variants:
+            _MAP_WITH_REALM[_label+_variant]=_map
+            _MAP_WITH_REALM[_variant+_label]=_map
 
 def _map_text(text,*,fuzzy=True):
     """OCR sometimes joins the complete map and its region on one text line."""

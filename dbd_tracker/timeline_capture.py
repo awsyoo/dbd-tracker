@@ -54,14 +54,26 @@ def heading_box(rect):
     return (l+w*.025,t+h*.055,l+w*.43,t+h*.17)
 
 def read_name(ocr,im):
+    # A BOT badge can be a separate OCR line or be fused with the nickname.
+    # Retain the visible name for the live HUD without attaching the badge.
+    def parse(lines,threshold):
+        result=[];badge=False
+        for text,c in lines:
+            text=str(text).strip()
+            if c<threshold:continue
+            if text.upper() in ("BOT","БОТ"):badge=True;continue
+            cleaned=re.sub(r"\s+(?:BOT|БОТ)$","",text,flags=re.I)
+            if cleaned!=text:badge=True
+            if len(cleaned)>=2:result.append(cleaned)
+        unique=list(dict.fromkeys(result))
+        return (unique[0] if len(unique)==1 else None),badge
     lines=ocr.read(im)
-    candidates=[text for text,c in lines if c>=.88 and len(text.strip())>=2 and text.upper()!="BOT"]
-    if not candidates and any(len(text.strip())>=2 for text,c in lines):
-        retry=ocr.read(local_text_contrast(im))
-        candidates=[text for text,c in retry if c>=.92 and len(text.strip())>=2 and text.upper()!="BOT"]
-        lines+=retry
-    return (candidates[0] if len(candidates)==1 else None,
-            bool(candidates and any(text.strip().upper()=="BOT" and c>=.88 for text,c in lines)))
+    name,bot=parse(lines,.83)
+    from dbd_tracker.recognition.detectors.scoreboard import calibrated_text_ink
+    if not name and (any(len(str(t).strip())>=2 for t,_ in lines) or calibrated_text_ink(im)):
+        name,retry_bot=parse(ocr.read(local_text_contrast(im)),.88)
+        bot=bot or retry_bot
+    return name,bool(name and bot)
 
 def read_score_text(ocr,im):
     lines=ocr.read(im)
@@ -321,7 +333,7 @@ def read_calibrated_observation(now,rect,capture,ocr,calibration,*,recording=Fal
             raise CaptureCancelled("Portrait outside calibration")
         return shot.crop((a-group[0],c-group[1],e-group[0],f-group[1]))
     centres=profile.centres(rect)
-    readings=portrait_detector.read_slots(local,centres) if portrait_detector is not None else None
+    readings=(portrait_detector.read_slots(local,centres,wide=True) if getattr(calibration,"svg_templates",False) else portrait_detector.read_slots(local,centres)) if portrait_detector is not None else None
     states=[(o.state,o.strength) for o in readings] if readings is not None else [
         feature(state_reader or classify_state,local(core_box(c))) for c in centres]
     count=sum(state is not None for state,_ in states)
@@ -331,7 +343,7 @@ def read_calibrated_observation(now,rect,capture,ocr,calibration,*,recording=Fal
     gen=ready=hatch=collapse=None
     chase=[None]*4;activities=[None]*4;names=[None]*4;bots=[];scores=None
     objective_verified=False
-    if count>=3 or (recording and count>=2):
+    if count>=3 or (recording and count>= (1 if getattr(calibration,"svg_templates",False) else 2)):
         if not recording or count<3 or role is None:groups.add("objectives")
         if "objectives" in groups:
             obj,gen,detected_role=calibrated_objectives(calibration,rect,capture,profile,
@@ -375,8 +387,8 @@ def read_calibrated_observation(now,rect,capture,ocr,calibration,*,recording=Fal
     has_objective=any(box(f"hud.{r}.objective") is not None for r in ("killer","survivor"))
     strong=count>=3 and (objective_verified or recording or not has_objective)
     if strong and chase_history is not None:chase_history[hud_key]=now
-    partial=recording and count>=2 and (objective_verified or
-        (0<=now-recent<=1.5 and sum(state is not None and c>=.77 for state,c in states)>=2))
+    partial=recording and count>=1 and ((getattr(calibration,"svg_templates",False) and collapse is True) or count>=2 and (objective_verified or
+        (0<=now-recent<=1.5 and sum(state is not None and c>=.77 for state,c in states)>=2)))
     valid=strong or partial
     if valid and read_names and ocr is not None:
         for i in range(4):
@@ -387,7 +399,7 @@ def read_calibrated_observation(now,rect,capture,ocr,calibration,*,recording=Fal
     if valid and recording and read_scores and ocr is not None:
         approved=box("hud.scores")
         if approved is not None:scores,diagnostic["score_ocr"]=read_score_text(ocr,capture(approved))
-    tiles=tuple(local(core_box(c)).convert("RGB").resize((40,42)).tobytes() if valid and state in ("free","injured") else None
+    tiles=tuple(local(core_box(c)).convert("RGB").resize((40,42)).tobytes() if valid and state is not None else None
                 for c,(state,_) in zip(centres,states))
     diagnostic.update(hud_role=role,objective_verified=objective_verified,chase=tuple(chase),
         exit_ready=ready,collapse=collapse,hatch_open=hatch,activities=tuple(activities))
@@ -647,10 +659,10 @@ class TimelineController:
         # tasks by their last attempt so names cannot monopolize notifications.
         due=[]
         template_mode=getattr(getattr(self,"calibration",None),"svg_templates",False)
-        intervals={"scores":.7,"counter":1.,"end":2.,"banner":2.,**{f"name{i}":12. for i in range(4)}}
+        intervals={"scores":.7,"counter":1.,"end":2.,"banner":2.,**{f"name{i}":12. if session.names.get(str(i)) else 1.2 for i in range(4)}}
         for kind,wanted in (("scores",read_scores and o.valid and recording),
                             *((f"name{i}",read_names and o.valid and recording) for i in range(4)),
-                            ("counter",read_counter and o.valid and o.generators is None and (o.exit_ready is False or template_mode)),
+                            ("counter",read_counter and o.valid and o.generators is None and o.exit_ready is not True and (o.exit_ready is False or template_mode)),
                             ("end",read_end and session.status=="recording" and (not o.valid or all(x in ("dead","escaped","sacrificed") for x in o.states))),
                             ("banner",read_banner and not recording)):
             if wanted and o.now-self.text_last.get(kind,-1e9)>=intervals[kind]:due.append(kind)
@@ -668,7 +680,12 @@ class TimelineController:
         # four long-running name jobs. Alternate with score OCR otherwise.
         if "counter" in due and pending and pending[0]==self.text_epoch and pending[1] is session and 0<o.now-pending[3]<=8:
             kind="counter"
-        else:kind="scores" if "scores" in due and last_kind!="scores" else min(due,key=lambda k:self.text_last.get(k,-1e9))
+        else:
+            # Acquire all four visible names promptly, including downed and
+            # escaped slots, before repeatedly scanning score notifications.
+            unnamed=[k for k in due if k.startswith("name") and not session.names.get(k[-1])]
+            kind=min(unnamed,key=lambda k:self.text_last.get(k,-1e9)) if unnamed and all(k not in self.text_last for k in unnamed) else (
+                "scores" if "scores" in due and last_kind!="scores" else min(due,key=lambda k:self.text_last.get(k,-1e9)))
         self.text_last[kind]=o.now
         self.text_worker=threading.Thread(target=self.scan_text,args=(generation,self.text_epoch,session,game,language,o,profile,snapshots[kind] if calibration is not None else text_snapshot(image,game.bbox,profile,kind,role=role),kind),daemon=True)
         self.text_worker.start()

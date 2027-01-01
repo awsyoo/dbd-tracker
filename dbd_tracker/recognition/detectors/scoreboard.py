@@ -97,17 +97,51 @@ def inspect_calibrated(image,regions):
     return ScoreboardEvidence(ScoreboardLayout(verified=True),names,scores,pairs,calibrated=True)
 
 
-def template_scoreboard_confirmed(image, regions, read):
+def score_line_candidate(image):
+    """Cheap guard for an isolated one-line score, not textured scenery.
+    Never reads pixels outside the supplied score rectangle."""
+    gray=image.convert("L")
+    gray.thumbnail((180,64))
+    a=np.asarray(gray,dtype=np.float32)
+    if min(a.shape)<5:return False
+    peak=float(np.percentile(a,99))
+    if peak-float(np.percentile(a,40))<15:return False
+    bg=np.asarray(gray.filter(ImageFilter.GaussianBlur(1.8)),dtype=np.float32)
+    ink=(a-bg>max(5.,peak*.06))&(a>max(24,peak*.60))
+    y,x=np.nonzero(ink)
+    if len(x)<max(5,a.size*.003):return False
+    low,high=np.percentile(y,[2,98])
+    return high-low<=a.shape[0]*.78 and np.max(ink.sum(1))>=max(3,a.shape[1]*.04)
+
+
+def template_scoreboard_confirmed(image, regions, read, *, fast_read=None):
     """The approved SVG has no title. Require row structure and four distinct
     numeric score cells, not additional heading pixels or a geometry search."""
     import re
     evidence=inspect_calibrated(image,regions)
     if evidence.pairs<4:return False
     confirmed=0
+    def numerical(lines):
+        return any(conf>=.80 and re.fullmatch(r"[0-9]{1,6}",re.sub(r"[\s,.]","",str(text))) for text,conf in lines)
+    deferred=[]
     for row in regions.rows:
-        lines=read(image.crop(row.score))
-        if any(conf>=.80 and re.fullmatch(r"[0-9]{1,6}",re.sub(r"[ ,.]","",str(text))) for text,conf in lines):
-            confirmed+=1
+        crop=image.crop(row.score)
+        if fast_read is not None:
+            from PIL import ImageOps
+            prepared=ImageOps.autocontrast(crop.convert("L"),cutoff=1)
+            if prepared.height<48:prepared=prepared.resize((max(1,round(prepared.width*48/prepared.height)),48),Image.Resampling.BICUBIC)
+            if numerical(fast_read(prepared)):
+                confirmed+=1;continue
+        deferred.append(crop)
+    # The normal detector is only used on cells which could not be read
+    # directly. Reject as soon as four numeric scores become impossible.
+    for i,crop in enumerate(deferred):
+        if confirmed>=4 and fast_read is not None:break
+        if confirmed+len(deferred)-i<4:break
+        if numerical(read(crop)):confirmed+=1
+        elif fast_read is not None:
+            from dbd_tracker.ocr_filters import local_text_contrast
+            if numerical(read(local_text_contrast(crop))):confirmed+=1
     return confirmed>=4
 
 

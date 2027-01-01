@@ -104,7 +104,7 @@ class TemplateTests(unittest.TestCase):
         capture.assert_called_once_with(approved)
         image=Image.new("RGB",self.size)
         self.assertEqual(len(text_snapshot(image,rect,p,"counter",calibration=self.store)),1)
-        self.assertEqual(text_snapshot(image,rect,p,"name0",calibration=self.store),())
+        self.assertEqual(text_snapshot(image,rect,p,"name0",calibration=self.store)[0].size,image.crop(self.store.box("hud.nick.1",self.size)).size)
 
     def test_lobby_ocr_only_selected_nick_slots_and_cache(self):
         from dbd_tracker.lobby_streamers import LobbyOCR,Line,Characters,_normalized_box
@@ -132,6 +132,116 @@ class TemplateTests(unittest.TestCase):
         self.assertEqual(ocr.read_zone.call_count,4)
         ocr.read_control.assert_not_called()
         self.assertFalse(ocr.scan(image,Characters({}),"Wrong")[0])
+
+    def test_individual_lobby_offsets_roundtrip_and_freeze(self):
+        self.store.save_template("lobby-killer",self.size,0,0,1)
+        original=self.store.box("lobby.killer.nick.1",self.size)
+        frozen=self.store.frozen()
+        second=self.store.box("lobby.killer.nick.2",self.size)
+        key="lobby.killer.nick.1"
+        self.store.save_template("lobby-killer",self.size,0,0,1,{key:(12,-8)})
+        self.assertEqual(self.store.box(key,self.size),tuple(v+(12 if i%2==0 else -8) for i,v in enumerate(original)))
+        self.assertEqual(second,self.store.box("lobby.killer.nick.2",self.size))
+        self.assertEqual(frozen.box(key,self.size),original)
+        self.assertEqual(TemplateCalibration(self.path).offsets("lobby-killer",self.size),{key:(12,-8)})
+        with self.assertRaises(ValueError):self.store.save_template("lobby-killer",self.size,0,0,1,{key:(10000,0)})
+        with self.assertRaises(ValueError):self.store.save_template("match-hud",self.size,0,0,1,{key:(12,8)})
+        self.assertEqual(TemplateCalibration(self.path).box(key,self.size),self.store.box(key,self.size))
+
+    def test_existing_v1_calibration_and_derived_nicknames(self):
+        self.store.save_template("match-hud",self.size,0,0,1)
+        raw=json.loads(self.path.read_text())
+        raw["templates"]["match-hud"].pop("offsets")
+        self.path.write_text(json.dumps(raw))
+        loaded=TemplateCalibration(self.path)
+        self.assertFalse(loaded.error)
+        for i in range(1,5):
+            nick=loaded.box(f"hud.nick.{i}",self.size)
+            portrait=loaded.box(f"hud.portrait.{i}",self.size)
+            self.assertGreater(nick[0],portrait[2])
+            self.assertLessEqual(nick[3],portrait[3])
+        self.assertIsNone(loaded.box("hud.nick.1",(1920,1080)))
+
+    def test_tab_realm_article_and_adjoining_title(self):
+        from dbd_tracker.recognition.detectors.maps import read_tab_banner,read_live_banner
+        im=Image.new("RGB",(400,30))
+        read=lambda _: [("THEMACMILLANESTATE-GROANINGSTOREHOUSE",.994)]
+        self.assertEqual(read_tab_banner(read,im),("groaningstorehouse",False,True))
+        self.assertEqual(read_live_banner(read,im),("groaningstorehouse",True,True))
+        self.assertEqual(read_tab_banner(lambda _: [("THEMACMILLANESTATE",.99)],im),(None,False,False))
+
+    def test_collapse_short_bar_and_no_scenery_false_positive(self):
+        from dbd_tracker.timeline_hud import collapse_bar
+        im=Image.new("RGB",(1328,56),(30,44,49));d=ImageDraw.Draw(im)
+        d.rectangle((123,9,1200,24),fill=(15,16,18))
+        d.rectangle((123,10,515,18),fill=(220,109,12))
+        self.assertTrue(collapse_bar(im))
+        self.assertFalse(collapse_bar(Image.new("RGB",im.size,(30,44,49))))
+        scenery=Image.new("RGB",im.size,(120,60,20))
+        self.assertFalse(collapse_bar(scenery))
+
+    def test_nickname_bot_badge_and_actual_glyph_initialization(self):
+        from dbd_tracker.timeline_capture import read_name
+        from dbd_tracker.timeline import Recorder,Observation
+        ocr=Mock();ocr.read.return_value=[("Some Player BOT",.97)]
+        self.assertEqual(read_name(ocr,Image.new("RGB",(200,20))),("Some Player",True))
+        r=Recorder();r.begin(1.,"map")
+        states=("free","downed","escaped","free");tiles=tuple(bytes([n])*(40*42*3) for n in range(1,5))
+        for now in (1.2,1.4,1.6,1.8):
+            r.observe(Observation(now,True,states,confidence=(.95,)*4,names=("One","Two","Three","Four"),portrait_tiles=tiles))
+        self.assertEqual(tuple(r.stable),states)
+        self.assertEqual(r.portrait_tiles,list(tiles))
+        self.assertEqual(r.names["1"],"Two")
+
+    def test_exit_icon_confirms_last_generator_not_missing_digit_or_hatch(self):
+        from dbd_tracker.hook_timers import calibrated_hud_profile
+        from dbd_tracker.timeline_hud import calibrated_objectives
+        from dbd_tracker.timeline import Recorder,Observation
+        self.store.save_template("match-hud",self.size,0,0,1)
+        rect=(0,0,*self.size);profile=calibrated_hud_profile(self.store,rect)
+        image=Image.new("RGB",self.size)
+        capture=Mock(side_effect=image.crop)
+        with patch("dbd_tracker.timeline_hud.recognize_counter_robust",return_value=None),patch("dbd_tracker.timeline_hud.template_objective_icon",return_value=False):
+            self.assertEqual(calibrated_objectives(self.store,rect,capture,profile),(None,None,None))
+        self.assertEqual([c.args[0] for c in capture.call_args_list],[self.store.box("hud.generators",self.size),self.store.box("hud.exit",self.size)])
+        capture.reset_mock()
+        with patch("dbd_tracker.timeline_hud.recognize_counter_robust",return_value=None),patch("dbd_tracker.timeline_hud.template_objective_icon",side_effect=lambda im,kind:kind=="exit"):
+            self.assertEqual(calibrated_objectives(self.store,rect,capture,profile),("exit",None,None))
+        self.assertEqual(capture.call_args_list[-1].args[0],self.store.box("hud.hatch",self.size))
+        r=Recorder();r.begin(1.,"map")
+        def feed(now,gen=None,**kw):
+            r.observe(Observation(now,True,("free",)*4,generators=gen,confidence=(.95,)*4,**kw))
+        feed(1.2,1);feed(1.5,1)
+        feed(1.8);feed(2.1)
+        self.assertEqual(r.gen,1)
+        feed(2.4,exit_ready=True,hatch_open=False,collapse=False)
+        feed(2.7,exit_ready=True,hatch_open=False,collapse=False)
+        self.assertEqual(r.gen,0)
+        self.assertEqual(sum(e.type=="generators_complete" for e in r.events),1)
+        self.assertEqual(sum(e.type=="gate_open" for e in r.events),0)
+
+    def test_score_line_guard_rejects_texture(self):
+        from dbd_tracker.recognition.detectors.scoreboard import score_line_candidate
+        im=Image.new("RGB",(140,44),"#222222");d=ImageDraw.Draw(im)
+        for x in range(20,90,11):d.rectangle((x,14,x+3,29),fill="white")
+        self.assertTrue(score_line_candidate(im))
+        textured=Image.new("RGB",(140,44),"#222222");d=ImageDraw.Draw(textured)
+        for y in range(1,43,4):
+            for x in range(0,140,8):d.rectangle((x,y,x+2,y+1),fill="white")
+        self.assertFalse(score_line_candidate(textured))
+
+    def test_fast_scoreboard_ocr_skips_general_detection_on_readable_scores(self):
+        self.store.save_template("scoreboard",self.size,100,100,1)
+        regs=CalibratedScoreboard.from_store(self.store,self.size)
+        im=Image.new("RGB",self.size,"black");d=ImageDraw.Draw(im)
+        for row in regs.rows:
+            for l,t,r,b in (row.identity,row.score):
+                for x in range(l+4,r-4,9):d.rectangle((x,t+4,x+2,b-5),fill="white")
+        slow=Mock(side_effect=AssertionError("No general detection required"))
+        fast=Mock(return_value=[("12 345",.96)])
+        self.assertTrue(template_scoreboard_confirmed(im,regs,slow,fast_read=fast))
+        self.assertEqual(fast.call_count,5)
+        slow.assert_not_called()
 
     def test_new_calibrations_disable_missing_features(self):
         from dbd_tracker.lobby_streamers import calibrated_lobby_regions

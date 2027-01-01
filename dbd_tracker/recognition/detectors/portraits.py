@@ -104,14 +104,27 @@ class PortraitDetector:
         reading=self.read(image)
         return reading.state,reading.strength
 
-    def read_slot(self,capture,centre):
+    def read_slot(self,capture,centre,*,wide=False):
         from dbd_tracker.hook_timers import core_box
-        return self.read(capture(core_box(centre)))
+        result=self.read(capture(core_box(centre)))
+        if wide and result.state is None:
+            # A face partially outside the narrow central crop can be
+            # recovered from a slightly larger core, still inside its circle.
+            x,y,d=centre;half=d*.41
+            image=capture((round(x-half),round(y-half),round(x+half),round(y+half)))
+            # Mask the corners of the wider square: the verified portrait
+            # circle remains the only source of pixels.
+            from PIL import Image,ImageDraw
+            mask=Image.new("L",image.size);cx,cy=image.width/2,image.height/2
+            ImageDraw.Draw(mask).ellipse((cx-d/2,cy-d/2,cx+d/2,cy+d/2),fill=255)
+            retry=self.read(Image.composite(image,Image.new(image.mode,image.size),mask))
+            if retry.state in MOBILE:return retry
+        return result
 
-    def read_slots(self,capture,centres):
+    def read_slots(self,capture,centres,*,wide=False):
         centres=tuple(centres)
         if len(centres)!=4:raise ValueError("Expected four portrait positions")
-        return tuple(self.read_slot(capture,c) for c in centres)
+        return tuple(self.read_slot(capture,c,wide=True) if wide else self.read_slot(capture,c) for c in centres)
 
     def stats(self):
         with self._lock:

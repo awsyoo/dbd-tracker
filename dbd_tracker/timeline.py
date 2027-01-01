@@ -629,8 +629,8 @@ class Recorder:
         if not self.shared_portraits:
             for i,state in enumerate(o.states):self.observe_state(o,i,state,confirmed_terminal_count)
         for i,(tile,state) in enumerate(zip(o.portrait_tiles,o.states)):
-            if tile and state==self.stable[i] and state in ("free","injured") and (
-                    self.portrait_tiles[i] is None or (state=="free" and self.portrait_tile_states[i]=="injured")):
+            if tile and state==self.stable[i] and state is not None and (
+                    self.portrait_tiles[i] is None or state!=self.portrait_tile_states[i]):
                 self.portrait_tiles[i]=tile;self.portrait_tile_states[i]=state
         self.flags_observe(o)
         self.survivor_observe(o)

@@ -342,6 +342,7 @@ class MatchScreenMonitor:
                 if calibration is not None:
                     phase=getattr(self,"scoreboard_phase",lambda:"unknown")()
                     observe=observe and phase in ("unknown","match","results") and getattr(self,"scoreboard_ready",lambda:True)()
+                    if getattr(calibration,"svg_templates",False) and self.tab_active():observe=False
                 if observe or (need_map and self.capture_banner is None):
                     result=self.capture()
                     image,at=result if isinstance(result,tuple) else (result,time.monotonic())
@@ -354,19 +355,24 @@ class MatchScreenMonitor:
                         regions=CalibratedScoreboard.from_store(calibration,image.size)
                         self.title_scoreboard=False
                         if regions is not None and regions.title is None:
-                            from dbd_tracker.recognition.detectors.scoreboard import template_scoreboard_confirmed
+                            from dbd_tracker.recognition.detectors.scoreboard import template_scoreboard_confirmed,score_line_candidate
                             import hashlib
                             evidence=inspect_calibrated(image,regions)
-                            if evidence.pairs>=4:
+                            if evidence.pairs>=4 and sum(score_line_candidate(image.crop(row.score)) for row in regions.rows)>=4:
                                 # Signature of the exact score fields; no OCR on
                                 # unrelated frames or unchanged results.
                                 token=(revision,self.language(),tuple(hashlib.blake2b(image.crop(row.score).tobytes(),digest_size=12).digest() for row in regions.rows))
-                                if (token!=self.last_title or self.last_heading is not True) and at-last_title_check>=1.5:
+                                if (token!=self.last_title or self.last_heading is not True) and at-last_title_check>=.4:
                                     from contextlib import nullcontext
                                     from dbd_tracker.recognition.scheduler import Priority
-                                    read=self._reader(self.language(),self.engines)
+                                    language=self.language()
+                                    read=self._reader(language,self.engines)
+                                    # Score cells are a single text line. Avoid
+                                    # full text detection for each tiny crop.
+                                    engine=self.engines.get(language) or self.engines.get("en")
+                                    fast_read=getattr(engine,"read_control",None)
                                     with (self.title_ocr_pool.guard(lambda:not self.stop.is_set(),priority=Priority.CRITICAL,key="scoreboard_watch") if self.title_ocr_pool is not None else nullcontext()):
-                                        self.last_heading=template_scoreboard_confirmed(image,regions,read)
+                                        self.last_heading=template_scoreboard_confirmed(image,regions,read,fast_read=fast_read)
                                     self.last_title=token;last_title_check=at
                                 self.title_scoreboard=self.last_title==token and self.last_heading is True
                             else:self.last_title=None;self.last_heading=None
@@ -430,7 +436,7 @@ class MatchScreenMonitor:
             except Exception as exc:
                 self.error=str(exc)[:160]
                 self.inbox.absent()
-            self.stop.wait(max(.05,(.5 if calibration is not None else .25)-(time.monotonic()-start)))
+            self.stop.wait(max(.05,(.25 if getattr(calibration,"svg_templates",False) else .5 if calibration is not None else .25)-(time.monotonic()-start)))
 
     def _map_capture(self):
         import time

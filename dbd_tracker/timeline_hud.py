@@ -141,6 +141,36 @@ def injury_slash(image):
     return False
 
 
+# Coarse six-by-six occupancy statistics, measured on supplied HUD states.
+# They retain no game artwork or screenshot pixels.
+_ESCAPE_OCCUPANCY=np.asarray([.10,.46,.37,.47,.38,.37,.07,.08,.20,.24,0,.30,0,.43,.83,.34,.07,.43,0,.29,.67,.33,0,.50,.17,.33,.17,.07,0,.53,.10,.25,.27,.30,.29,.44],dtype=np.float32)
+_DOWN_OCCUPANCY=np.asarray([0,0,0,0,.58,0,0,0,0,.17,.61,0,0,0,0,.84,.33,0,0,.17,1,1,.92,.50,.67,.95,.89,.45,.56,.05,0,.25,.75,.33,.50,.17],dtype=np.float32)
+
+def incapacitated_shape(image,scores):
+    """Confirm the horizontal downed glyph or tall escape glyph by shape,
+    not descriptor confidence alone. Contrast is relative to the HUD crop."""
+    if scores["downed"]<.64 and scores["escaped"]<.68:return None
+    a=np.asarray(image.convert("RGB").resize((48,48),Image.Resampling.BILINEAR),dtype=np.float32)
+    low=a.min(2);sat=a.max(2)-low
+    lo,hi=np.percentile(low[_SHAPE_CORE],[40,98])
+    if hi-lo<35:return None
+    neutral=sat<max(25.,(hi-lo)*.55)
+    reddish=((a[:,:,0]-np.maximum(a[:,:,1],a[:,:,2])>18)&_SHAPE_CORE).sum()/_SHAPE_CORE.sum()
+    votes={"downed":0,"escaped":0}
+    for f in (.42,.52,.62):
+        mask=(low>lo+f*(hi-lo))&neutral&_SHAPE_CORE
+        occupancy=mask.sum()/_SHAPE_CORE.sum()
+        if not .07<=occupancy<=.36:continue
+        y,x=np.where(mask);w=x.max()-x.min()+1;h=y.max()-y.min()+1
+        if abs((x.min()+x.max())/2-23.5)>7:continue
+        v=np.asarray(Image.fromarray((mask[y.min():y.max()+1,x.min():x.max()+1]*255).astype("uint8")).resize((6,6),Image.Resampling.BOX),dtype=np.float32).ravel()/255
+        if w>=23 and w/h>=1.65 and reddish>=.035 and scores["downed"]>=.64 and np.mean(abs(v-_DOWN_OCCUPANCY))<=.18:votes["downed"]+=1
+        if h>=25 and .48<=w/h<=.90 and reddish<.10 and scores["escaped"]>=.68 and np.mean(abs(v-_ESCAPE_OCCUPANCY))<=.145:votes["escaped"]+=1
+    if votes["downed"]>=2:return "downed",.93
+    if votes["escaped"]>=2:return "escaped",.94
+    return None
+
+
 def classify_state(image,obs=None,local_refs=None,*,retry_portrait=True):
     obs=observe_icon(image) if obs is None else obs;refs=references();local_refs=local_refs or {}
     scores={k:max(score_bank(obs.vector,refs.get(k,())),score_bank(obs.vector,local_refs.get(k,())))
@@ -150,6 +180,8 @@ def classify_state(image,obs=None,local_refs=None,*,retry_portrait=True):
     base,confidence=classify_observation(obs,base_refs)
     ranked=sorted(scores,key=scores.get,reverse=True)
     best,runner=ranked[:2];s=scores[best]
+    glyph=incapacitated_shape(image,scores)
+    if glyph is not None:return glyph
     slash=injury_slash(image)
     # A central hook glyph can be surrounded by red blood and white power
     # markers. Confirm its geometry before considering portrait injury.
@@ -309,6 +341,26 @@ def collapse_bar(image):
     ridge=(gold[3:-3]&((red[3:-3]-np.minimum(red[:-6],red[6:]))>20))
     if np.max(ridge.mean(1))>=.58 or np.max((diff>22).mean(1))>=.58 or np.max(((rdiff>38)&(red[3:-3]>a[3:-3,:,1]*1.4)).mean(1))>=.58:
         return True
+    # A partially depleted bar is short, but begins at the calibrated
+    # left anchor. Demand a dense, thin warm horizontal run across several
+    # rows instead of the old requirement for 58% of the total width.
+    # This is still entirely within the fixed approved collapse region.
+    import cv2
+    warm=(red>55)&(red>a[:,:,1]*1.035)&(red>a[:,:,2]*1.5)&(red-a[:,:,2]>24)
+    rows=[]
+    closed_rows=cv2.morphologyEx(warm.astype(np.uint8),cv2.MORPH_CLOSE,np.ones((1,4),dtype=np.uint8)).astype(bool)
+    for yi,closed in enumerate(closed_rows):
+        edges=np.diff(np.r_[False,closed,False].astype(np.int8))
+        for left,right in zip(np.flatnonzero(edges==1),np.flatnonzero(edges==-1)):
+            if 0<=left<=round(a.shape[1]*.23) and right-left>=round(a.shape[1]*.075):
+                rows.append((yi,left,right))
+    if rows:
+        for yi,left,right in rows:
+            if any(2<=abs(yi-y)<=max(5,round(a.shape[0]*.20)) and abs(left-l)<=5 and abs(right-r)<=12 for y,l,r in rows):
+                # A thick warm scene is not the narrow collapse strip.
+                above=warm[max(0,yi-20):max(0,yi-12),left:right]
+                below=warm[min(a.shape[0],yi+12):min(a.shape[0],yi+20),left:right]
+                if above.size and below.size and above.mean()<.35 and below.mean()<.35:return True
     # Dim HUD: require a continuous thin ridge, adjusting for the observed
     # brightness. Never stretch a nearly black frame into positive evidence.
     peak=float(np.percentile(a.max(2),98))
@@ -454,6 +506,21 @@ def hud_objectives(crop,x,y,d,with_role=False,features=None,read_digit=True,alte
     return (obj,digit,role) if with_role else (obj,digit)
 
 
+# Contrast-normalized gradient histograms from the supplied exit/hatch screenshots.
+# These numerical descriptors contain no artwork or original pixel data.
+_TEMPLATE_OBJECTIVE_REFS={"exit":[[0.2138,0.0,0.0,0.0,0.0,0.0,0.0,0.12957,0.04514,0.03712,0.04106,0.23668,0.02452,0.01055,0.02291,0.012,0.12494,0.02782,0.0297,0.09208,0.09818,0.018,0.03084,0.16075,0.19693,0.0,0.06849,0.0,0.0,0.0,0.0,0.13795,0.19612,0.00378,0.01528,0.00798,0.05633,0.00936,0.00338,0.14302,0.17201,0.10747,0.04743,0.05981,0.09801,0.05437,0.03534,0.04153,0.20013,0.03334,0.00123,0.01938,0.00752,0.00323,0.02997,0.1414,0.22241,0.02289,0.02632,0.01433,0.00638,0.00128,0.00573,0.10742,0.11677,0.04308,0.1639,0.11885,0.05706,0.01994,0.02787,0.03987,0.06737,0.14241,0.09494,0.08795,0.12049,0.05864,0.04236,0.03436,0.20486,0.09854,0.025,0.04576,0.01113,0.01021,0.03549,0.08135,0.18795,0.03301,0.06247,0.03164,0.00923,0.0,0.11216,0.0923,0.22889,0.0,0.0,0.0,0.10055,0.0,0.0,0.0,0.00326,0.02166,0.02432,0.14657,0.16201,0.11445,0.02333,0.00735,0.02856,0.03028,0.05512,0.15401,0.1663,0.05841,0.0,0.05422,0.18123,0.0,0.0,0.0,0.17221,0.0,0.0,0.0],[0.2227,0.0,0.0,0.0,0.0,0.0,0.0,0.1136,0.02744,0.03656,0.05365,0.23853,0.0077,0.0187,0.0107,0.0107,0.1097,0.02865,0.01615,0.11112,0.0825,0.01876,0.04036,0.16807,0.19637,0.03712,0.0,0.0,0.0,0.0,0.0,0.15021,0.24865,0.0,0.0,0.0,0.0,0.0,0.0,0.02598,0.14658,0.13239,0.04705,0.06188,0.09795,0.04269,0.02346,0.07401,0.21962,0.02474,0.00567,0.01439,0.00761,0.00657,0.01678,0.11417,0.23708,0.0,0.0,0.0,0.00077,0.0,0.0,0.07932,0.14458,0.05259,0.16168,0.09675,0.05046,0.00632,0.003,0.02714,0.07784,0.11511,0.11268,0.09729,0.11818,0.0557,0.04238,0.04649,0.21091,0.09632,0.0,0.03226,0.03006,0.0059,0.02435,0.07853,0.22854,0.04366,0.0007,0.0,0.00101,0.0,0.04027,0.08211,0.08099,0.00421,0.0,0.0603,0.10925,0.0,0.02197,0.19967,0.0,0.0,0.0,0.16269,0.17168,0.08098,0.0,0.0,0.05741,0.02735,0.0421,0.12161,0.20088,0.03369,0.00101,0.02013,0.16577,0.0,0.0,0.0,0.18714,0.0,0.0,0.0]],"hatch":[[0.06988,0.20372,0.12331,0.0,0.0,0.0,0.0,0.03014,0.01956,0.07467,0.0126,0.02466,0.16209,0.16629,0.04152,0.01114,0.00739,0.00543,0.00513,0.09762,0.20379,0.08935,0.05609,0.01424,0.0,0.0,0.0,0.0207,0.24914,0.0,0.0,0.0,0.05749,0.19542,0.09328,0.04482,0.04272,0.04489,0.07817,0.0186,0.03928,0.07658,0.08253,0.13536,0.10903,0.11464,0.06932,0.01116,0.06186,0.08094,0.08289,0.10419,0.15557,0.06722,0.06435,0.03917,0.1556,0.1521,0.07582,0.05468,0.05911,0.04323,0.0,0.03247,0.07582,0.06158,0.02661,0.02309,0.03972,0.13853,0.15095,0.09034,0.01409,0.02348,0.00109,0.05316,0.11899,0.18463,0.09581,0.03869,0.0723,0.0878,0.15244,0.05498,0.06623,0.10802,0.04381,0.073,0.20158,0.13652,0.01919,0.018,0.00239,0.00661,0.00878,0.04909,0.0,0.00256,0.0,0.0,0.13532,0.20397,0.05075,0.0,0.02338,0.02182,0.00223,0.07938,0.14768,0.1232,0.11803,0.06521,0.06645,0.06094,0.02529,0.05025,0.16877,0.14423,0.04347,0.00545,0.15631,0.16882,0.0,0.0,0.0,0.0,0.0,0.09782]]}
+
+def template_objective_icon(image,kind):
+    from dbd_tracker.ocr_filters import local_text_contrast
+    if kind not in _TEMPLATE_OBJECTIVE_REFS:return False
+    v=objective_descriptor(local_text_contrast(image))
+    score=score_bank(v,_TEMPLATE_OBJECTIVE_REFS[kind])
+    other="hatch" if kind=="exit" else "exit"
+    return score>=.79 and score-score_bank(v,_TEMPLATE_OBJECTIVE_REFS[other])>=.055
+
+def template_exit_icon(image):return template_objective_icon(image,"exit")
+def template_hatch_icon(image):return template_objective_icon(image,"hatch")
+
 def calibrated_objectives(store,rect,capture,profile,*,features=None,read_digit=False,role_hint=None):
     """Inspect only the explicitly calibrated objective areas for each role.
 
@@ -463,13 +530,22 @@ def calibrated_objectives(store,rect,capture,profile,*,features=None,read_digit=
     if store is None or profile is None:return None,None,None
     l,t,r,b=rect;size=(r-l,b-t)
     if getattr(store,"svg_templates",False):
-        # Both roles share this exact digit rectangle. The approved SVG has
-        # no objective icon; do not infer a role or fabricate an icon crop.
+        # First read the calibrated numeral. Only if it is absent, check
+        # the explicit attached exit/hatch rectangles. Never infer from absence.
         approved=store.absolute("hud.generators",rect)
         if approved is None:return None,None,None
         im=capture(approved)
         digit=features.read(recognize_counter_robust,im) if features is not None else recognize_counter_robust(im)
-        return ("generator",digit,role_hint) if digit is not None else (None,None,None)
+        if digit is not None:return "generator",digit,role_hint
+        exit_box=store.absolute("hud.exit",rect)
+        if exit_box is None:return None,None,None
+        def matches(kind,box):
+            crop=capture(box)
+            return features.read(template_exit_icon if kind=="exit" else template_hatch_icon,crop) if features is not None else template_objective_icon(crop,kind)
+        if not matches("exit",exit_box):return None,None,None
+        hatch_box=store.absolute("hud.hatch",rect)
+        hatch=hatch_box is not None and matches("hatch",hatch_box)
+        return ("hatch" if hatch else "exit"),None,role_hint
     x,y,d=profile.centres(rect)[-1]
     candidates=[]
     for role in ("killer","survivor"):
