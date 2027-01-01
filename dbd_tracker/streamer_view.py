@@ -109,7 +109,7 @@ def open_streamers(parent,controller,language):
         "connect":tr("Подключи Twitch","Connect Twitch"),
         "client_id":tr("Нужен Client ID приложения Twitch","Twitch Client ID required"),
         "network_error":tr("Сервис недоступен. Повторим позже.","Service unavailable. Retrying later."),
-        "ocr_error":tr("Ошибка OCR. Для русского нужна локальная модель.","OCR error. Russian requires a local model."),
+        "ocr_error":tr("Ошибка распознавания. Повторяем; подробности в runtime.log.","OCR failed. Retrying; see runtime.log for details."),
         "testing":tr("Проверяем публичный тестовый канал…","Checking a public test channel…"),
         "public_decapi":tr("DecAPI работает","DecAPI working"),
         "public_heatsync":tr("Heatsync работает · данные каналов из DecAPI","Heatsync working · channel data via DecAPI"),

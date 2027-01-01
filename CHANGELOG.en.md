@@ -2,6 +2,13 @@
 
 Recent releases and future changes. The complete historical record is available in the [Russian changelog](CHANGELOG.md). New releases require matching version sections in both files.
 
+## 0.17.8
+
+- Fixed the lobby OCR frame-freshness exception affecting killer and survivor lobbies using the shared recognition queue.
+- OCR readers are recreated after an exception; the actual failure is logged in runtime.log instead of showing a misleading Russian-model hint.
+- Cyrillic model downloads retry in the background with a bounded frequency; phase detection can use English while the Russian model is missing and switches once available.
+- Regression tests cover both lobby types and exclusion of anonymous names from Twitch lookups. Real gameplay and physical overlay placement still require Windows validation.
+
 ## 0.17.7
 
 - New PySide6 (Qt Widgets) interface: nine main workspaces, collapsible navigation, unified dark theme, Ctrl+K command search, Russian and English, system tray and Windows startup.

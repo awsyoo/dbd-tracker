@@ -374,6 +374,23 @@ class StableRosterTests(unittest.TestCase):
         self.assertEqual(roster.update([a],[],66,vacant={"two"}),[a])
         roster.clear();self.assertEqual(roster.update([],[]),[])
 
+    def test_cyrillic_download_retries_after_failure_without_duplicate_workers(self):
+        from tempfile import TemporaryDirectory
+        from dbd_tracker import nickname_ocr
+        with TemporaryDirectory() as d, patch.object(nickname_ocr,"_model_requests",{}),              patch.object(nickname_ocr.threading,"Thread") as thread,              patch.object(nickname_ocr.time,"monotonic") as clock:
+            clock.return_value=100.
+            thread.return_value.is_alive.return_value=True
+            nickname_ocr.request_cyrillic_model(d)
+            nickname_ocr.request_cyrillic_model(d)
+            self.assertEqual(thread.call_count,1)
+            thread.return_value.is_alive.return_value=False
+            clock.return_value=120.
+            nickname_ocr.request_cyrillic_model(d)
+            self.assertEqual(thread.call_count,1)
+            clock.return_value=161.
+            nickname_ocr.request_cyrillic_model(d)
+            self.assertEqual(thread.call_count,2)
+
     def test_nickname_cyrillic_and_spaces(self):
         from dbd_tracker.nickname_ocr import choose_name
         self.assertEqual(choose_name("Mr.o6poe cepAue",.94,[("Mгr.Добpоe сepдце",.85)])[0],"Mr.Доброе сердце")
@@ -503,6 +520,64 @@ class LobbyExitTests(unittest.TestCase):
         self.assertFalse(c.journal.active)
         c.window.hide.assert_called()
         c.window.show.assert_not_called()
+
+    def test_live_ocr_guard_admits_killer_and_survivor_scans(self):
+        from PIL import Image
+        from dbd_tracker.recognition.ocr import OCRPool
+        from dbd_tracker.recognition.scheduler import PriorityScheduler
+        c=self.controller
+        c.ocr_pool=OCRPool(PriorityScheduler())
+        c.catalog=CAT
+        c.my_nick=lambda:"SelfPlayer"
+        image=Image.new("RGB",(1920,1080))
+        for killer,role,lines,expected in (
+            (True,"THE SPIRIT",labels("YUI KIMURA","PlayerTTV",.39,.36)+
+                labels("JEFF JOHANSEN","Jeff Johansen_01",.46,.44),{"PlayerTTV"}),
+            (False,"",labels("STEVE HARRINGTON","SelfPlayer",.82,.16)+
+                labels("YUI KIMURA","OtherPlayer",.65,.20)+
+                labels("JEFF JOHANSEN","Jeff Johansen_01",.44,.22),{"OtherPlayer"}),
+        ):
+            with self.subTest(killer=killer):
+                c.clear()
+                c.ocr=ocr=LobbyOCR.__new__(LobbyOCR)
+                c.ocr_language="en"
+                engine=c.ocr_pool.get("regression",lambda:lambda value:value)
+                controls=iter(["READY",role,"BACK"])
+                ocr.read_control=lambda *_:engine(next(controls))
+                ocr.read_zone=lambda *_args,**_kwargs:engine(lines)
+                c.latest_visual=(c.generation,c.game,101.,image)
+                with patch("dbd_tracker.lobby_streamers.time.monotonic",return_value=101.1),                      patch("dbd_tracker.lobby_streamers.killer_button",return_value=killer):
+                    c._scan(c.generation,c.game,"en")
+                messages=[]
+                while not c.messages.empty():messages.append(c.messages.get_nowait())
+                scans=[m for m in messages if m[0]=="scan"]
+                self.assertEqual(len(scans),1,[m[0] for m in messages])
+                self.assertTrue(scans[0][2])
+                self.assertEqual({p.nickname for p in scans[0][3]},expected)
+                self.assertTrue(any(o.state=="anonymous" for o in scans[0][4]))
+
+    def test_ocr_failure_recreates_reader_and_recovers_next_frame(self):
+        from PIL import Image
+        c=self.controller
+        c.clear()
+        c.ocr=broken=Mock()
+        c.ocr_language="en"
+        broken.scan.side_effect=RuntimeError("native OCR unavailable")
+        image=Image.new("RGB",(1920,1080))
+        c.latest_visual=(c.generation,c.game,101.,image)
+        with patch("dbd_tracker.lobby_streamers.time.monotonic",return_value=101.1):
+            c._scan(c.generation,c.game,"en")
+        self.assertIsNone(c.ocr)
+        self.assertIsNone(c.ocr_language)
+        self.assertEqual(c.messages.get_nowait()[0],"scan_error")
+        recovered=Mock()
+        recovered.scan.return_value=(True,[])
+        recovered.gate_reason="lobby"
+        c.latest_visual=(c.generation,c.game,102.,image)
+        with patch("dbd_tracker.lobby_streamers.time.monotonic",return_value=102.1),              patch("dbd_tracker.lobby_streamers.LobbyOCR",return_value=recovered) as factory:
+            c._scan(c.generation,c.game,"en")
+        factory.assert_called_once()
+        self.assertEqual(c.messages.get_nowait()[0],"scan")
 
     def test_stable_full_roster_reuses_visual_evidence_without_ocr(self):
         from PIL import Image
@@ -646,3 +721,4 @@ class PersistentBadgeTests(unittest.TestCase):
             self.assertTrue(w.last_error)
             good.show.assert_called_once()
             good.hide.assert_not_called()
+

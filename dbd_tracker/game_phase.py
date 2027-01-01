@@ -249,11 +249,20 @@ class PhaseController:
             if not active():raise CaptureCancelled("Phase capture cancelled")
         try:
             check()
-            if self.ocr_lang!=lang:self.ocr=None;self.ocr_cache=None;self.control_cache=None;self.ocr_lang=lang
+            # A missing optional Russian model must not stop visual phase
+            # observations or English controls. Upgrade once it is available.
+            effective_lang=lang
+            if lang=="ru":
+                from dbd_tracker.nickname_ocr import request_cyrillic_model
+                from pathlib import Path
+                if not (Path(self.models)/"cyrillic.onnx").is_file():
+                    request_cyrillic_model(self.models)
+                    effective_lang="en"
+            if self.ocr_lang!=effective_lang:self.ocr=None;self.ocr_cache=None;self.control_cache=None;self.ocr_lang=effective_lang
             if self.ocr_cache is None:self.ocr_cache=OrderedDict();self.control_cache=OrderedDict()
             def engine():
                 check()
-                if self.ocr is None:self.ocr=Ocr(self.models,lang,self.pool) if self.pool is not None else Ocr(self.models,lang)
+                if self.ocr is None:self.ocr=Ocr(self.models,effective_lang,self.pool) if self.pool is not None else Ocr(self.models,effective_lang)
                 return self.ocr
             if self.broker is None:raise CaptureCancelled("Shared capture unavailable")
             frame=ScanFrame(game.bbox,None,check,check,lambda:self.broker.capture(game,"phase",game.bbox,active,borrow_full=True,include_timestamp=True))
@@ -277,6 +286,7 @@ class PhaseController:
             check();self.results.put((generation,frame.captured_at or now,evidence,""))
         except CaptureCancelled:return
         except Exception as exc:
+            self.ocr=None;self.ocr_cache=None;self.control_cache=None
             if active():self.results.put((generation,now,Evidence(),str(exc)[:120]))
         finally:
             if self.closed or not self.enabled():self.ocr=None;self.ocr_cache=None;self.control_cache=None

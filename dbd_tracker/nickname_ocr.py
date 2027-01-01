@@ -4,6 +4,8 @@ from pathlib import Path
 import os
 import re
 import tempfile
+import threading
+import time
 import urllib.request
 
 # Official RapidOCR registry, pinned model and digest. No player data is sent.
@@ -32,6 +34,22 @@ def ensure_cyrillic_model(folder):
     except Exception:return False
     finally:
         if tmp is not None:tmp.unlink(missing_ok=True)
+
+# One background download per model directory, with bounded retries even
+# when the first attempt failed or the OCR consumer was recreated.
+_model_lock=threading.Lock()
+_model_requests={}
+
+def request_cyrillic_model(folder):
+    folder=Path(folder).resolve()
+    if (folder/"cyrillic.onnx").is_file():return
+    with _model_lock:
+        now=time.monotonic()
+        prior=_model_requests.get(folder)
+        if prior and (prior[0].is_alive() or now-prior[1]<60):return
+        worker=threading.Thread(target=ensure_cyrillic_model,args=(folder,),daemon=True)
+        _model_requests[folder]=(worker,now)
+        worker.start()
 
 HOMOGLYPHS=str.maketrans(dict(zip("ABCEHKMOPTXYaceopxykmt","АВСЕНКМОРТХУасеорхукмт")))
 def normalize_mixed(name,original):

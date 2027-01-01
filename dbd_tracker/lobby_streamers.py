@@ -1,6 +1,6 @@
 """Opt-in, pre-match Twitch badges from visible floating survivor labels only."""
 from dbd_tracker.recognition.scheduler import Priority
-from dbd_tracker.recognition.validation import fresh
+from dbd_tracker.recognition.validation import fresh as frame_is_fresh
 from dbd_tracker.capture_broker import CaptureCancelled
 from dbd_tracker.window_capture import FrameUnavailable
 from contextlib import nullcontext
@@ -10,6 +10,7 @@ from difflib import SequenceMatcher
 from functools import lru_cache
 from dbd_tracker.performance_monitor import measured_scan
 import json
+import logging
 import queue
 import re
 import sys
@@ -147,7 +148,7 @@ def with_unreadable_labels(lines,observations,catalog,survivor=False):
 def lobby_controls(lines):
     keys = {key(s) for s in lines}
     if keys & {"play","играть","поискигры","searchingformatch"}:return False
-    ready = any(x in {"ready","unready","cancel","notready","готов","готово","неготов","отмена","отменить"} for x in keys)
+    ready = any(x in {"ready","unready","cancel","notready","готов","готово","неготов","неготово","отмена","отменить"} for x in keys)
     back = any(x in {"back","backesc","назад","назадesc","esc"} for x in keys)
     return ready and back
 
@@ -255,20 +256,24 @@ class LobbyOCR:
         self.model_folder=Path(model_folder);self.pool=pool
         # English headings remain readable even when nicknames use another script.
         self.reader=Ocr(model_folder,"en",pool).engine
-        self.cyrillic_reader=None;self.model_worker=None
+        self.cyrillic_reader=None;self.model_retry_at=0.
         self.language=language;self.name_cache={};self.label_pass=0;self.control_cache={};self.control_visual={};self.refine_index=0
 
     def alternate_reader(self):
         from dbd_tracker.map_overlay import Ocr
-        from dbd_tracker.nickname_ocr import ensure_cyrillic_model
+        from dbd_tracker.nickname_ocr import request_cyrillic_model
         if self.cyrillic_reader is not None:return self.cyrillic_reader
         model=self.model_folder/"cyrillic.onnx"
         if model.is_file():
-            try:self.cyrillic_reader=Ocr(self.model_folder,"ru",self.pool).engine
-            except Exception:pass
-        elif self.model_worker is None:
-            self.model_worker=threading.Thread(target=ensure_cyrillic_model,args=(self.model_folder,),daemon=True)
-            self.model_worker.start()
+            if time.monotonic()<self.model_retry_at:return None
+            try:
+                self.cyrillic_reader=Ocr(self.model_folder,"ru",self.pool).engine
+                self.name_cache.clear();self.control_cache.clear();self.control_visual.clear()
+            except Exception:
+                self.model_retry_at=time.monotonic()+60
+                logging.getLogger("dbd_tracker.runtime").exception("Cyrillic nickname OCR initialization failed")
+        else:
+            request_cyrillic_model(self.model_folder)
         return self.cyrillic_reader
 
     def refine(self,image,lines,catalog,my_nick):
@@ -336,6 +341,8 @@ class LobbyOCR:
         import numpy as np
         w,h=image.size
         crop=image.crop(tuple(round(v*s) for v,s in zip(zone,(w,h,w,h))))
+        # Activate a newly available Russian model before consulting caches.
+        alternate=self.alternate_reader() if getattr(self,"language","en")=="ru" else None
         # Buttons barely move; exact-pixel reuse avoids repeated inference.
         import hashlib
         cache=getattr(self,"control_cache",None)
@@ -351,9 +358,8 @@ class LobbyOCR:
         result,_=self.reader(arr,use_det=False,use_cls=False)
         text=str(result[0][0]) if result and float(result[0][1])>=.65 else ""
         if getattr(self,"language","en")=="ru" and key(text) not in {"ready","back","backesc","play","cancel","unready"}:
-            reader=self.alternate_reader()
-            if reader is not None:
-                alt,_=reader(arr,use_det=False,use_cls=False)
+            if alternate is not None:
+                alt,_=alternate(arr,use_det=False,use_cls=False)
                 if alt and float(alt[0][1])>=.65:text=str(alt[0][0])
         if len(cache)>=48:cache.clear()
         if text:cache[token]=text;visual[zone]=(crop,text)
@@ -898,19 +904,19 @@ class StreamerController:
                     if verified and active():self.messages.put(("preview",generation,at,verified,fresh))
             self.ocr.preview=preview
             self.ocr.on_controls=lambda:self.messages.put(("lobby_controls",generation,captured_at)) if active() else None
-            with (self.ocr_pool.guard(lambda:active() and fresh(captured_at,20),priority=Priority.NORMAL,key="lobby") if self.ocr_pool is not None else nullcontext()):
+            with (self.ocr_pool.guard(lambda:active() and frame_is_fresh(captured_at,20),priority=Priority.NORMAL,key="lobby") if self.ocr_pool is not None else nullcontext()):
                 lobby,players=self.ocr.scan(image,self.catalog,self.my_nick(),audit)
             if not getattr(self.ocr,"partial_scan",False):self.last_full_ocr=time.monotonic()
             original_at=captured_at
             vacancy_image=image
             if lobby and audit and time.monotonic()-captured_at>=2 and active():
-                fresh,fresh_at=fresh_frame()
+                refreshed_image,fresh_at=fresh_frame()
                 # Never run extra OCR to validate an already aging result.
-                verified=verified_rows(audit,fresh)
+                verified=verified_rows(audit,refreshed_image)
                 if verified:
                     audit=verified
                     players=[p for p in players if any(o.nickname==p.nickname for o in audit)]
-                    captured_at=fresh_at;vacancy_image=fresh
+                    captured_at=fresh_at;vacancy_image=refreshed_image
                 else:
                     # This is an expired observation, not a new roster.
                     if active():self.messages.put(("stale",generation,original_at))
@@ -919,7 +925,11 @@ class StreamerController:
             if active():self.messages.put(("scan",generation,lobby,players,audit,self.ocr.gate_reason,captured_at,original_at,missing,vacancy_image))
         except CaptureCancelled:return
         except FrameUnavailable:self.messages.put(("frame_wait",generation))
-        except Exception:self.messages.put(("scan_error",generation))
+        except Exception as exc:
+            # A failed model/reader must not poison subsequent lobby scans.
+            self.ocr=None;self.ocr_language=None
+            logging.getLogger("dbd_tracker.runtime").exception("Lobby OCR failed (%s)",type(exc).__name__)
+            self.messages.put(("scan_error",generation))
         finally:
             if self.closed:self.ocr=None;self.ocr_language=None
 
@@ -1252,6 +1262,7 @@ class StreamerController:
                         self.journal.overlay_count=0;self.notify()
             elif self.window:self.window.hide()
         except Exception:
+            logging.getLogger("dbd_tracker.runtime").exception("Lobby controller tick failed")
             self.status="ocr_error";self.notify()
         finally:
             self.start()

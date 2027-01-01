@@ -143,6 +143,30 @@ class ManagerTests(unittest.TestCase):
 
 
 class FastPhaseTests(unittest.TestCase):
+    def test_phase_uses_english_until_optional_russian_model_is_available(self):
+        from dbd_tracker.game_phase import PhaseController, Evidence
+        from PIL import Image
+        game=SimpleNamespace(bbox=(0,0,1920,1080))
+        image=Image.new("RGB",(48,24))
+        broker=Mock()
+        broker.capture.return_value=(image,True,10.)
+        reader=Mock()
+        reader.read.return_value=[("READY",.99)]
+        def probe(rect,capture,read,*args,**kwargs):
+            self.assertEqual(read(image),[("READY",.99)])
+            return Evidence("lobby")
+        with TemporaryDirectory() as d:
+            c=PhaseController(Mock(),Path(d),lambda:game,lambda:False,lambda:True,lambda:[],lambda:"ru",broker)
+            with patch("dbd_tracker.nickname_ocr.request_cyrillic_model") as request,                  patch("dbd_tracker.game_phase.Ocr",return_value=reader) as factory,                  patch("dbd_tracker.game_phase.probe",side_effect=probe):
+                c.scan(c.generation,game,[],"ru",False)
+                self.assertEqual(c.results.get_nowait()[2].phase,"lobby")
+                self.assertEqual(factory.call_args.args[1],"en")
+                request.assert_called_once_with(Path(d))
+                (Path(d)/"cyrillic.onnx").touch()
+                c.scan(c.generation,game,[],"ru",False)
+                self.assertEqual(c.results.get_nowait()[2].phase,"lobby")
+                self.assertEqual(factory.call_args.args[1],"ru")
+
     def test_confirmed_hud_does_not_wait_for_map_or_control_ocr(self):
         from dbd_tracker.game_phase import PhaseController, Evidence
         from PIL import Image
