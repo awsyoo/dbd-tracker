@@ -2,6 +2,13 @@
 
 Recent releases and future changes. The complete historical record is available in the [Russian changelog](CHANGELOG.md). New releases require matching version sections in both files.
 
+## 0.17.10
+
+- Fix killer lobby detection when the role caption is absent (custom games and countdowns), using independent floating-label evidence. Survivor lobbies still require reliable self-identity confirmation.
+- Recover missed nickname lines under known character headers, retain a successful OCR search region, and normalize whitespace in known anonymous aliases. Anonymous players get neutral badges without Twitch requests.
+- Independent visual tracking of both text lines updates badge positions up to five times per second without OCR. Late results cannot rewind a more recent position; changed identities require new confirmation.
+- Add label-tracking performance statistics and regression tests. Verified on local custom-lobby footage; native rendering and public matchmaking still require live-game validation.
+
 ## 0.17.9
 
 - Split visual phase detection from control OCR and provide an independent phase OCR admission lane. Fast HUD observations no longer wait for map or scoreboard OCR.

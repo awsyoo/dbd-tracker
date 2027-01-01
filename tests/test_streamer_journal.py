@@ -594,6 +594,23 @@ class LobbyExitTests(unittest.TestCase):
         self.assertEqual(message[0],"scan")
         self.assertEqual(message[4],rows)
 
+    def test_visual_motion_updates_badge_without_new_lookup_and_old_ocr_does_not_rewind(self):
+        from dataclasses import replace
+        from PIL import Image
+        c=self.controller
+        im=Image.new("RGB",(1920,1080))
+        old=self.observation
+        new=replace(old,box=(.305,.40,.355,.42))
+        c.visual_reference=(100.,im,(old,))
+        c.messages.put(("visual",c.generation,101.,100.,"lobby",[new]))
+        with patch("dbd_tracker.lobby_streamers.threading.Thread"):
+            self.tick(101.)
+            self.assertEqual(c.positions["player"].box,new.box)
+            self.assertEqual(c.journal.request_count,0)
+            self.scan(100.9,True,"lobby")
+            self.tick(101.1)
+        self.assertEqual(c.positions["player"].box,new.box)
+
     def test_independent_visual_exit_invalidates_pending_ocr(self):
         c=self.controller
         c.visual_reference=(100.,None,(self.observation,))

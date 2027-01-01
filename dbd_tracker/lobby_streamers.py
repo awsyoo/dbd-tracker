@@ -4,7 +4,7 @@ from dbd_tracker.recognition.validation import fresh as frame_is_fresh
 from dbd_tracker.capture_broker import CaptureCancelled
 from dbd_tracker.window_capture import FrameUnavailable
 from contextlib import nullcontext
-from dataclasses import dataclass, asdict
+from dataclasses import dataclass, asdict, replace
 from pathlib import Path
 from difflib import SequenceMatcher
 from functools import lru_cache
@@ -31,12 +31,14 @@ def key(text):
 class Characters:
     def __init__(self, catalog):
         self.names = {}
+        self.alias_labels = {}
         self.killers = set()
         for base, data in catalog.items():
             if data["role"] == "survivor":
                 for name in (base, data.get("en", base), data.get("ru", ""), *data.get("aliases", [])):
                     if name:
                         self.names[key(name)] = base
+                        self.alias_labels[key(name)] = name.title() if name.isupper() else name
             elif data["role"]=="killer":
                 self.killers.update(key(name) for name in (base,data.get("en",base),data.get("ru",""),*data.get("aliases",[])) if name)
 
@@ -61,6 +63,14 @@ class Characters:
         name = re.sub(r"(?:[\s_#-]+[0-9oOlI]{1,3}|\d{1,3})$", "", nickname.strip())
         return self.match(name) is not None or bool(re.fullmatch(r"(?:anonymous|аноним)(?:[\s_#-]*\d+)?", nickname, re.I))
 
+    def anonymous_label(self,nickname):
+        """Keep exact anonymous aliases stable across OCR whitespace changes."""
+        match=re.fullmatch(r"(.+?)(_\d{1,3})",nickname.strip())
+        if not match:return nickname
+        label=self.alias_labels.get(key(match[1]))
+        return label+match[2] if label else nickname
+
+
 
 @dataclass(frozen=True)
 class Line:
@@ -82,7 +92,8 @@ class Player:
 
 def pair_labels(lines, catalog, my_nick="", audit=None, survivor=False):
     """Recognize known character headers and the smaller line immediately below."""
-    headers = [(line, catalog.match(line.text)) for line in lines if line.confidence >= .72]
+    headers = [(line, catalog.match(line.text)) for line in lines
+               if line.confidence>=.72 and not re.search(r"[_#-]\s*[0-9oOlI]{1,3}$",line.text.strip())]
     headers = [(line, char) for line, char in headers if char]
     found = []
     observations=[]
@@ -109,7 +120,8 @@ def pair_labels(lines, catalog, my_nick="", audit=None, survivor=False):
         nick = choices[0][1]
         name = nick.text.strip()
         if name.casefold() == my_nick.strip().casefold():state="self"
-        elif catalog.anonymous(name, char):state="anonymous"
+        elif catalog.anonymous(name, char):
+            state="anonymous";name=catalog.anonymous_label(name)
         elif not candidates(name):state="unsupported"
         else:state="candidate"
         observations.append(Observation(name,char,state,min(head.confidence,nick.confidence),nick.box,head.box))
@@ -133,10 +145,12 @@ def with_unreadable_labels(lines,observations,catalog,survivor=False):
     """Draw a neutral placeholder at a recognized header even before nickname OCR."""
     result=list(observations)
     for head in lines:
-        char=catalog.match(head.text) if head.confidence>=.88 else None
+        char=catalog.match(head.text) if head.confidence>=.88 and not re.search(r"[_#-]\s*[0-9oOlI]{1,3}$",head.text.strip()) else None
         h=head.box[3]-head.box[1]
         if not char or not .005<=h<=.034 or not .12<=head.center<=(.92 if survivor else .82):continue
-        if any(abs(head.center-(o.box[0]+o.box[2])/2)<.035 and -.005<=o.box[1]-head.box[3]<=.035 for o in result):continue
+        if any(abs(head.center-(o.box[0]+o.box[2])/2)<.035 and
+               (-.005<=o.box[1]-head.box[3]<=.035 or abs(o.box[1]-head.box[1])<.004)
+               for o in result):continue
         width=max(.025,(head.box[2]-head.box[0])*.70)
         box=(max(0,head.center-width/2),head.box[3]+h*.12,min(1,head.center+width/2),head.box[3]+h*1.0)
         name=f"@unreadable:{key(char)}:{round(head.center*25)}"
@@ -226,11 +240,12 @@ def label_blank(image,box):
 
 CONTROL_BOXES=((.75,.90,.89,.95),(.045,.928,.115,.965))
 
-def lobby_visual_evidence(previous,current,rows):
+def lobby_visual_evidence(previous,current,rows,tracked=None):
     """Compare only player text and controls, not animated lobby scenery."""
     boxes=[o.box for o in rows if o.box and o.state!="unreadable"]
     if not boxes or previous.size!=current.size:return "unknown"
-    labels=sum(label_unchanged(previous,current,box) for box in boxes)
+    labels=len(tracked) if tracked is not None else len(track_rows(previous,current,rows))
+    if not labels:labels=sum(label_unchanged(previous,current,box) for box in boxes)
     ready,back=(label_unchanged(previous,current,box) for box in CONTROL_BOXES)
     if labels and ready:return "lobby"
     if labels or ready:return "unknown"
@@ -240,10 +255,73 @@ def lobby_visual_evidence(previous,current,rows):
         return "departed"
     return "unknown"
 
+def track_slot(previous,current,observation,*,strict=False):
+    """Relocate two matching text lines; never infer identity from body motion.
+
+    Search is bounded around the last OCR location, with a shared displacement
+    for header and nickname. Both matching glyph patterns are mandatory.
+    """
+    if previous.size!=current.size or not observation.box or not observation.header_box:
+        return None
+    if observation.state in ("unreadable","ambiguous_ocr"):return None
+    import cv2
+    import numpy as np
+    w,h=previous.size
+    dx=max(3,round(w*.012));dy=max(3,round(h*.018))
+    def pattern(im,rect):
+        rgb=np.asarray(im.crop(rect).convert("RGB"),dtype=np.float32)
+        gray=cv2.cvtColor(rgb,cv2.COLOR_RGB2GRAY)
+        blur=cv2.GaussianBlur(gray,(0,0),1.2)
+        out=np.maximum(gray-blur-6,0)
+        out[(rgb.min(axis=2)<60)|(rgb.max(axis=2)-rgb.min(axis=2)>85)]=0
+        return out
+    def scores(box):
+        l,t,r,b=(round(v*n) for v,n in zip(box,(w,h,w,h)))
+        l-=3;t-=3;r+=3;b+=3
+        if r-l<8 or b-t<6 or l-dx<0 or t-dy<0 or r+dx>w or b+dy>h:return None
+        template=pattern(previous,(l,t,r,b))
+        if np.linalg.norm(template)<100:return None
+        search=pattern(current,(l-dx,t-dy,r+dx,b+dy))
+        # Slight subpixel movement changes antialiasing, particularly on
+        # small gray usernames. Smooth the strokes before integer alignment.
+        smooth=lambda a:cv2.GaussianBlur(a,(0,0),.85)
+        return cv2.matchTemplate(smooth(search),smooth(template),cv2.TM_CCORR_NORMED),template,search
+    nick=scores(observation.box);header=scores(observation.header_box)
+    if nick is None or header is None:return None
+    combined=np.minimum(nick[0],header[0])
+    _,score,_,(x,y)=cv2.minMaxLoc(combined)
+    if score<.88:return None
+    # Similar-looking text elsewhere is not proof. Reject a competing peak.
+    competing=combined.copy()
+    competing[max(0,y-3):y+4,max(0,x-3):x+4]=0
+    if float(competing.max())>=score-.035:return None
+    if strict and observation.state=="candidate":
+        # A visually similar username (even just one different glyph) is
+        # not sufficient to re-use network identity or validate late OCR.
+        # Require strong unsmoothed agreement throughout the nickname.
+        if score<.94:return None
+        template,search=nick[1:]
+        target=search[y:y+template.shape[0],x:x+template.shape[1]]
+        def similarity(a,b):
+            norm=float(np.linalg.norm(a)*np.linalg.norm(b))
+            return float(np.sum(a*b))/norm if norm>100 else 0.
+        if similarity(template,target)<.90:return None
+        step=max(7,round(template.shape[0]*.55))
+        for left in range(0,template.shape[1],step):
+            a=template[:,left:left+step];b=target[:,left:left+step]
+            if np.linalg.norm(a)>60 and similarity(a,b)<.78:return None
+    u=(x-dx)/w;v=(y-dy)/h
+    def moved(box):return (box[0]+u,box[1]+v,box[2]+u,box[3]+v)
+    return replace(observation,box=moved(observation.box),header_box=moved(observation.header_box))
+
+
+def track_rows(previous,current,rows,*,strict=False):
+    return [moved for row in rows if (moved:=track_slot(previous,current,row,strict=strict)) is not None]
+
+
 def slot_text_unchanged(previous,current,observation):
     return label_unchanged(previous,current,observation.box,threshold=.95) and (
         not observation.header_box or label_unchanged(previous,current,observation.header_box,threshold=.95))
-
 
 def lobby_labels_unchanged(previous,current,audit):
     return bool(audit) and all(slot_text_unchanged(previous,current,o) for o in audit) and all(
@@ -372,7 +450,8 @@ class LobbyOCR:
         if previous.size!=image.size or len(rows)!=4 or any(not o.header_box or o.state in {"unreadable","ambiguous_ocr"} for o in rows):return None
         rows=sorted(rows,key=lambda o:(o.box[0]+o.box[2])/2)
         centres=[(o.box[0]+o.box[2])/2 for o in rows]
-        changed=[i for i,o in enumerate(rows) if not slot_text_unchanged(previous,image,o)]
+        relocated=[track_slot(previous,image,o,strict=True) for o in rows]
+        changed=[i for i,o in enumerate(rows) if relocated[i] is None and not (not o.header_box and slot_text_unchanged(previous,image,o))]
         if len(changed)>2:return None
         zones={}
         for i in changed:
@@ -382,7 +461,7 @@ class LobbyOCR:
             zone=(max(left,min(l,hl)-.025),max(0,min(t,ht)-.015),min(right,max(r,hr)+.025),min(1,max(b,hb)+.015))
             if not 0<zone[2]-zone[0]<=.21 or not 0<zone[3]-zone[1]<=.13:return None
             zones[i]=zone
-        result=[o for i,o in enumerate(rows) if i not in changed]
+        result=[relocated[i] or o for i,o in enumerate(rows) if i not in changed]
         preview=getattr(self,"preview",lambda rows:None)
         if result:preview(list(result))
         for i in changed:
@@ -403,13 +482,64 @@ class LobbyOCR:
         self.partial_scan=True
         return result
 
+    def _recover_lower_line(self,image,lines,catalog,my_nick,zone,survivor=False):
+        """Read one missed nickname crop below an identified character."""
+        if image is None:return lines
+        rows=[];pair_labels(lines,catalog,my_nick,rows,survivor=survivor)
+        if len(rows)>=4:return lines
+        missing=with_unreadable_labels(lines,rows,catalog,survivor)
+        missing=[o for o in missing if o.state=="unreadable"]
+        if not missing:return lines
+        # Rotate across unreadable slots on successive passes.
+        i=getattr(self,"missing_pass",0);self.missing_pass=i+1
+        o=missing[i%len(missing)]
+        l,t,r,b=o.header_box;mid=(l+r)/2;h=b-t
+        region=(max(zone[0],mid-.075),max(zone[1],b-.003),
+                min(zone[2],mid+.075),min(zone[3],b+max(.027,h*2.3)))
+        if region[0]>=region[2] or region[1]>=region[3]:return lines
+        extra=self.read_zone(image,region,mask="local",scale=2.5)
+        return [*lines,*(line for line in extra if not any(abs(line.center-old.center)<.008 and abs(line.box[1]-old.box[1])<.006 for old in lines))]
+
+    def _killer_labels(self,image,catalog,my_nick,audit,*,require_identity=False):
+        self.gate_reason="lobby"
+        partial=self._scan_known_slots(image,catalog,my_nick)
+        if partial is not None and (not require_identity or len(partial)>=2 and not any(o.state=="self" for o in partial)):
+            if audit is not None:audit.extend(partial)
+            return True,[Player(o.character,o.nickname,o.box) for o in partial if o.state=="candidate"]
+        compact=(.29,.34,.56,.55)
+        mode=getattr(self,"label_pass",0)%4
+        zone=(.14,.20,.80,.75) if mode==3 else (.24,.28,.65,.67) if mode==2 else compact
+        self.label_pass=getattr(self,"label_pass",0)+1
+        lines=self.read_zone(image,zone,mask="local" if mode in (0,3) else True,scale=2.2)
+        lines=[line for line in lines if zone[0]<=line.box[0]<=line.box[2]<=zone[2] and zone[1]<=line.box[1]<=line.box[3]<=zone[3]]
+        observed=[];pair_labels(lines,catalog,my_nick,observed)
+        # A red emblem alone cannot prove role: require two independent
+        # distant paired labels, without our own name, before using them.
+        recovered=False
+        if require_identity and sum(o.confidence>=.80 for o in observed)<2 and not any(o.state=="self" for o in observed):
+            lines=self._recover_lower_line(image,lines,catalog,my_nick,zone)
+            observed=[];pair_labels(lines,catalog,my_nick,observed);recovered=True
+        if require_identity and (sum(o.confidence>=.80 for o in observed)<2 or any(o.state=="self" for o in observed)):
+            self.gate_reason="survivor_identity"
+            return False,[]
+        getattr(self,"preview",lambda rows:None)(with_unreadable_labels(lines,observed,catalog))
+        if not recovered:lines=self._recover_lower_line(image,lines,catalog,my_nick,zone)
+        rows=[]
+        players=pair_labels(self.refine(image,lines,catalog,my_nick),catalog,my_nick,rows)
+        if audit is not None:audit.extend(with_unreadable_labels(lines,rows,catalog))
+        # Retain a successful compact detection profile instead of forcing
+        # a wide, lower-resolution pass after already reading every label.
+        if len(rows)==4 and all(o.state not in ("unreadable","ambiguous_ocr") for o in rows):
+            self.label_pass=0
+        return True,players
+
     def scan(self, image, catalog, my_nick, audit=None):
         self.partial_scan=False
         self.gate_reason="killer_emblem"
         ready=self.read_control(image,(.75,.90,.89,.95))
         if key(ready) in {"play","играть","поискигры","searchingformatch"}:
             self.label_pass=0;self.gate_reason="main_menu";return False,[]
-        killer=killer_button(image)
+        red_emblem=killer_button(image);killer=red_emblem
         if getattr(self,"known_survivor",False):
             killer=False
         elif not killer or my_nick:
@@ -437,6 +567,13 @@ class LobbyOCR:
                 self.gate_reason="lobby_controls"
                 return False,[]
         if strict_ready:getattr(self,"on_controls",lambda:None)()
+        distant_attempted=False
+        if not killer and red_emblem and image is not None and not getattr(self,"known_survivor",False):
+            # Custom killer lobbies may not show the killer caption under
+            # Ready. Prove the distinct floating campsite geometry first.
+            distant_attempted=True
+            proved,players=self._killer_labels(image,catalog,my_nick,audit,require_identity=True)
+            if proved:return True,players
         if not killer:
             # Survivor names are above the characters, not in the killer's
             # distant campsite. Require our own visible name before sending
@@ -466,6 +603,11 @@ class LobbyOCR:
                 if audit is not None:audit.extend(with_unreadable_labels(lines,observed,catalog,True))
                 self.gate_reason="lobby"
                 return True,players
+            if not distant_attempted and not getattr(self,"known_survivor",False):
+                # Gray countdown/custom controls also lose their role
+                # caption. The distant labels can still prove killer role.
+                proved,players=self._killer_labels(image,catalog,my_nick,audit,require_identity=True)
+                if proved:return True,players
             if observed:
                 # The lobby is confirmed but our identity may still be
                 # unreadable. Show position-only placeholders, never query
@@ -476,47 +618,10 @@ class LobbyOCR:
                     getattr(self,"preview",lambda rows:None)(with_unreadable_labels(lines,tentative,catalog,True))
                 self.gate_reason="survivor_identity"
                 return False,[]
-            # Role text may disappear during countdown. After proving Ready
-            # and Back, look for the distinct distant killer-lobby labels.
-            # Do not turn an unreadable survivor identity into a lookup.
-            zone=(.29,.34,.56,.55)
-            lines=self.read_zone(image,zone,mask=True,scale=1.7)
-            lines=[line for line in lines if zone[1]<=line.box[1]<=line.box[3]<=zone[3]]
-            observed=[]
-            players=pair_labels(lines,catalog,my_nick,observed)
-            if len(observed)<2 or any(o.state=="self" for o in observed):
-                self.gate_reason="survivor_identity"
-                return False,[]
-            self.gate_reason="lobby"
-            getattr(self,"preview",lambda rows:None)(with_unreadable_labels(lines,observed,catalog))
-            refined=self.refine(image,lines,catalog,my_nick);rows=[]
-            players=pair_labels(refined,catalog,my_nick,rows)
-            if audit is not None:audit.extend(with_unreadable_labels(refined,rows,catalog))
-            return True,players
-        self.gate_reason="lobby"
-        partial=self._scan_known_slots(image,catalog,my_nick)
-        if partial is not None:
-            if audit is not None:audit.extend(partial)
-            return True,[Player(o.character,o.nickname,o.box) for o in partial if o.state=="candidate"]
-        zone=(.24,.28,.65,.67)
-        # Most killer-lobby labels are concentrated around the campsite.
-        # Alternate the wider fallback instead of doing two large OCR jobs
-        # on every frame.
-        compact=(.29,.34,.56,.55)
-        current_pass=getattr(self,"label_pass",0)
-        # One detector per frame; rotate the wider and contrast fallback
-        # instead of stacking two large passes on one already aging frame.
-        mode=current_pass%4
-        fast_zone=(.14,.20,.80,.75) if mode==3 else zone if mode==2 else compact
-        self.label_pass=current_pass+1
-        lines=self.read_zone(image,fast_zone,mask="local" if mode==3 else True,scale=1.7)
-        observed=[]
-        pair_labels(lines,catalog,my_nick,observed)
-        getattr(self,"preview",lambda rows:None)(with_unreadable_labels(lines,observed,catalog))
-        refined=self.refine(image,lines,catalog,my_nick);rows=[]
-        players=pair_labels(refined,catalog,my_nick,rows)
-        if audit is not None:audit.extend(with_unreadable_labels(refined,rows,catalog))
-        return True,players
+            self.gate_reason="survivor_identity"
+            return False,[]
+        return self._killer_labels(image,catalog,my_nick,audit)
+
 
 
 class LobbyRoster:
@@ -835,6 +940,7 @@ class StreamerController:
         if self.scan_worker is None or not self.scan_worker.is_alive():self.ocr=None;self.ocr_language=None
         self.listeners.clear()
 
+    @measured_scan("streamers_visual","capture_broker")
     def _watch_visual(self,generation,game,reference):
         """Cheap foreground-only exit check, independent of queued OCR."""
         try:
@@ -846,8 +952,9 @@ class StreamerController:
             if not valid():return
             self.latest_visual=(generation,game,at,image)
             ref_at,ref_image,rows=reference
-            evidence=lobby_visual_evidence(ref_image,image,rows)
-            if valid():self.messages.put(("visual",generation,at,ref_at,evidence))
+            tracked=track_rows(ref_image,image,rows)
+            evidence=lobby_visual_evidence(ref_image,image,rows,tracked)
+            if valid():self.messages.put(("visual",generation,at,ref_at,evidence,tracked))
         except (CaptureCancelled,OSError,RuntimeError):return
 
     @measured_scan("streamers","capture_broker")
@@ -879,8 +986,10 @@ class StreamerController:
             reuse=(reference and self.lobby and time.monotonic()-self.last_full_ocr<3
                     and len(reference[2])==4 and all(o.state not in {"unreadable","ambiguous_ocr"} for o in reference[2])
                     and all(o.state!="candidate" or o.confidence>=.95 or o.nickname in self.members.visits for o in reference[2]))
-            if reuse and lobby_labels_unchanged(reference[1],image,reference[2]):
-                audit=list(reference[2])
+            moved=track_rows(reference[1],image,reference[2],strict=True) if reuse else []
+            if reuse and (len(moved)==4 and all(label_unchanged(reference[1],image,b) for b in CONTROL_BOXES)
+                    or all(not o.header_box for o in reference[2]) and lobby_labels_unchanged(reference[1],image,reference[2])):
+                audit=moved if len(moved)==4 else list(reference[2])
                 players=[Player(o.character,o.nickname,o.box) for o in audit if o.state=="candidate"]
                 if active():self.messages.put(("scan",generation,True,players,audit,"lobby",captured_at,captured_at,set(),image))
                 return
@@ -896,7 +1005,11 @@ class StreamerController:
                 self.messages.put(("captured",generation,fresh_at))
                 return fresh,fresh_at
             def verified_rows(rows,fresh):
-                verified=[o for o in rows if slot_text_unchanged(image,fresh,o)]
+                verified=[]
+                for o in rows:
+                    moved=track_slot(image,fresh,o,strict=True)
+                    if moved is not None:verified.append(moved)
+                    elif not o.header_box and slot_text_unchanged(image,fresh,o):verified.append(o)
                 if (verified and any(label_unchanged(image,fresh,box) for box in CONTROL_BOXES)
                         and (not any(o.state=="self" for o in rows) or any(o.state=="self" for o in verified))):
                     return verified
@@ -1044,7 +1157,7 @@ class StreamerController:
                     self.journal.capture_count+=1
                     self.journal.attempted_at=time.time()
                 elif kind=="visual":
-                    _,at,ref_at,evidence=args
+                    _,at,ref_at,evidence,*tracking=args
                     self.journal.capture_count+=1
                     self.journal.attempted_at=time.time()
                     if not self.visual_reference or self.visual_reference[0]!=ref_at or not 0<=now-at<1.5 or at<=self.visual_last_at:continue
@@ -1056,7 +1169,13 @@ class StreamerController:
                     else:
                         # Continue to authorize lookups for visually confirmed
                         # labels while a slow OCR job is still running.
-                        if evidence=="lobby" and self.last_lobby_frame is not None:self.last_lobby_frame=max(self.last_lobby_frame,at)
+                        if evidence=="lobby" and self.last_lobby_frame is not None:
+                            self.last_lobby_frame=max(self.last_lobby_frame,at)
+                            if tracking:
+                                # Only update position of already confirmed
+                                # roster identities. No new lookups from motion.
+                                self.positions={o.nickname:Player(o.character,o.nickname,o.box)
+                                                for o in tracking[0] if o.nickname in self.roster.rows}
                         continue
                 elif kind=="stale":
                     _,at=args
@@ -1091,8 +1210,9 @@ class StreamerController:
                         try:self.members.meetings.update(self.encounter_counts(count_names))
                         except Exception:pass
                     self.members.apply(self.journal)
-                    self.positions={o.nickname:Player(o.character,o.nickname,o.box) for o in audit if o.box}
-                    if frames and at>=self.visual_last_at:
+                    self.positions={o.nickname:(self.positions[o.nickname] if at<self.visual_last_at and o.nickname in self.positions
+                                                       else Player(o.character,o.nickname,o.box)) for o in audit if o.box}
+                    if frames and (not self.visual_reference or at>self.visual_reference[0]) and (not self.visual_misses or at>=self.visual_last_at):
                         self.visual_reference=(at,frames[0],tuple(rows));self.visual_misses=0
                     self.status="lobby"
                 elif kind=="scan":
@@ -1123,7 +1243,7 @@ class StreamerController:
                     if lobby:
                         self.lobby=True
                         self.last_lobby_frame=max(captured_at,self.last_lobby_frame or captured_at)
-                        if len(original)>2 and audit and captured_at>=self.visual_last_at:
+                        if len(original)>2 and audit and (not self.visual_reference or captured_at>self.visual_reference[0]) and (not self.visual_misses or captured_at>=self.visual_last_at):
                             self.visual_reference=(captured_at,original[2],tuple(audit));self.visual_misses=0
                         self.presence.update(True,players,{o.nickname for o in audit if o.state=="candidate" and o.confidence>=.95})
                         before=set(self.roster.rows)
@@ -1140,7 +1260,8 @@ class StreamerController:
                             try:self.members.meetings.update(self.encounter_counts(count_names))
                             except Exception:pass
                         self.members.apply(self.journal)
-                        self.positions={o.nickname:Player(o.character,o.nickname,o.box) for o in audit if o.box}
+                        self.positions={o.nickname:(self.positions[o.nickname] if captured_at<self.visual_last_at and o.nickname in self.positions
+                                                           else Player(o.character,o.nickname,o.box)) for o in audit if o.box}
                         # High-confidence labels are checked immediately; other labels need a repeat.
                         if self.status in ("waiting","scanning","phase_wait","main_menu","ocr_error","disabled","frame_wait"):self.status="lobby"
                     else:
@@ -1219,7 +1340,7 @@ class StreamerController:
                     self.status="background_paused";self.journal.reason="background_paused";self.notify()
                 elif foreground and self.status=="background_paused":
                     self.status="lobby" if self.lobby else "scanning";self.journal.reason=self.status;self.last_scan=-1e9;self.notify()
-                if foreground and self.lobby and self.visual_reference and now-self.last_visual>=.45 and (self.visual_worker is None or not self.visual_worker.is_alive()):
+                if foreground and self.lobby and self.visual_reference and now-self.last_visual>=.20 and (self.visual_worker is None or not self.visual_worker.is_alive()):
                     self.last_visual=now
                     self.visual_worker=threading.Thread(target=self._watch_visual,args=(self.generation,game,self.visual_reference),daemon=True)
                     self.visual_worker.start()

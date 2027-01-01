@@ -35,7 +35,7 @@ def open_performance(parent,monitor,fetch_rates,timeline,language):
     ttk.Label(shell,textvariable=note,style="Muted.TLabel",wraplength=950,justify="left").pack(anchor="w")
     ttk.Label(shell,text=L("ЦП: доля всей вычислительной мощности ПК. Обработка включает ожидание и захват; частота кадров игры не измеряется. Страница не запускает захват экрана.","CPU is the app's share of all logical CPUs. Scan time includes waiting and capture; game FPS is not measured. This page never starts a screen capture."),style="Muted.TLabel",wraplength=950).pack(anchor="w",pady=8)
     sampler=ProcessSampler()
-    names=dict(zip(MODULES,(L("Этап игры","Game phase"),L("Карты","Maps"),L("Таймеры","Timers"),L("Стримеры","Streamers"),L("Хронология","Timeline"),L("Итоги F9","Scoreboard F9"),L("Поиск итогового экрана","Scoreboard watcher"),L("Поиск баннера карты","Map banner watcher"),L("Визуальный этап игры","Visual game phase"))))
+    names=dict(zip(MODULES,(L("Этап игры","Game phase"),L("Карты","Maps"),L("Таймеры","Timers"),L("Стримеры","Streamers"),L("Хронология","Timeline"),L("Итоги F9","Scoreboard F9"),L("Поиск итогового экрана","Scoreboard watcher"),L("Поиск баннера карты","Map banner watcher"),L("Визуальный этап игры","Visual game phase"),L("Отслеживание подписей","Lobby label tracking"))))
     def fmt(v):return "—" if v is None else f"{v:.1f}"
     def refresh():
         process=sampler.sample();rows=monitor.snapshot();rates=fetch_rates();p=timeline.live_status().get("performance",{})
