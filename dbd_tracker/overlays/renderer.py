@@ -28,6 +28,9 @@ class Renderer:
     def render(self, frame):
         if self.shown and self.key == frame.key:
             if not (getattr(self.window, "last_error", False) is True and self.clock() >= self.retry_at):
+                # A deferred native presenter reports only acknowledged windows.
+                count=getattr(self.window, "presented_count", None)
+                if type(count) is int:self.metrics.active=count
                 return self.metrics.active
         started = self.clock()
         if self.window is None:

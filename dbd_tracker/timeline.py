@@ -767,6 +767,11 @@ class TimelineStore:
             db.execute("INSERT INTO timeline_feedback(session_id,event_id,timestamp_ms,verdict,note) VALUES(?,?,?,?,?)",
                        (session_id,event_id,max(0,int(timestamp_ms)),verdict,note.strip()[:2000]))
 
+    def session_id_for_match(self,match_id):
+        with self.read() as db:
+            row=db.execute("SELECT id FROM timeline_sessions WHERE match_id=?",(match_id,)).fetchone()
+            return row[0] if row else None
+
     def load(self,match_id):
         with self.read() as db:
             row=db.execute("SELECT id,duration_ms,status,partial,participants FROM timeline_sessions WHERE match_id=?",(match_id,)).fetchone()

@@ -260,15 +260,31 @@ class Store:
                     TimelineStore.link(db,sid,mid,rows)
 
     def page_matches(self,role="",query="",page=0,page_size=100):
-        if query.strip():
-            items=self.list_matches(role,query)
-            return len(items),items[page*page_size:(page+1)*page_size]
-        where=" WHERE my_role=?" if role else ""
-        args=(role,) if role else ()
+        """Page at the repository boundary, including alias and nickname searches."""
+        q=text_key(query)
+        conditions=[]
+        args=[]
+        if role:
+            conditions.append("m.my_role=?")
+            args.append(role)
+        def contains(value):
+            return int(q in text_key(str(value)))
         with storage_read(self.path) as db:
-            total=db.execute("SELECT COUNT(*) FROM matches"+where,args).fetchone()[0]
-            rows=db.execute(f"SELECT {MATCH_COLUMNS} FROM matches"+where+
-                " ORDER BY julianday(played_at) DESC,id DESC LIMIT ? OFFSET ?",(*args,page_size,page*page_size)).fetchall()
+            if q:
+                db.create_function("ui_text_has",1,contains,deterministic=True)
+                db.create_function("ui_date_has",1,lambda v:contains(local_datetime(v)),deterministic=True)
+                db.create_function("ui_char_has",1,lambda v:int(any(contains(x) for x in history_search_terms(v or ""))),deterministic=True)
+                db.create_function("ui_map_has",1,lambda v:int(any(contains(map_label(v or "",l)) for l in ("ru","en"))),deterministic=True)
+                db.create_function("ui_date_order",1,safe_date_order,deterministic=True)
+                conditions.append("""(ui_text_has(m.id) OR ui_date_has(m.played_at)
+                    OR ui_char_has(m.my_character) OR ui_map_has(m.map_id)
+                    OR EXISTS(SELECT 1 FROM encounters e WHERE e.match_id=m.id
+                    AND (ui_text_has(e.nickname) OR ui_char_has(e.character))))""")
+            where=" WHERE "+" AND ".join(conditions) if conditions else ""
+            order="ui_date_order(played_at)" if q else "julianday(played_at)"
+            total=db.execute("SELECT COUNT(*) FROM matches m"+where,args).fetchone()[0]
+            rows=db.execute(f"SELECT {MATCH_COLUMNS} FROM matches m"+where+
+                f" ORDER BY {order} DESC,id DESC LIMIT ? OFFSET ?",(*args,page_size,page*page_size)).fetchall()
         return total,[MatchData(*r) for r in rows]
 
     def match_page(self,mid,page_size=100):
