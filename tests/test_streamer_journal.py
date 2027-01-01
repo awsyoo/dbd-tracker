@@ -487,6 +487,7 @@ class LobbyExitTests(unittest.TestCase):
         generation=c.generation
         c.foreground=lambda game:False
         c.settings.background_capture=True
+        c.window_capture=Mock()
         self.scan(101.,True,"lobby")
         self.tick(101.)
         self.assertTrue(c.lobby)

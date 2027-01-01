@@ -58,6 +58,13 @@ class CaptureAdapter:
         selected = self.service.selection()
         return selected.target == game and selected.is_foreground
 
+    def background_ready(self, game):
+        """The supervisor, not the Twitch setting, decides if a background
+        window is currently capturable (e.g. WGC versus foreground-only GDI)."""
+        selected = self.service.selection()
+        return (not self._closed.is_set() and selected.target == game
+                and selected.status == WindowStatus.AVAILABLE and not selected.is_foreground)
+
     def _valid(self, target, valid):
         selected = self.service.selection()
         return (not self._closed.is_set() and selected.status == WindowStatus.AVAILABLE

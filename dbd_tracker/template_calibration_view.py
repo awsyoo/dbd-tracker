@@ -3,7 +3,7 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 from PIL import Image, ImageTk, ImageOps
 
-from dbd_tracker.template_calibration import TEMPLATES, template, bounds, placement, initial_placement, hud_auxiliary_shapes
+from dbd_tracker.template_calibration import TEMPLATES, template, bounds, placement, initial_placement, hud_auxiliary_shapes, lobby_shapes
 
 
 class CalibrationPage(ttk.Frame):
@@ -12,7 +12,8 @@ class CalibrationPage(ttk.Frame):
         self.store=store;self.capture=capture;self.on_changed=on_changed
         self.ru=language=="ru";self.model_folder=model_folder;self.game_language=game_language
         self.image=None;self.photo=None;self.draw_scale=1.;self.offset=(0,0)
-        self.name=next(iter(TEMPLATES));self.transform=None;self.drag=None;self.offsets={};self.individual=tk.BooleanVar(master=self,value=False)
+        self.name=next(iter(TEMPLATES));self.transform=None;self.drag=None;self.offsets={}
+        self.rectangles={};self.selected=None
         self.capture_job=None
         self.label=tk.StringVar(master=self);self.status=tk.StringVar(master=self)
         self.size_text=tk.StringVar(master=self)
@@ -20,8 +21,8 @@ class CalibrationPage(ttk.Frame):
         self.syncing=False
         ttk.Label(self,text=self.t("Калибровка","Calibration"),font=("Segoe UI",18,"bold")).pack(anchor="w")
         ttk.Label(self,text=self.t(
-            "Выберите этап игры, загрузите его снимок и совместите весь шаблон. Без сохранённой калибровки модуль выключен.",
-            "Choose a game stage, load a screenshot and align the whole template. Unsaved modules stay disabled."),
+            "Выберите этап игры и загрузите снимок. В лобби настройте каждый ник отдельно, в остальных шаблонах совместите все области.",
+            "Choose a game stage and load a screenshot. Adjust each lobby name separately; align other templates as a whole."),
             wraplength=760).pack(anchor="w",pady=(2,10))
         top=ttk.Frame(self);top.pack(fill="x")
         self.select=ttk.Combobox(top,textvariable=self.label,state="readonly",width=37)
@@ -30,13 +31,15 @@ class CalibrationPage(ttk.Frame):
         ttk.Button(top,text=self.t("Открыть снимок","Open screenshot"),command=self.load).pack(side="left",padx=4)
         ttk.Button(top,text=self.t("Снимок через 3 с","Capture in 3 s"),command=self.delayed_capture).pack(side="left")
         controls=ttk.Frame(self);controls.pack(fill="x",pady=6)
-        ttk.Label(controls,text=self.t("Масштаб (%)","Scale (%)")).pack(side="left")
-        self.spin=ttk.Spinbox(controls,from_=10,to=500,increment=1,textvariable=self.scale,width=7,command=self.scale_changed)
+        self.scale_controls=ttk.Frame(controls)
+        ttk.Label(self.scale_controls,text=self.t("Масштаб (%)","Scale (%)")).pack(side="left")
+        self.spin=ttk.Spinbox(self.scale_controls,from_=10,to=500,increment=1,textvariable=self.scale,width=7,command=self.scale_changed)
         self.spin.pack(side="left",padx=5)
         self.spin.bind("<Return>",lambda e:self.scale_changed())
         self.spin.bind("<FocusOut>",lambda e:self.scale_changed())
-        self.individual_button=ttk.Checkbutton(controls,text=self.t("По одному нику","Move individual names"),variable=self.individual)
-        self.individual_button.pack(side="left",padx=5)
+        self.lobby_controls=ttk.Label(controls,text=self.t("Ники: перемещение за центр, размер за края","Names: drag inside to move, edges to resize"))
+        self.slot_text=tk.StringVar(master=self)
+        self.slot_label=ttk.Label(controls,textvariable=self.slot_text)
         ttk.Label(controls,textvariable=self.size_text).pack(side="left",padx=8)
         ttk.Button(controls,text=self.t("Сбросить положение","Reset placement"),command=self.reset).pack(side="right")
         self.canvas=tk.Canvas(self,bg="#17191c",highlightthickness=0,width=650,height=350)
@@ -61,12 +64,26 @@ class CalibrationPage(ttk.Frame):
             (f"{p[0]}×{p[1]}" if (p:=self.store.ready_size(name)) else self.t("не настроено","not set"))
             for name,names in TEMPLATES.items()]
         self.select.current(index)
-        self.individual_button.configure(state="normal" if self.name.startswith("lobby-") else "disabled")
-        self.status.set(self.store.error or self.t("Перетащите шаблон мышью. Колесо меняет общий масштаб.",
-                                                "Drag the template. The wheel changes its uniform scale."))
+        self.update_controls()
+        self.status.set(self.store.error or (self.t("Настройте все четыре области независимо. Захватите текст ника полностью.",
+                    "Adjust all four regions independently. Include the entire nickname.") if self.is_lobby()
+                    else self.t("Перетащите шаблон мышью. Колесо меняет общий масштаб.",
+                                "Drag the template. The wheel changes its uniform scale.")))
+
+    def is_lobby(self):return self.name.startswith("lobby-")
+
+    def update_controls(self):
+        self.scale_controls.pack_forget()
+        self.lobby_controls.pack_forget()
+        self.slot_label.pack_forget()
+        if self.is_lobby():
+            self.lobby_controls.pack(side="left")
+            self.slot_label.pack(side="left",padx=5)
+        else:self.scale_controls.pack(side="left")
 
     def select_template(self,event=None):
         self.name=list(TEMPLATES)[self.select.current()]
+        self.refresh()
         self.reset(saved=True)
 
     def set_image(self,image):
@@ -97,11 +114,24 @@ class CalibrationPage(ttk.Frame):
         self.capture_job=self.after(3000,take)
 
     def reset(self,saved=False):
+        self.drag=None;self.selected=None;self.slot_text.set("")
+        self.update_controls()
         if self.image is None:return
         self.offsets=self.store.offsets(self.name,self.image.size) if saved else {}
-        self.individual_button.configure(state="normal" if self.name.startswith("lobby-") else "disabled")
         self.transform=(self.store.transform(self.name,self.image.size) if saved else None) or initial_placement(self.name,self.image.size)
+        if self.is_lobby():
+            self.rectangles=self.store.lobby_rectangles(self.name,self.image.size) if saved else {}
+            if not self.rectangles:
+                # Initial geometry is only a proposal in the editor.
+                s=min(self.image.width/2560,self.image.height/1440)
+                self.rectangles={p.key:p.box(self.image.size) for p in placement(self.name,self.image.size,0,0,s)}
+            self.selected=next(iter(self.rectangles))
+        else:self.rectangles={}
         self.sync_scale();self.redraw()
+
+    def shapes(self):
+        return (lobby_shapes(self.name,self.image.size,self.rectangles) if self.is_lobby()
+                else placement(self.name,self.image.size,*self.transform,self.offsets))
 
     def sync_scale(self):
         self.syncing=True
@@ -109,7 +139,7 @@ class CalibrationPage(ttk.Frame):
         self.syncing=False
 
     def resize_transform(self,new_scale):
-        if not self.transform or not self.image:return
+        if self.is_lobby() or not self.transform or not self.image:return
         x,y,s=self.transform;l,t,r,b=bounds(template(self.name))
         maximum=min(self.image.width/(r-l),self.image.height/(b-t))
         s2=max(.05,min(maximum,new_scale))
@@ -126,7 +156,7 @@ class CalibrationPage(ttk.Frame):
         except (tk.TclError,ValueError):self.sync_scale()
 
     def wheel(self,event):
-        if self.transform:self.resize_transform(self.transform[2]*(1.025 if event.delta>0 else 1/1.025))
+        if self.transform and not self.is_lobby():self.resize_transform(self.transform[2]*(1.025 if event.delta>0 else 1/1.025))
 
     def clamp(self,x,y,s):
         l,t,r,b=bounds(template(self.name))
@@ -134,24 +164,38 @@ class CalibrationPage(ttk.Frame):
 
     def press(self,event):
         if not self.transform:return
-        if self.name.startswith("lobby-") and self.individual.get():
+        if self.is_lobby():
             ox,oy=self.offset;px=(event.x-ox)/self.draw_scale;py=(event.y-oy)/self.draw_scale
-            for shape in placement(self.name,self.image.size,*self.transform,self.offsets):
-                l,t,r,b=shape.bounds
-                if l<=px<=r and t<=py<=b:
-                    self.drag=(event.x,event.y,shape.key,*self.offsets.get(shape.key,(0,0)));return
+            for key,box in self.rectangles.items():
+                l,t,r,b=box
+                hx=min(5/self.draw_scale,(r-l)/4);hy=min(5/self.draw_scale,(b-t)/4)
+                if l-hx<=px<=r+hx and t-hy<=py<=b+hy:
+                    horizontal=-1 if abs(px-l)<=hx else 1 if abs(px-r)<=hx else 0
+                    vertical=-1 if abs(py-t)<=hy else 1 if abs(py-b)<=hy else 0
+                    self.selected=key
+                    self.drag=(event.x,event.y,key,box,(horizontal,vertical));self.redraw();return
             self.drag=None;return
         self.drag=(event.x,event.y,*self.transform)
 
     def move(self,event):
         if not self.drag or not self.transform:return
         ex,ey,x,y,s=self.drag
-        if isinstance(x,str):
-            scale=self.transform[2]*self.draw_scale
-            candidate={**self.offsets,x:(y+(event.x-ex)/scale,s+(event.y-ey)/scale)}
-            try:placement(self.name,self.image.size,*self.transform,candidate)
+        if self.is_lobby():
+            l,t,r,b=y;horizontal,vertical=s
+            dx=round((event.x-ex)/self.draw_scale);dy=round((event.y-ey)/self.draw_scale)
+            w,h=self.image.size
+            if horizontal or vertical:
+                if horizontal<0:l=max(0,min(r-8,l+dx))
+                if horizontal>0:r=min(w,max(l+8,r+dx))
+                if vertical<0:t=max(0,min(b-8,t+dy))
+                if vertical>0:b=min(h,max(t+8,b+dy))
+            else:
+                dx=max(-l,min(w-r,dx));dy=max(-t,min(h-b,dy))
+                l,t,r,b=l+dx,t+dy,r+dx,b+dy
+            candidate={**self.rectangles,x:(l,t,r,b)}
+            try:lobby_shapes(self.name,self.image.size,candidate)
             except ValueError:return
-            self.offsets=candidate
+            self.rectangles=candidate
         else:
             proposal=self.clamp(x+(event.x-ex)/self.draw_scale,y+(event.y-ey)/self.draw_scale,s)
             try:placement(self.name,self.image.size,*proposal,self.offsets)
@@ -177,7 +221,7 @@ class CalibrationPage(ttk.Frame):
         if not self.transform:return
         x,y,s=self.transform
         def screen(a,b):return ox+a*self.draw_scale,oy+b*self.draw_scale
-        shapes=placement(self.name,self.image.size,x,y,s,self.offsets)
+        shapes=self.shapes()
         for item in (*shapes,*hud_auxiliary_shapes(shapes,self.image.size)):
             l,t,r,b=item.bounds
             color="#42ed99"
@@ -189,12 +233,22 @@ class CalibrationPage(ttk.Frame):
                 c.create_polygon(coords,outline=color,fill="",width=2)
             else:
                 method=c.create_oval if item.kind=="circle" else c.create_rectangle
+                if self.is_lobby() and item.key==self.selected:color="#41cfff"
                 method(*screen(l,t),*screen(r,b),outline=color,width=2)
+                if self.is_lobby():
+                    # Mark all four corners on the selected rectangle; edges
+                    # are draggable as well. Keep the center free for moving.
+                    if item.key==self.selected:
+                        for a,d in ((l,t),(l,b),(r,t),(r,b)):
+                            sx,sy=screen(a,d)
+                            c.create_rectangle(sx-3,sy-3,sx+3,sy+3,fill=color,outline="#17191c")
+                        self.slot_text.set(f"{item.key.rsplit('.',1)[-1]}: {int(r-l)} × {int(b-t)}")
 
     def save(self):
         if self.image is None:return
         try:
-            self.store.save_template(self.name,self.image.size,*self.transform,self.offsets)
+            if self.is_lobby():self.store.save_lobby_rectangles(self.name,self.image.size,self.rectangles)
+            else:self.store.save_template(self.name,self.image.size,*self.transform,self.offsets)
             self.on_changed();self.refresh()
             self.status.set(self.t("Шаблон сохранён. Распознавание использует только его области.",
                                    "Template saved. Recognition uses its regions only."))
@@ -208,7 +262,7 @@ class CalibrationPage(ttk.Frame):
 
     def preview(self):
         if self.image is None:return
-        try:shapes=placement(self.name,self.image.size,*self.transform,self.offsets);shapes=(*shapes,*hud_auxiliary_shapes(shapes,self.image.size))
+        try:shapes=self.shapes();shapes=(*shapes,*hud_auxiliary_shapes(shapes,self.image.size))
         except ValueError as exc:messagebox.showerror("DBD Tracker",str(exc),parent=self);return
         win=tk.Toplevel(self);win.title(self.t("Проверка областей","Crop inspection"))
         win.geometry("850x600")

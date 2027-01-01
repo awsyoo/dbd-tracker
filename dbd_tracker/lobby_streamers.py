@@ -655,7 +655,11 @@ class LobbyOCR:
         own=my_nick.strip()
         cache=getattr(self,"calibrated_cache",{});next_cache={};eligible=[]
         all_cached=True
-        for role,slots in roles.items():
+        # The exact own nickname makes a survivor lobby unambiguous. Check
+        # this template first and do not waste OCR on killer-scene pixels.
+        for role in ("survivor","killer"):
+            slots=roles.get(role)
+            if not slots:continue
             rows=[]
             for i,box in enumerate(slots,1):
                 region=_normalized_box(box,image.size)
@@ -682,6 +686,7 @@ class LobbyOCR:
                     role=="killer" and not self_seen and (len(strong)>=3 or
                     len(strong)>=2 and all(o.confidence>=.85 for o in strong))):
                 eligible.append((role,rows))
+                if role=="survivor":break
         self.calibrated_cache=next_cache;self.partial_scan=all_cached
         # The user's own exact nickname uniquely identifies the survivor
         # role even if another template intersects two unrelated text labels.
@@ -1036,6 +1041,7 @@ class StreamerController:
         self.find_window=find_window
         self.blocked=blocked
         self.window_capture=window_capture;self.foreground=foreground;self.frame_wait=False;self.capture_retry_at=0;self.target_identity=None;self.exit_misses=0
+        self.capture_mode=None
         self.capture_broker=capture_broker;self.confirmed_gameplay=confirmed_gameplay;self.ocr_pool=ocr_pool;self.phase=lambda:"unknown";self.early_exit=lambda:False;self.capture_interval=lambda:1.
         self.presence=Presence()
         self.journal=LobbyJournal()
@@ -1113,6 +1119,7 @@ class StreamerController:
         self.last_scan_capture=None
         self.last_lobby_frame=None
         self.lobby=False;self.lobby_epoch=None;self.frame_wait=False;self.exit_misses=0
+        self.capture_retry_at=0;self.capture_mode=None;self.last_scan=-1e9
         self.visual_reference=None;self.visual_misses=0;self.visual_last_at=-1e9;self.latest_visual=None;self.last_full_ocr=-1e9
         if self.window:self.window.hide()
 
@@ -1222,6 +1229,11 @@ class StreamerController:
         l,t,r,b=game.bbox
         return bool(calibrated_lobby_regions(calibration,(r-l,b-t))[1])
 
+    def background_ready(self,game):
+        if not self.settings.background_capture or self.window_capture is None:return False
+        probe=getattr(self.capture_broker,"background_ready",None)
+        return bool(probe(game)) if callable(probe) else True
+
     def _track_label(self,previous,current,o,role,*,strict=False,nickname_only=False):
         calibration=getattr(self,"calibration",None)
         if calibration is None:return track_slot(previous,current,o,strict=strict,nickname_only=nickname_only)
@@ -1317,16 +1329,23 @@ class StreamerController:
             if self.ocr is None or self.ocr_language!=language:
                 self.ocr=LobbyOCR(self.home/"models",language,self.ocr_pool) if self.ocr_pool is not None else LobbyOCR(self.home/"models",language);self.ocr_language=language
             calibration=getattr(self,"calibration",None)
+            svg=bool(getattr(calibration,"svg_templates",False))
             self.ocr.calibration=calibration
             if not active():return
             def grab():
                 if not self.foreground(game):
-                    if not self.settings.background_capture or self.window_capture is None:raise FrameUnavailable("Background capture disabled")
-                    try:return self.window_capture(game,lambda:active() and self.settings.background_capture and not self.foreground(game))
-                    except (OSError,RuntimeError,ImportError) as exc:raise FrameUnavailable(str(exc)) from exc
+                    if not self.background_ready(game):raise CaptureCancelled("Background capture paused")
+                    def visible():return active() and self.background_ready(game) and not self.foreground(game)
+                    try:return self.window_capture(game,visible)
+                    except (OSError,RuntimeError,ImportError) as exc:
+                        if visible():raise FrameUnavailable("Background frame unavailable") from exc
+                        raise CaptureCancelled() from exc
                 def visible():return active() and self.foreground(game)
                 if self.capture_broker is None:raise CaptureCancelled("Shared capture unavailable")
-                image,_,at=self.capture_broker.capture(game,"streamers",game.bbox,visible,borrow_full=True,include_timestamp=True)
+                try:image,_,at=self.capture_broker.capture(game,"streamers",game.bbox,visible,borrow_full=True,include_timestamp=True)
+                except CaptureCancelled as exc:
+                    if visible():raise FrameUnavailable("Foreground frame unavailable") from exc
+                    raise
                 if not visible():raise CaptureCancelled()
                 return image,at
             latest=self.latest_visual
@@ -1386,7 +1405,11 @@ class StreamerController:
                     verified=verified_rows(rows,fresh)
                     if verified and active():self.messages.put(("preview",generation,at,verified,fresh,getattr(self.ocr,"lobby_role",""),captured_at))
             self.ocr.preview=preview
-            self.ocr.on_controls=lambda:self.messages.put(("lobby_controls",generation,captured_at)) if active() else None
+            # SVG role detection uses exactly the nicknames themselves. Do
+            # not report a phase from a stale original frame before the
+            # visual revalidation below succeeds.
+            self.ocr.on_controls=(lambda:None) if svg else (
+                lambda:self.messages.put(("lobby_controls",generation,captured_at)) if active() else None)
             with (self.ocr_pool.guard(lambda:active() and frame_is_fresh(captured_at,20),priority=Priority.NORMAL,key="lobby") if self.ocr_pool is not None else nullcontext()):
                 lobby,players=self.ocr.scan(image,self.catalog,self.my_nick(),audit)
             if not getattr(self.ocr,"partial_scan",False):self.last_full_ocr=time.monotonic()
@@ -1414,9 +1437,12 @@ class StreamerController:
                 if n.casefold() in names or at>captured_at or not any(self.roster.close(old,o) for o in audit):continue
                 if self._track_label(previous,vacancy_image,old,role,strict=True,nickname_only=True) is not None:matched.add(n)
                 else:changed.add(n)
-            if active():self.messages.put(("scan",generation,lobby,players,audit,self.ocr.gate_reason,captured_at,original_at,missing,vacancy_image,getattr(self.ocr,"lobby_role",""),True,matched,changed))
+            if active():
+                if svg and lobby:self.messages.put(("lobby_controls",generation,captured_at))
+                self.messages.put(("scan",generation,lobby,players,audit,self.ocr.gate_reason,captured_at,original_at,missing,vacancy_image,getattr(self.ocr,"lobby_role",""),True,matched,changed))
         except CaptureCancelled:return
-        except FrameUnavailable:self.messages.put(("frame_wait",generation))
+        except FrameUnavailable:
+            if active():self.messages.put(("frame_wait",generation))
         except Exception as exc:
             # A failed model/reader must not poison subsequent lobby scans.
             self.ocr=None;self.ocr_language=None
@@ -1626,6 +1652,9 @@ class StreamerController:
                     continue
                 if kind=="captured":
                     self.frame_wait=False
+                    self.capture_retry_at=0
+                    if self.status=="frame_wait":
+                        self.status="lobby" if self.lobby else "scanning";self.journal.reason=self.status
                     self.journal.capture_count+=1
                     self.journal.attempted_at=time.time()
                 elif kind=="visual":
@@ -1677,13 +1706,22 @@ class StreamerController:
                     self.status="lobby"
                 elif kind=="scan":
                     _,lobby,players,audit,reason,captured_at,*original=args
-                    if getattr(self,"state_bridge",None):
-                        original_at=original[0] if original else captured_at
-                        if not self.state_bridge.valid_lobby(original_at):continue
-                        self.lobby_epoch=self.state_bridge.engine.snapshot().lobby_epoch
-                    if self.outside_lobby():continue
                     self.journal.processed_count+=1
                     self.journal.scan_ms=max(0.,(now-(original[0] if original else captured_at))*1000)
+                    if getattr(self,"state_bridge",None):
+                        svg=getattr(getattr(self,"calibration",None),"svg_templates",False)
+                        phase_at=captured_at if svg else original[0] if original else captured_at
+                        if not self.state_bridge.valid_lobby(phase_at):
+                            # A failed or first positive scan is useful
+                            # locally, but must never authorize API requests
+                            # or overlays before the core confirms the lobby.
+                            if not self.lobby and self.can_scan_lobby() and 0<=now-captured_at<=5:
+                                self.journal.reason="confirming_lobby" if lobby else reason
+                                self.status=self.journal.reason
+                                self.notify()
+                            continue
+                        self.lobby_epoch=self.state_bridge.engine.snapshot().lobby_epoch
+                    if self.outside_lobby():continue
                     # Keep the last accepted roster, but expose discarded scans
                     # rather than silently showing an empty journal.
                     if not 0<=now-captured_at<=max(5.,2.5*self.capture_interval()):
@@ -1717,7 +1755,7 @@ class StreamerController:
                         self._publish_roster(audit,captured_at,original[2] if len(original)>2 else None,
                                              original[3] if len(original)>3 else None,
                                              identity_frame=origin if vote else None,proven=self.roster.promoted)
-                        if self.status in ("waiting","scanning","phase_wait","main_menu","ocr_error","disabled","frame_wait"):self.status="lobby"
+                        if self.status in ("waiting","scanning","phase_wait","main_menu","ocr_error","disabled","frame_wait","confirming_lobby","lobby_role","survivor_identity","calibration_required"):self.status="lobby"
                     else:
                         if reason=="survivor_identity":
                             # Lobby controls are still present; only the identity is unreadable.
@@ -1742,7 +1780,7 @@ class StreamerController:
                             self.journal.freeze(reason,observed=True);self.status="main_menu" if reason=="main_menu" else "scanning"
                         # An OCR miss alone is not an exit from the lobby.
                 elif kind=="frame_wait":
-                    self.frame_wait=True;self.capture_retry_at=now+8
+                    self.frame_wait=True;self.capture_retry_at=now+min(2.,max(.5,self.scan_interval()))
                     self.journal.reason="frame_wait";self.status="frame_wait"
                 elif kind=="scan_error":
                     self.journal.processed_count+=1
@@ -1803,11 +1841,20 @@ class StreamerController:
                 # OCR may be queued behind another module. Do not destroy a
                 # confirmed lobby solely because the current scan is slow.
                 foreground=self.foreground(game)
-                can_capture=foreground or (self.settings.background_capture and now>=self.capture_retry_at)
-                if not foreground and not self.settings.background_capture and self.status!="background_paused":
-                    self.status="background_paused";self.journal.reason="background_paused";self.notify()
-                elif foreground and self.status=="background_paused":
-                    self.status="lobby" if self.lobby else "scanning";self.journal.reason=self.status;self.last_scan=-1e9;self.notify()
+                mode="foreground" if foreground else "background" if self.background_ready(game) else (
+                    "background_unavailable" if self.settings.background_capture else "background_paused")
+                if mode!=self.capture_mode:
+                    prior=self.capture_mode;self.capture_mode=mode
+                    # Focus or backend recovery permits an immediate retry.
+                    # Do not clear a failed-frame flag merely because the game
+                    # remained focused; only a delivered frame proves recovery.
+                    if prior is not None:
+                        self.frame_wait=False;self.capture_retry_at=0;self.last_scan=-1e9
+                    if mode in ("foreground","background") and self.status in ("background_paused","background_unavailable"):
+                        self.status="lobby" if self.lobby else "scanning";self.journal.reason=self.status;self.notify()
+                can_capture=mode in ("foreground","background") and now>=self.capture_retry_at
+                if mode in ("background_paused","background_unavailable") and self.status!=mode:
+                    self.status=mode;self.journal.reason=mode;self.notify()
                 if foreground and self.lobby and self.visual_reference and now-self.last_visual>=.20 and (self.visual_worker is None or not self.visual_worker.is_alive()):
                     self.last_visual=now
                     self.visual_worker=threading.Thread(target=self._watch_visual,args=(self.generation,game,self.visual_reference),daemon=True)
@@ -1819,10 +1866,8 @@ class StreamerController:
                         self.status="scanning";self.notify()
                     self.scan_worker=threading.Thread(target=self._scan,args=(self.generation,game,self.settings.language),daemon=True)
                     self.scan_worker.start()
-                if foreground and self.frame_wait:
-                    self.frame_wait=False;self.capture_retry_at=0;self.last_scan=-1e9
                 visible=self.lobby_visible(now)
-                batch=self.members.pending(self.presence.visible) if visible and not self.blocked() and (foreground or self.settings.background_capture) else {}
+                batch=self.members.pending(self.presence.visible) if visible and not self.blocked() and mode in ("foreground","background") else {}
                 auth_busy=self.auth_worker and self.auth_worker.is_alive()
                 if getattr(self,"overlay_managed",False):
                     self._launch_independent(batch,now,auth_busy)

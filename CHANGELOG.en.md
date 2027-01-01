@@ -2,6 +2,12 @@
 
 Recent releases and future changes. The complete historical record is available in the [Russian changelog](CHANGELOG.md). New releases require matching version sections in both files.
 
+## 0.18.3
+
+- Each of the four lobby nickname rectangles is independently movable and resizable on both axes. Existing saved coordinates are preserved.
+- Twitch distinguishes unavailable background capture, missing fresh frames and unconfirmed lobby recognition. Returning to the game resumes capture without treating stale nicknames as current.
+- Lobby confirmation uses a fresh verified frame; a survivor lobby confirmed by the own nickname skips killer-region OCR. Screenshot recognition was tested locally; live capture and external Twitch lookup still require verification.
+
 ## 0.18.2
 
 - Fixes downed and escaped HUD glyph recognition and initializes live names/current status thumbnails when joining a match mid-session.

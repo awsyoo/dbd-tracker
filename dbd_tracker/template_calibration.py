@@ -1,7 +1,7 @@
 """Approved SVG geometry for the legacy Tk interface.
 
-All placements are explicit and resolution-bound. The original SVG coordinates
-are immutable; only a common translation and uniform scale may be saved.
+All placements are explicit and resolution-bound. Lobby nickname rectangles
+can be edited independently; other SVGs retain their shared transform.
 """
 from dataclasses import dataclass
 from functools import lru_cache
@@ -113,12 +113,30 @@ def placement(name,size,x,y,scale,offsets=None):
         if not (0<=l<r<=size[0] and 0<=t<b<=size[1]):raise ValueError("Template outside screenshot")
         shape.box(size)
     if name.startswith("lobby-"):
-        for i,a in enumerate(shapes):
-            l,t,r,b=a.bounds
-            for other in shapes[i+1:]:
-                x1,y1,x2,y2=other.bounds
-                if l<x2 and x1<r and t<y2 and y1<b:raise ValueError("Nickname regions overlap")
+        _check_lobby_overlap(shapes)
     return shapes
+
+
+def _check_lobby_overlap(shapes):
+    for i,a in enumerate(shapes):
+        l,t,r,b=a.bounds
+        for other in shapes[i+1:]:
+            x1,y1,x2,y2=other.bounds
+            if l<x2 and x1<r and t<y2 and y1<b:raise ValueError("Nickname regions overlap")
+
+
+def lobby_shapes(name,size,rectangles):
+    """Validate four absolute client-pixel rectangles, without any scaling."""
+    if name not in ("lobby-killer","lobby-survivor"):raise ValueError("Not a lobby template")
+    keys=tuple(s.key for s in template(name))
+    if not isinstance(rectangles,dict) or set(rectangles)!=set(keys):
+        raise ValueError("Four nickname rectangles required")
+    result=[]
+    for key in keys:
+        l,t,r,b=checked_box(rectangles[key],size)
+        result.append(Shape(key,"rect",(l,t,r-l,b-t)))
+    _check_lobby_overlap(result)
+    return tuple(result)
 
 
 def hud_auxiliary_shapes(shapes,size):
@@ -163,9 +181,12 @@ class TemplateCalibration:
                 for name,data in raw["templates"].items():
                     size=tuple(data["size"]);x,y,scale=data["transform"]
                     offsets=data.get("offsets",{})
-                    shapes=placement(name,size,x,y,scale,offsets)
+                    independent=data.get("independent",False)
+                    if type(independent) is not bool:raise ValueError("Invalid independent flag")
+                    shapes=(lobby_shapes(name,size,data["regions"]) if independent
+                            else placement(name,size,x,y,scale,offsets))
                     if data["regions"]!={s.key:list(s.box(size)) for s in shapes}:raise ValueError("Geometry mismatch")
-                    self._placements[name]=(size,x,y,scale,shapes,offsets)
+                    self._placements[name]=(size,x,y,scale,shapes,offsets,independent)
             except (ValueError,TypeError,KeyError,AttributeError,IndexError,OSError,OverflowError):
                 self._placements={};self.error="Invalid SVG calibration; recalibrate"
 
@@ -187,6 +208,11 @@ class TemplateCalibration:
             p=self._placements.get(name)
             return {k:tuple(v) for k,v in p[5].items()} if p and p[0]==size else {}
 
+    def lobby_rectangles(self,name,size):
+        with self._lock:
+            p=self._placements.get(name)
+            return {s.key:s.box(size) for s in p[4]} if name.startswith("lobby-") and p and p[0]==size else {}
+
     def configured(self,name,size=None):
         with self._lock:
             p=self._placements.get(name)
@@ -200,7 +226,8 @@ class TemplateCalibration:
     def _save(self,updated):
         from dbd_tracker.map_overlay import atomic_bytes
         raw={"version":1,"templates":{name:{"size":list(p[0]),"transform":list(p[1:4]),
-            "regions":{s.key:list(s.box(p[0])) for s in p[4]},"offsets":p[5]} for name,p in updated.items()}}
+            "regions":{s.key:list(s.box(p[0])) for s in p[4]},"offsets":p[5],
+            **({"independent":True} if p[6] else {})} for name,p in updated.items()}}
         self.path.parent.mkdir(parents=True,exist_ok=True)
         atomic_bytes(self.path,json.dumps(raw,ensure_ascii=False,indent=2).encode("utf-8"))
         self._placements=updated;self.revision+=1;self.error=""
@@ -208,7 +235,12 @@ class TemplateCalibration:
     def save_template(self,name,size,x,y,scale,offsets=None):
         size=tuple(size);offsets={k:tuple(v) for k,v in (offsets or {}).items()}
         shapes=placement(name,size,x,y,scale,offsets)
-        with self._lock:self._save({**self._placements,name:(size,x,y,scale,shapes,offsets)})
+        with self._lock:self._save({**self._placements,name:(size,x,y,scale,shapes,offsets,False)})
+
+    def save_lobby_rectangles(self,name,size,rectangles):
+        size=tuple(size)
+        shapes=lobby_shapes(name,size,rectangles)
+        with self._lock:self._save({**self._placements,name:(size,0,0,1,shapes,{},True)})
 
     def clear_template(self,name):
         with self._lock:self._save({k:v for k,v in self._placements.items() if k!=name})

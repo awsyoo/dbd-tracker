@@ -105,12 +105,17 @@ def open_streamers(parent,controller,language):
     statuses={
         "disabled":tr("Выключено","Disabled"),
         "background_paused":tr("Фоновый захват выключен · вернись в DBD","Background capture off · return to DBD"),
+        "background_unavailable":tr("Фоновый захват недоступен · вернись в DBD","Background capture unavailable · return to DBD"),
         "frame_wait":tr("Нет свежего кадра DBD · повторяем захват","No fresh DBD frame · retrying capture"),
         "waiting":tr("Ожидание окна DBD","Waiting for DBD window"),
         "main_menu":tr("Ожидание лобби","Waiting for lobby"),
         "scanning":tr("Проверяем лобби","Scanning lobby"),
         "phase_wait":tr("Вне лобби","Outside lobby"),
         "lobby":tr("Лобби обнаружено","Lobby detected"),
+        "confirming_lobby":tr("Ники прочитаны · подтверждаем лобби","Names read · confirming lobby"),
+        "lobby_role":tr("Лобби не подтверждено · проверь области ников","Lobby not confirmed · inspect name regions"),
+        "calibration_required":tr("Настрой области лобби для текущего разрешения","Calibrate lobby regions for the current resolution"),
+        "survivor_identity":tr("Свой ник не найден в областях лобби","Own nickname not found in lobby regions"),
         "authorizing":tr("Подтверди подключение в браузере","Complete authorization in your browser"),
         "connected":tr("Twitch подключён","Twitch connected"),
         "connect":tr("Подключи Twitch","Connect Twitch"),
@@ -124,7 +129,7 @@ def open_streamers(parent,controller,language):
     }
     def render():
         from dbd_tracker.streamer_journal import lobby_status_text
-        reason=controller.journal.reason if controller.status=="phase_wait" and controller.journal.reason in ("waiting","scanning","main_menu","frame_wait","background_paused") else controller.status
+        reason=controller.journal.reason if controller.status=="phase_wait" and controller.journal.reason in ("waiting","scanning","main_menu","frame_wait","background_paused","background_unavailable") else controller.status
         state=statuses.get(reason,reason)
         if controller.journal.active and controller.journal.role:
             role=lobby_status_text(controller.journal.role,tr)

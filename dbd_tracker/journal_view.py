@@ -161,6 +161,7 @@ class JournalPanel(ttk.Frame):
         from dbd_tracker.streamer_journal import lobby_status_text
         reasons={
             "background_paused":tr("Фоновый захват выключен · вернись в DBD","Background capture off · return to DBD"),
+            "background_unavailable":tr("Фоновый захват недоступен · вернись в DBD","Background capture unavailable · return to DBD"),
             "frame_wait":tr("Нет свежего кадра DBD · повторяем захват","No fresh DBD frame · retrying capture"),
             "waiting":tr("Ожидание окна DBD","Waiting for DBD window"),
             "scanning":tr("Игра обнаружена · проверяем лобби","Game detected · scanning lobby"),
@@ -170,7 +171,8 @@ class JournalPanel(ttk.Frame):
             "paused":tr("Пауза · последний снимок сохранён","Paused · last snapshot retained"),
             "killer_emblem":tr("Не распознан признак лобби","Lobby marker not recognized"),
             "calibration_required":tr("Настройте зоны лобби в калибровке","Calibrate lobby regions first"),
-            "lobby_role":tr("Не распознан однозначный маяк роли","Lobby role marker not confirmed"),
+            "lobby_role":tr("Не подтверждено лобби по никам · проверь прямоугольники","Lobby not confirmed by names · inspect rectangles"),
+            "confirming_lobby":tr("Ники прочитаны · подтверждаем лобби следующим кадром","Names read · confirming lobby on another frame"),
             "survivor_identity":tr("Не найден свой ник в лобби выживших","Own name not found in survivor lobby"),
             "lobby_controls":tr("Не распознаны кнопки лобби","Lobby controls not recognized"),
             "lobby":lobby_status_text(journal.role,tr),
