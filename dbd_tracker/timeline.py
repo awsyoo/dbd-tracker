@@ -59,6 +59,8 @@ class Observation:
     # None preserves the legacy full-frame observation contract. A missing
     # sampled group is not an unknown/negative visual observation.
     sampled: frozenset | None = None
+    # Ephemeral thumbnails from the user’s visible HUD. Never persisted.
+    portrait_tiles: tuple = field(default=(None,)*4,repr=False,compare=False)
 
     def sampled_group(self,group):return self.sampled is None or group in self.sampled
 
@@ -134,6 +136,7 @@ class Recorder:
         self.names={}; self.name_pending={}; self.score_visible={}; self.events=[]; self.status="idle"
         self.started_at=None; self.last_frame=None; self.slot_seen=[None]*4;self.state_seen=[None]*4;self.state_since=[None]*4;self.state_unknown=[False]*4
         self.bot_seen=set();self.bot_pending=set();self.last_release={}
+        self.portrait_tiles=[None]*4;self.portrait_tile_states=[None]*4
         self.flags={};self.flag_pending={};self.flag_seen={};self.chase_started={};self.endgame_seen=set();self.activities=[None]*4;self.activity_pending={};self.activity_started={};self.activity_seen={};self.terminal={};self.hook_counts=[0]*4;self.hook_pending={};self.hatch_pending=None;self.hatch_visible=False
 
     def ms(self,now):
@@ -421,6 +424,9 @@ class Recorder:
                 key=(kind,slot);old=self.flags.get(key)
                 if self.stable[slot] in BLOCKED_CHASE_STATES:
                     continue
+                if kind=="deep_wound" and value is True and (o.states[slot]!="injured" or self.stable[slot]!="injured"):
+                    # No wound event from a yellow effect beside healthy HUD.
+                    self.flag_pending.pop(key,None);continue
                 if not self.mobile_evidence(o,slot):
                     # Keep an already running interval until the confirmed
                     # state boundary, but never start/end it on a conflicting
@@ -574,6 +580,8 @@ class Recorder:
         if o.bot_slots is not None:
             visible=set(o.bot_slots)
             for slot in visible & self.bot_pending - self.bot_seen:
+                # Internal takeover boundary: do not expose as a journal
+                # action. Player attribution still needs this marker.
                 self.emit("bot_present","state",o.now,slot,source="nickname_badge",confidence=.88)
                 self.bot_seen.add(slot)
             self.bot_pending=visible if slots is None else (self.bot_pending-slots)|visible
@@ -663,13 +671,9 @@ class Recorder:
         if self.gap:
             self.emit("resume","match",o.now);self.gap=False
         self.last=max(self.last,o.now) if self.shared_portraits else o.now
-        if o.sampled_group("activity") and any(s=="free" and w is True for s,w in zip(o.states,o.deep_wounds)):
-            # A visible deep-wound progress bar is incompatible with a
-            # healthy portrait. Keep both observations internally coherent.
-            o=replace(o,states=tuple("injured" if s=="free" and w is True else s
-                                     for s,w in zip(o.states,o.deep_wounds)),
-                      confidence=tuple(max(.90,c) if s=="free" and w is True else c
-                                       for s,w,c in zip(o.states,o.deep_wounds,o.confidence)))
+        if o.sampled_group("activity"):
+            # Adjacent power markers / yellow scenery are not primary health evidence.
+            o=replace(o,deep_wounds=tuple(False if s=="free" else w for s,w in zip(o.states,o.deep_wounds)))
         if (o.sampled_group("objectives") and o.exit_ready is True and o.collapse is False
                 and o.hatch_open is not True and isinstance(o.generators,int) and o.generators>0):
             # A positive digit and normal powered exits contradict each
@@ -680,6 +684,10 @@ class Recorder:
         confirmed_terminal_count=len(self.terminal)
         if not self.shared_portraits:
             for i,state in enumerate(o.states):self.observe_state(o,i,state,confirmed_terminal_count)
+        for i,(tile,state) in enumerate(zip(o.portrait_tiles,o.states)):
+            if tile and state==self.stable[i] and state in ("free","injured") and (
+                    self.portrait_tiles[i] is None or (state=="free" and self.portrait_tile_states[i]=="injured")):
+                self.portrait_tiles[i]=tile;self.portrait_tile_states[i]=state
         self.flags_observe(o)
         self.survivor_observe(o)
         self.observe_counter(o)

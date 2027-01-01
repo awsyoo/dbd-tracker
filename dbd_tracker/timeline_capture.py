@@ -217,12 +217,9 @@ def read_observation(now,rect,capture,ocr,profiles,recording=False,read_names=Fa
                     gen=next(iter(digits)) if len(digits)==1 else None
                     if gen is not None:diagnostic["generator_source"]="ocr"
         if "activity" in groups:
-            deep=tuple(o.deep_wound for o in readings) if readings is not None else tuple(feature(deep_wound,local((x+d*.70,y+d*.18,x+d*2.04,y+d*.53))) if state in ("free","injured")
-                       else None for (x,y,d),(state,_) in zip(centers,states))
-            # A visible deep-wound bar rules out a healthy portrait even
-            # when the slash blends into a dark background.
-            states=[("injured",max(.92,confidence)) if wound is True and state=="free" else (state,confidence)
-                    for (state,confidence),wound in zip(states,deep)]
+            deep=tuple(o.deep_wound for o in readings) if readings is not None else tuple(
+                feature(deep_wound,local(wound_box(c))) if state=="injured" else False if state=="free" else None
+                for c,(state,_) in zip(centers,states))
         if "chase" in groups:
             values=[]
             for i,((x,y,d),(state,_)) in enumerate(zip(centers,states)):
@@ -285,7 +282,9 @@ def read_observation(now,rect,capture,ocr,profiles,recording=False,read_names=Fa
         names=tuple(result);bot_slots=tuple(bots)
     if valid and recording and read_scores:
         scores,diagnostic["score_ocr"]=read_score_text(ocr,capture(score_box(rect)))
-    return Observation(now,valid,tuple(s for s,c in states),gen,intro,end,names,scores,tuple(c for s,c in states),bot_slots,deep,chase,ready,collapse,activities,ticks,hatch,None if sampled is None else frozenset(groups)),profile,diagnostic
+    tiles=tuple(local(core_box(c)).convert("RGB").resize((40,42)).tobytes() if valid and state in ("free","injured") else None
+                for c,(state,_) in zip(centers,states))
+    return Observation(now,valid,tuple(s for s,c in states),gen,intro,end,names,scores,tuple(c for s,c in states),bot_slots,deep,chase,ready,collapse,activities,ticks,hatch,None if sampled is None else frozenset(groups),tiles),profile,diagnostic
 
 
 class ScanFrame:
@@ -408,7 +407,10 @@ class TimelineController:
         elif r.awaiting_hud:status="intro"
         elif r.gap:status="hud_paused"
         elif obs is None or now-self.last_observation_at>8:status="scanning"
-        elif not obs.valid:status="hud_paused" if r.status=="recording" else "hud_missing"
+        elif not obs.valid:
+            # One failed secondary HUD scan must not declare a loss while
+            # the shared portrait stream still supplies coherent evidence.
+            status=("recording" if any(r.stable) and 0<=now-r.last<3. else "hud_paused") if r.status=="recording" else "hud_missing"
         elif r.status=="recording":status="recording"
         else:status="confirming"
         recent=[at for at in self.hud_times if 0<=now-at<=5]
@@ -419,6 +421,7 @@ class TimelineController:
         return dict(status=status,session_id=r.id or self.latest_session_id,revision=self.revision,
                     phase=self.phase(),observation=obs,age=max(0,now-self.last_observation_at) if obs else None,
                     states=tuple(r.stable),pending=tuple(r.pending),names=dict(r.names),generators=r.gen,
+                    portrait_tiles=tuple(r.portrait_tiles),
                     objectives=dict(objectives) if objectives else None,
                     error=self.error,scan_count=self.scan_count,diagnostic={**self.diagnostic,"background_text":dict(self.text_diagnostic)} if diagnostics else {},performance=performance_summary(self.performance) if diagnostics else {},
                     text_performance=performance_summary(self.text_performance) if diagnostics else {},text_error=self.text_error,hud_fps=hud_fps,

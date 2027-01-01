@@ -112,10 +112,9 @@ class PortraitDetector:
 
     def with_wound(self,reading,image):
         from dbd_tracker.timeline_hud import deep_wound
-        if reading.state not in MOBILE:return reading
+        if reading.state=="free":return replace(reading,deep_wound=False)
+        if reading.state!="injured":return reading
         flag=self._read(image,"wound",lambda _:deep_wound(image))
-        if flag is True and reading.state=="free":
-            return PortraitReading("injured",max(.92,reading.strength),True)
         return replace(reading,deep_wound=flag)
 
     def read_slot(self,capture,centre,*,with_wounds=False):

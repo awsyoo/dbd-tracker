@@ -60,7 +60,7 @@ def clock(ms):
 # Internal diagnostics are retained, but the visual timeline contains actions.
 def visible_event(event):
     from dbd_tracker.timeline_catalog import ignored_event
-    return event["type"]!="injured_interval" and not ignored_event(event)
+    return event["type"] not in {"injured_interval","bot_present"} and not ignored_event(event)
 
 def player_label(data,slot,ru):
     if slot is None:return ""

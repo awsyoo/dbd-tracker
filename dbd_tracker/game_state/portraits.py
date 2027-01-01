@@ -74,6 +74,11 @@ class _Slot:
         # alone cannot claim a release, even if they persist.
         needed=3 if name in TERMINAL or self.weakest<.90 else 2
         duration=2. if self.anchored and self.state=="injured" and name=="free" else .06 if self.weakest>=.90 else .35
+        # Animation frames after a pickup or a flash across a healthy
+        # portrait cannot establish a new injury/recovery by themselves.
+        if self.anchored and ((self.state=="free" and name=="injured") or
+                (self.state in ("downed","carried") and name in MOBILE)):
+            needed=max(needed,3);duration=max(duration,.30)
         if self.hits<needed or now-self.first<duration:return None
         if self.state=="hooked" and name in MOBILE and self.weakest<.90:
             self.anchored=False

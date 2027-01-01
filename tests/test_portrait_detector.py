@@ -75,8 +75,8 @@ class PortraitDetectorTests(unittest.TestCase):
             for i,im in enumerate(samples):im.putpixel((0,0),(i,0,0))
             with patch("dbd_tracker.timeline_hud.deep_wound",return_value=True):
                 result=d.with_wound(d.read(samples[0]),image)
-                self.assertEqual(result.state,"injured")
-                self.assertIs(result.deep_wound,True)
+                self.assertEqual(result.state,"free")
+                self.assertIs(result.deep_wound,False)
                 for im in samples[1:]:
                     self.assertIsNone(d.with_wound(d.read(im),image).state)
 
@@ -94,7 +94,7 @@ class PortraitDetectorTests(unittest.TestCase):
                 portrait_detector=detector)
             readings=detector.read_slots(crop,p.centres(rect),with_wounds=True)
         self.assertEqual(o.states,tuple(r.state for r in readings))
-        self.assertEqual(o.deep_wounds,(True,)*4)
+        self.assertEqual(o.deep_wounds,(False,)*4)
         with TemporaryDirectory() as tmp:
             timers=TimerController(Mock(),Path(tmp),Mock())
             timers.portrait_detector=detector

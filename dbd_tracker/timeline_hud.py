@@ -57,9 +57,34 @@ def hook_skull_shape(image):
     if left>.12 and centre>.32:return "sacrificed"
     return None
 
+# Non-image, coarse occupancy statistics of the central hook glyph measured
+# at three contrast thresholds in the supplied HUD recording. No pixels or
+# character artwork are shipped. The circular mask excludes power markers.
+_HOOK_SHAPE=np.asarray([0,0,0,.14,.40,.47,0,0,0,.52,.49,.55,0,0,.09,.83,.07,0,.29,0,0,.91,.07,0,.66,0,.06,.84,.17,0,.25,.51,.79,.51,.04,0],dtype=np.float32)
+_SHAPE_Y,_SHAPE_X=np.indices((48,48))
+_SHAPE_CORE=(_SHAPE_X-23.5)**2+(_SHAPE_Y-23.5)**2<=20**2
+
+def central_hook_shape(image):
+    """Contrast-normalized hook geometry, independent of blood and white rings."""
+    a=np.asarray(image.convert("RGB").resize((48,48),Image.Resampling.BILINEAR),dtype=np.float32)
+    low=a.min(2);sat=a.max(2)-low
+    lo,hi=np.percentile(low[_SHAPE_CORE],[40,98])
+    if hi-lo<24:return False
+    neutral=sat<max(25.,(hi-lo)*.55)
+    hits=0
+    for f in (.42,.52,.62):
+        mask=(low>lo+f*(hi-lo))&neutral&_SHAPE_CORE
+        if not .06<=mask.sum()/_SHAPE_CORE.sum()<=.37:continue
+        y,x=np.where(mask);x0,x1=x.min(),x.max()+1;y0,y1=y.min(),y.max()+1
+        if y1-y0<19 or not .62<=(x1-x0)/(y1-y0)<=1.15:continue
+        feature=np.asarray(Image.fromarray((mask[y0:y1,x0:x1]*255).astype("uint8")).resize((6,6),Image.Resampling.BOX),dtype=np.float32).ravel()/255
+        if np.mean(abs(_HOOK_SHAPE-feature))<=.105:hits+=1
+    return hits>=2
+
 # Directional evidence of the game's red injury slashes. The projection
 # needs a long, thin diagonal across the portrait, not simply red pixels.
 _SLASH_Y,_SLASH_X=np.indices((42,42))
+_SLASH_CORE=(_SLASH_X-20.5)**2+(_SLASH_Y-20.5)**2<=20**2
 _SLASH_BINS=tuple(np.rint(_SLASH_Y+slope*_SLASH_X).astype(np.int16) for slope in (.55,.7,.85,1.))
 
 def injury_slash(image):
@@ -68,7 +93,7 @@ def injury_slash(image):
     red=r-np.maximum(g,b)
     centre=red[3:-3,3:-3]
     contrast=centre-(red[:-6,3:-3]+red[6:,3:-3])*.5
-    mask=(centre>=10)&(r[3:-3,3:-3]>=24)&(contrast>=5)
+    mask=(centre>=10)&(r[3:-3,3:-3]>=24)&(contrast>=5)&_SLASH_CORE
     if mask.sum()<48:return False
     for bins in _SLASH_BINS:
         hist=np.bincount(bins[mask],minlength=86)
@@ -80,7 +105,7 @@ def injury_slash(image):
     return False
 
 
-def classify_state(image,obs=None,local_refs=None):
+def classify_state(image,obs=None,local_refs=None,*,retry_portrait=True):
     obs=observe_icon(image) if obs is None else obs;refs=references();local_refs=local_refs or {}
     scores={k:max(score_bank(obs.vector,refs.get(k,())),score_bank(obs.vector,local_refs.get(k,())))
             for k in ('free','injured','downed','carried','hooked','sacrificed','dead','escaped')}
@@ -89,10 +114,16 @@ def classify_state(image,obs=None,local_refs=None):
     base,confidence=classify_observation(obs,base_refs)
     ranked=sorted(scores,key=scores.get,reverse=True)
     best,runner=ranked[:2];s=scores[best]
-    # A slash is stronger evidence than warm-portrait similarity. Keep
-    # explicit high-confidence incapacitation/terminal symbols independent.
+    # A central hook glyph can be surrounded by red blood and white power
+    # markers. Confirm its geometry before considering portrait injury.
     special={"hooked","downed","carried","dead","escaped","sacrificed"}
-    if ((obs.portrait and not obs.symbol) or not ((base in special and confidence>=.85) or (best in special and s>=.85 and s-scores[runner]>=.035))) and injury_slash(image):
+    hook_score=max(scores["hooked"],score_bank(obs.vector,base_refs.get("hooked",())))
+    if hook_score>=.70 and central_hook_shape(image):
+        return "hooked",max(.90,min(.96,hook_score))
+    # Red streaks also appear behind incapacity glyphs during animations.
+    # Only a real chromatic portrait may override its state with a slash.
+    glyph_candidate=(best in special and s>=.77 and s-scores[runner]>=.025)
+    if obs.portrait and not obs.symbol and not glyph_candidate and injury_slash(image):
         return "injured",.94
     # Require a separate, strong shape check before overriding any portrait
     # classification. Ordinary death is terminal but does not prove a Mori.
@@ -109,7 +140,7 @@ def classify_state(image,obs=None,local_refs=None):
         # A warm/colored face is not a hook or death glyph. Ambiguous
         # silhouettes are unknown, never an irreversible terminal event.
         if obs.portrait and not obs.symbol:
-            return ("injured",.94) if injury_slash(image) else (None,max(s,confidence))
+            return (None,max(s,confidence))
         if shape is None and obs.symbol and not obs.portrait and best in ("hooked","sacrificed") and s>=.94 and s-scores[runner]>=.09:
             return best,s
         return None,max(s,confidence)
@@ -123,6 +154,14 @@ def classify_state(image,obs=None,local_refs=None):
         return None,max(scores.values())
     if base in special and obs.portrait and not obs.symbol:return None,confidence
     if base=="free" and obs.symbol:return None,confidence
+    if base is None and retry_portrait and best=="free" and s>=.70 and not injury_slash(image):
+        # A slightly displaced portrait can put a light shoulder or power
+        # ring into the original core. Retry only a probable face, not an
+        # unresolved incapacity glyph. Two nested interior crops must agree.
+        w,h=image.size
+        samples=[image.crop((round(w*.08),0,round(w*.92),round(h*f))) for f in (.84,.92)]
+        checks=[classify_state(sample,local_refs=local_refs,retry_portrait=False) for sample in samples]
+        if all(state=="free" for state,_ in checks):return "free",min(score for _,score in checks)
     return base,confidence
 
 def crop(capture,box):return capture(tuple(round(v) for v in box))

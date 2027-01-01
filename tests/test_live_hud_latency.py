@@ -164,7 +164,7 @@ class SharedTimerJournalTests(unittest.TestCase):
     def test_journal_excludes_initial_and_technical_events(self):
         from dbd_tracker.live_timeline_view import live_event_visible
         from dbd_tracker.timeline_view import display_label
-        for kind,payload in (("gap",{}),("resume",{}),("chase_interval",{}),("injured",{"initial":True})):
+        for kind,payload in (("gap",{}),("resume",{}),("bot_present",{}),("chase_interval",{}),("injured",{"initial":True})):
             self.assertFalse(live_event_visible({"type":kind,"payload":payload}))
         event={"type":"unhook","participant_id":0,"payload":{}}
         self.assertTrue(live_event_visible(event))

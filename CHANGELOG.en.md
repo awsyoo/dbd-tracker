@@ -2,6 +2,13 @@
 
 Recent releases and future changes. The complete historical record is available in the [Russian changelog](CHANGELOG.md). New releases require matching version sections in both files.
 
+## 0.17.13
+
+- Determine health from the central HUD icon. White killer-power rings and adjacent yellow bars cannot manufacture an injury. Deep wound is evaluated separately only for an injured portrait.
+- Recognize the central hook symbol despite red lighting and animations; its geometry takes precedence over injury and sacrifice lookalikes. Brief pickup/carry flashes cannot create false events. A confirmed unhook starts both timers once.
+- Show only the nickname, state and portrait in the live journal. Visible HUD thumbnails remain in match-scoped memory only; hide the internal bot takeover marker from journals while preserving correct player attribution. A single secondary HUD miss does not imply loss of gameplay.
+- Verified the supplied footage for injury, downing, carrying and hooking. Unhook was checked with a synthetic continuation and regression tests; native overlays and other HUD variants still require live gameplay validation.
+
 ## 0.17.12
 
 - Fix Twitch badge flicker: partial visual tracking updates only successfully located labels, preserving the other windows and independent per-player visual anchors.

@@ -53,7 +53,7 @@ def open_live_timeline(parent,controller,language,embedded=False,set_enabled=Non
     ttk.Label(header,textvariable=elapsed,style="Heading.TLabel").pack(side="left",padx=15)
     status=tk.StringVar(master=win);ttk.Label(body,textvariable=status,style="Muted.TLabel",wraplength=820).pack(anchor="w",pady=(6,8))
     slots=ttk.Frame(body,style="Card.TFrame",padding=12);slots.pack(fill="x")
-    from PIL import ImageTk
+    from PIL import Image,ImageTk
     from dbd_tracker.character_artwork import portrait_tile
     portrait=[];portrait_icons=[];portrait_keys=[None]*4
     for i in range(4):
@@ -141,16 +141,13 @@ def open_live_timeline(parent,controller,language,embedded=False,set_enabled=Non
                 rawname=LIVE_STATES.get(stable,(L("Ожидание","Waiting"),L("Ожидание","Waiting")))[not ru]
                 name=snap["names"].get(str(i)) or L(f"Выживший {i+1}",f"Survivor {i+1}")
                 character=character_for_name(name) if character_for_name else None
-                key=(character,name,getattr(portraits,"generation",None))
+                captured=snap.get("portrait_tiles",(None,)*4)[i]
+                key=(character,name,getattr(portraits,"generation",None),captured)
                 if portrait_keys[i]!=key:
-                    tile=portrait_tile(portraits if character else None,"survivor",character or name,40,42)
+                    tile=Image.frombytes("RGB",(40,42),captured) if captured else portrait_tile(portraits if character else None,"survivor",character or name,40,42)
                     photo=ImageTk.PhotoImage(tile,master=win)
                     portrait_icons[i].configure(image=photo);portrait_icons[i].photo=photo;portrait_keys[i]=key
-                extra=[]
-                if obs and stable and mode=="recording":
-                    if obs.activities[i] and obs.activities[i]+"_start" in LABELS:extra.append(LABELS[obs.activities[i]+"_start"][not ru])
-                    if obs.chases[i]:extra.append(L("Погоня","Chase"))
-                display=(f"{name}\n{rawname}"+("\n"+" · ".join(extra) if extra else ""),theme.OK if stable=="free" else COLORS.get(stable,theme.MUTED))
+                display=(f"{name}\n{rawname}",theme.OK if stable=="free" else COLORS.get(stable,theme.MUTED))
                 if state["slot_display"][i]!=display:
                     widget.configure(text=display[0],fg=display[1]);state["slot_display"][i]=display
             objective=snap.get("objectives") or {}

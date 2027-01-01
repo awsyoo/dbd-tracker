@@ -237,12 +237,12 @@ class StateTransitions(unittest.TestCase):
         self.sample(5,"free",generators=0);self.sample(5.2,"free",generators=0)
         self.assertEqual(len([e for e in self.r.events if e.type=="generators_complete"]),1)
 
-    def test_visible_deep_wound_overrides_conflicting_healthy_portrait(self):
+    def test_healthy_portrait_overrides_conflicting_adjacent_marker(self):
         for t in (1,1.2):
             self.sample(t,"free",deep_wounds=(True,False,False,False))
-        self.assertEqual(self.r.stable[0],"injured")
-        self.assertEqual(len(self.events("deep_wound")),1)
-        self.assertEqual(len(self.events("injured")),1)
+        self.assertEqual(self.r.stable[0],"free")
+        self.assertFalse(self.events("deep_wound"))
+        self.assertFalse(self.events("injured"))
 
     def test_healthy_portrait_cannot_start_self_treatment(self):
         for t in (1,1.2):self.sample(t,"free",activities=("self_heal","idle","idle","idle"))
