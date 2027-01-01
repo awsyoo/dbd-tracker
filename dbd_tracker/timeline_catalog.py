@@ -101,7 +101,7 @@ def notification_details(key):
     if result["group"]=="power":result["killer"]="THE LEGION"
     return result
 
-IGNORED_NOTIFICATIONS={"bleeding","gate open","chase","chased","escaped","hooked","caught!","entity summoned","sacrifice","hatch closed"}
+IGNORED_NOTIFICATIONS={"bleeding","gate open","chase","chased","escaped","hooked","caught!","entity summoned","sacrifice","hatch closed","deep cut","deep wound","mend","mending","глубокая рана","подлатывание"}
 
 def ignored_event(event):
     return event["type"]=="recovered" or event["type"].startswith("recover_dying") or (event["type"]=="score" and canonical_notification(event["payload"].get("event","")) in IGNORED_NOTIFICATIONS)

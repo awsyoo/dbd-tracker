@@ -18,6 +18,17 @@ from PIL import Image
 from dbd_tracker.map_catalog import BY_ID, MAPS, match_map, match_filename, normalize
 from dbd_tracker.recognition.detectors.maps import detect_map, map_candidates, read_map_banner, read_map_banner_evidence
 
+DEFAULT_INTRO_REGION=(.015,.72,.52,.99)
+# The exact TAB layout depends on the game HUD scale. The default covers the
+# menu, and the editor can narrow it to just the visible title.
+DEFAULT_TAB_REGION=(.01,.035,.99,.97)
+
+def valid_map_region(value):
+    if not isinstance(value,(tuple,list)) or len(value)!=4:return False
+    if not all(type(v) in (float,int) and 0<=v<=1 for v in value):return False
+    x,y,r,b=value
+    return r-x>=.025 and b-y>=.015
+
 @dataclass
 class OverlaySettings:
     enabled: bool = False
@@ -29,6 +40,8 @@ class OverlaySettings:
     monitor: str = "game"
     selected: str = "coaltower"
     game_language: str = "en"
+    intro_region: tuple = DEFAULT_INTRO_REGION
+    tab_region: tuple = DEFAULT_TAB_REGION
 
     @classmethod
     def load(cls, path):
@@ -45,6 +58,8 @@ class OverlaySettings:
         if isinstance(raw.get("selected"),str) and raw["selected"] in BY_ID:out.selected=raw["selected"]
         if raw.get("monitor") in ("game","other"):out.monitor=raw["monitor"]
         if raw.get("game_language") in ("en","ru"):out.game_language=raw["game_language"]
+        for name in ("intro_region","tab_region"):
+            if valid_map_region(raw.get(name)):setattr(out,name,tuple(raw[name]))
         return out
 
     def save(self,path):
@@ -134,10 +149,31 @@ def map_window_layout(rect, image_size, settings, hint=""):
     sy=max(top,min(y-band-gap,bottom-surface_height))
     return (sx,sy,surface_width,surface_height), (x-sx,band+gap,w,h), band, font
 
-def region(rect, zone):
+def region(rect, zone, settings=None):
     x,y,r,b=rect;w,h=r-x,b-y
-    bounds=(.015,.76,.68,.97) if zone=="map" else (.76,.85,.99,.99)
+    if zone=="map":bounds=settings.intro_region if settings else DEFAULT_INTRO_REGION
+    elif zone=="tab":bounds=settings.tab_region if settings else DEFAULT_TAB_REGION
+    else:bounds=(.76,.85,.99,.99)
     return tuple(round(v) for v in (x+w*bounds[0],y+h*bounds[1],x+w*bounds[2],y+h*bounds[3]))
+
+class TabRetry:
+    """Observe only the TAB key, without interception or synthetic input."""
+    def __init__(self,pressed=None):
+        self.pressed=pressed or self._pressed
+        self.until=0.
+
+    @staticmethod
+    def _pressed():
+        if sys.platform!="win32":return False
+        import ctypes
+        state=ctypes.windll.user32.GetAsyncKeyState
+        return bool(state(0x09)&0x8000) and not (state(0x12)&0x8000 or state(0x11)&0x8000)
+
+    def active(self,now,eligible):
+        if not eligible:
+            self.until=0.;return False
+        if self.pressed():self.until=now+1.5
+        return now<self.until
 
 def read_end_label(read,image):
     from dbd_tracker.ocr_filters import local_text_contrast
@@ -215,6 +251,27 @@ class Ocr:
         return [(str(text).strip(),float(conf)) for text,conf in result or []]
 
 
+def preview_map_ocr(image,bounds,source,language,models,display_language):
+    """Run the actual title OCR on a calibration image, without voting."""
+    from dbd_tracker.recognition.detectors.maps import read_live_banner,read_tab_banner
+    if not valid_map_region(bounds) or source not in ("intro_region","tab_region") or language not in ("en","ru"):
+        raise ValueError("Invalid map recognition settings")
+    crop=image.crop(region((0,0,*image.size),"map",OverlaySettings(intro_region=tuple(bounds))))
+    ocr=Ocr(models,language)
+    lines=[]
+    def read(sample):
+        result=ocr.read_banner(sample)
+        lines.extend(text for text,confidence in result if confidence>=.65 and text not in lines)
+        return result
+    try:
+        if source=="tab_region":map_id,_,_=read_tab_banner(read,crop,wide=tuple(bounds)==DEFAULT_TAB_REGION)
+        else:map_id,_,_=read_live_banner(read,crop)
+        return BY_ID[map_id].label(display_language) if map_id else "", " | ".join(lines)[:240]
+    finally:
+        worker=getattr(ocr.engine,"worker",None)
+        if worker is not None:worker.close()
+
+
 class OverlayController:
     """Tk owns the state/UI; only one worker reads small crops at a time."""
     def __init__(self,root,home,find_window,blocked=lambda:False, capture_broker=None,ocr_pool=None):
@@ -274,7 +331,7 @@ class OverlayController:
             if not active():return
             if self.ocr is None or self.ocr_language!=language:
                 self.ocr=Ocr(self.home/"models",language,self.ocr_pool) if self.ocr_pool is not None else Ocr(self.home/"models",language);self.ocr_language=language
-            map_box=region(rect,"map")
+            map_box=region(rect,"map",self.settings)
             end_box=region(rect,"end") if check_end else None
             bounds=tuple((min if i<2 else max)(map_box[i],end_box[i]) for i in range(4)) if end_box else map_box
             if not active():return

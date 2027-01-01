@@ -131,8 +131,42 @@ def _search(colour,div,scales,bounds=None):
     return best
 
 
+def standard_row_structure(image):
+    """Verify the standard panel by its long, regularly spaced dividers.
+
+    Player banners, portraits and perk colours can change independently of
+    this geometry. Test several disjoint horizontal segments so a short
+    decorative edge cannot substitute for a scoreboard row boundary.
+    """
+    if abs(image.width-REFERENCE_SIZE[0])>45:return False
+    gray=np.asarray(image.convert("L"),dtype=np.float32)
+    # The top of each row is about 24px above the identity baseline.
+    offsets=[]
+    for i in range(6):
+        expected=274+i*PITCH_Y
+        best=None
+        for y in range(round(expected)-11,round(expected)+12):
+            if not 6<=y<gray.shape[0]-6:continue
+            band=gray[y-1:y+2,80:1064].min(0)
+            upper=gray[y-6:y-3,80:1064].mean(0)
+            lower=gray[y+4:y+7,80:1064].mean(0)
+            contrast=(upper+lower)*.5-band
+            segments=np.array_split(contrast,8)
+            votes=sum(float(np.mean(s>=5))>=.40 and float(np.median(s))>=3 for s in segments)
+            strength=float(np.clip(contrast,0,35).mean())
+            rank=(votes,strength)
+            if best is None or rank>best[0]:best=(rank,y-expected)
+        if best and best[0][0]>=5 and best[0][1]>=4:offsets.append(best[1])
+    if len(offsets)<4:return False
+    med=float(np.median(offsets))
+    return sum(abs(v-med)<=7 for v in offsets)>=4
+
+
 def locate(image):
     """Return reference transform and explicit evidence status."""
+    # A conventional scoreboard with custom banners and hidden killer perks
+    # has stronger geometric evidence than the coloured-perk search.
+    if standard_row_structure(image):return ScoreboardLayout(verified=True)
     # Search once per saved scoreboard, not continuously during gameplay.
     scales=np.arange(.58,1.321,.025)
     lower_tiers=False

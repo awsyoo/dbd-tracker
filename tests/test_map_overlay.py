@@ -254,3 +254,35 @@ class MapOverlayTests(unittest.TestCase):
                 self.assertTrue(win.visible);win.hide();self.assertFalse(win.visible)
                 win.destroy();page.destroy();c.close()
         finally:root.destroy()
+
+    def test_native_map_calibration_saves_each_region_independently(self):
+        import tkinter as tk
+        from tkinter import ttk
+        from dbd_tracker.overlay_view import open_map_regions
+        root=tk.Tk()
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                c=OverlayController(root,Path(d),lambda:None)
+                top=open_map_regions(root,c,"en");root.update()
+                def walk(widget):
+                    for child in widget.winfo_children():
+                        yield child;yield from walk(child)
+                widgets=list(walk(top))
+                canvas=next(w for w in widgets if isinstance(w,tk.Canvas))
+                source=next(w for w in widgets if isinstance(w,ttk.Combobox))
+                def select(x,y,r,b):
+                    canvas.event_generate("<ButtonPress-1>",x=x,y=y)
+                    canvas.event_generate("<B1-Motion>",x=r,y=b)
+                    canvas.event_generate("<ButtonRelease-1>",x=r,y=b);root.update()
+                w,h=canvas.winfo_width(),canvas.winfo_height()
+                select(round(w*.08),round(h*.75),round(w*.40),round(h*.90))
+                source.current(1);source.event_generate("<<ComboboxSelected>>");root.update()
+                select(round(w*.60),round(h*.12),round(w*.90),round(h*.25))
+                next(w for w in widgets if isinstance(w,ttk.Button) and w.cget("text")=="Save").invoke()
+                saved=OverlaySettings.load(c.path)
+                self.assertLess(saved.intro_region[0],.2)
+                self.assertLess(saved.intro_region[2],.5)
+                self.assertGreater(saved.tab_region[0],.5)
+                self.assertGreater(saved.tab_region[2],.8)
+                c.close()
+        finally:root.destroy()

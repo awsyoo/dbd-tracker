@@ -6,7 +6,6 @@ from tkinter import ttk,filedialog,messagebox
 from PIL import Image,ImageTk
 from dbd_tracker.hook_timers import HudProfile,ROLES,core_box,suggested_profile,adjust_box,builtin_references,observe_icon,classify_observation,timer_face,FADE_SECONDS,TimerFace
 from dbd_tracker.hook_timer_window import draw_slot
-from dbd_tracker.hook_stage import HookFace, bar_box, read_hook_bar
 from dbd_tracker import desktop_theme as theme
 from dbd_tracker.ui_controls import VisibleRefresh,bind_scrollwheel
 
@@ -54,11 +53,7 @@ def calibrate_dialog(parent,controller,role,shot,language,on_saved):
         refs=builtin_references()
         for i,(x,y,d) in enumerate(p.centres((0,0,w,h)),1):
             name,_=classify_observation(observe_icon(shot.crop(core_box((x,y,d)))),refs)
-            reading=read_hook_bar(shot.crop(bar_box((x,y,d)))) if name=="hooked" else None
-            if name=="hooked":
-                canvas.create_rectangle(*(v*ratio for v in bar_box((x,y,d))),outline="#ed7777",dash=(3,2),tags="guide")
-            states.append(str(i)+": "+labels.get(name,tr("Неясно","Unknown"))+
-                          (f" · {round(reading.fraction*100)}%" if reading else ""))
+            states.append(str(i)+": "+labels.get(name,tr("Неизвестно","Unknown")))
             x*=ratio;y*=ratio;d*=ratio
             color="#f4c84d" if name=="hooked" else "#ddaafa"
             canvas.create_oval(x-d/2,y-d/2,x+d/2,y+d/2,outline=color,width=2,tags="guide")
@@ -92,7 +87,9 @@ def calibrate_dialog(parent,controller,role,shot,language,on_saved):
     def save():
         try:
             profile=HudProfile.from_box(bounds,w,h)
-            controller.settings.profiles[role]=profile
+            controller.settings.profiles={r:profile for r in ROLES}
+            calibration=getattr(controller,"calibration",None)
+            if calibration is not None:calibration.save((w,h),{"hud.portraits":{"box":list(bounds),"expected":""}})
             controller.save(True);on_saved();close()
         except (ValueError,OSError) as exc:messagebox.showerror("DBD Tracker",str(exc),parent=top)
     ttk.Button(footer,text=tr("Отмена","Cancel"),command=close).pack(side="right")
@@ -107,9 +104,8 @@ def open_timers(parent,controller,language):
     row=ttk.Frame(page);row.pack(fill="x",pady=(8,10))
     ds=tk.BooleanVar(master=page,value=cfg.ds);endurance=tk.BooleanVar(master=page,value=cfg.endurance)
     revive=tk.BooleanVar(master=page,value=cfg.revive_endurance)
-    hook_stage=tk.BooleanVar(master=page,value=cfg.hook_stage)
     def save(reset=False):
-        cfg.ds=ds.get();cfg.endurance=endurance.get();cfg.revive_endurance=revive.get();cfg.hook_stage=hook_stage.get()
+        cfg.ds=ds.get();cfg.endurance=endurance.get();cfg.revive_endurance=revive.get()
         revive_toggle.configure(state="normal" if cfg.endurance else "disabled")
         controller.save(reset)
     ttk.Checkbutton(row,text=tr("Воля к жизни (Решающий удар) · 60 с","Will to Live (Decisive Strike) · 60s"),variable=ds,command=lambda:save(True)).pack(side="left")
@@ -118,10 +114,7 @@ def open_timers(parent,controller,language):
                                   variable=revive,command=lambda:save(True))
     revive_toggle.pack(anchor="w",pady=(0,5))
     if not cfg.endurance:revive_toggle.configure(state="disabled")
-    ttk.Checkbutton(page,text=tr("Таймер стадии крюка · по полоске HUD","Hook stage timer · from HUD bar"),
-                    variable=hook_stage,command=lambda:save(True)).pack(anchor="w",pady=(0,5))
-    ttk.Label(page,text=tr("Отсчёты приблизительные. Крюк: ‖ означает предполагаемую паузу, число показывает остаток при обычной скорости; скрытый HUD не считывается. Функция экспериментальная; одобрения BHVR нет.",
-        "Countdowns are estimates. Hook: ‖ indicates an inferred pause, with remaining normal-speed seconds; hidden HUD is not read. Experimental; not approved by BHVR."),
+    ttk.Label(page,text=tr("Таймеры являются оценкой по смене состояния HUD.", "Countdowns are estimates based on HUD transitions."),
         style="Muted.TLabel",wraplength=760).pack(anchor="w",pady=(0,8))
     body=ttk.Frame(page);body.pack(fill="both",expand=True)
     left_area=ttk.Frame(body);left_area.pack(side="left",fill="both",expand=True,padx=(0,16))
@@ -140,7 +133,7 @@ def open_timers(parent,controller,language):
     def current_role():return ROLES[max(0,combo.current())]
     def refresh():
         p=cfg.profiles.get(current_role())
-        info.set(tr("Расположение: ","Placement: ")+(tr("сохранено","saved") if p else tr("автоматический поиск","automatic detection"))+
+        info.set(tr("Расположение: ","Placement: ")+(tr("сохранено","saved") if p else tr("не настроено","not calibrated"))+
                  (" · "+tr("Распознавание встроено","Detection built in") if builtin_references() else ""))
     combo.bind("<<ComboboxSelected>>",lambda _:refresh())
     ttk.Label(left,textvariable=info,style="Muted.TLabel",wraplength=400).pack(anchor="w",pady=(0,4))
@@ -207,14 +200,10 @@ def open_timers(parent,controller,language):
     canvas.pack(fill="x",pady=(5,6))
     preview=[None,0.]
     preview_key=[None]
-    preview_kind=tk.StringVar(master=page,value="hook" if cfg.hook_stage and not (cfg.ds or cfg.endurance) else "protection")
     def demo(index):
         preview[:]=[index,time.monotonic()]
-        if not controller.blocked():controller.preview(index,current_role(),hook=preview_kind.get()=="hook")
+        if not controller.blocked():controller.preview(index,current_role())
         page.refresh_loop.cancel();page.refresh_loop.wake()
-    kind=ttk.Frame(right);kind.pack(fill="x",pady=(0,4))
-    ttk.Radiobutton(kind,text=tr("Защита","Protection"),variable=preview_kind,value="protection").pack(side="left")
-    ttk.Radiobutton(kind,text=tr("Крюк","Hook"),variable=preview_kind,value="hook").pack(side="left",padx=8)
     test=ttk.Frame(right);test.pack(fill="x")
     for i in range(4):ttk.Button(test,text=str(i+1),width=3,command=lambda i=i:demo(i)).pack(side="left",padx=(0,4))
     ttk.Label(right,text=tr("Нажми номер слота для теста. F10 скрывает оба модуля, F9 сбрасывает таймеры.",
@@ -223,7 +212,7 @@ def open_timers(parent,controller,language):
         elapsed=time.monotonic()-preview[1]
         animated=preview[0] is not None and elapsed<8+FADE_SECONDS
         # Idle canvas is static. Only redraw when the visual state changes.
-        key=(preview[0],round(elapsed*12),cfg.scale,preview_kind.get()) if animated else ("idle",)
+        key=(preview[0],round(elapsed*12),cfg.scale) if animated else ("idle",)
         if preview_key[0]!=key:
             preview_key[0]=key
             canvas.delete("all")
@@ -234,18 +223,8 @@ def open_timers(parent,controller,language):
                 canvas.create_arc(x-14,y-2,x+14,y+22,start=0,extent=180,fill="#8b8e99",outline="")
                 canvas.create_text(x+36,y,text=str(i+1),fill="#a9acb4",anchor="w")
                 if animated and preview[0]==i:
-                    if preview_kind.get()=="hook":
-                        remaining=36-min(elapsed,4)
-                        # Native-style bar only in the demo; the live overlay
-                        # draws the capsule, not a second progress bar.
-                        for a,b,f in ((.73,1.35,1.),(1.39,2.01,remaining/70)):
-                            canvas.create_rectangle(x+d*a,y+d*.30,x+d*b,y+d*.42,fill="#393338",outline="")
-                            canvas.create_rectangle(x+d*a,y+d*.30,x+d*(a+(b-a)*f),y+d*.42,fill="#b95053",outline="")
-                        draw_slot(canvas,x,y,d,None,None,cfg.scale,now=time.monotonic(),
-                                  hook=HookFace(1,remaining,elapsed>=4,elapsed<4,remaining/70))
-                    else:
-                        draw_slot(canvas,x,y,d,timer_face(48-elapsed) if elapsed<8 else TimerFace(40.,max(0.,1+(8-elapsed)/FADE_SECONDS)),
-                                  timer_face(8-elapsed),cfg.scale,now=time.monotonic())
+                    draw_slot(canvas,x,y,d,timer_face(48-elapsed) if elapsed<8 else TimerFace(40.,max(0.,1+(8-elapsed)/FADE_SECONDS)),
+                              timer_face(8-elapsed),cfg.scale,now=time.monotonic())
         labels={"disabled":tr("Таймеры выключены","Timers disabled"),"calibrate":tr("Настрой расположение HUD","Calibrate HUD placement"),
                 "missing_signatures":tr("Не найдена база распознавания","Missing detection signatures"),"discovering":tr("Поиск HUD в игре","Searching for in-game HUD"),"suspended":tr("Оверлей скрыт (F10)","Overlay hidden (F10)"),"tracking":tr("HUD отслеживается","Tracking HUD"),"waiting":tr("Ожидание окна DBD","Waiting for DBD")}
         live=controller.last_states.get(controller.active or current_role(),())

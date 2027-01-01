@@ -174,12 +174,12 @@ class ScoreboardInbox:
             if include_manual:self.manual.clear()
 
 
-def scoreboard_heading(image,read,*,wide=True,fast=False):
+def scoreboard_heading(image,read,*,wide=True,fast=False,box=None):
     """True: recognized title; False: explicit overlay; None: not readable."""
     from dbd_tracker.game_phase import exact_scoreboard_heading,in_match_overlay_heading
     from dbd_tracker.ocr_filters import local_text_contrast
     w,h=image.size
-    title=image.crop((0,round(h*.045),round(w*.32),round(h*.18)))
+    title=image.crop(box if box is not None else (0,round(h*.045),round(w*.32),round(h*.18)))
     def verified(lines):
         if in_match_overlay_heading(lines):return False
         if exact_scoreboard_heading(lines):return True
@@ -193,14 +193,19 @@ def scoreboard_heading(image,read,*,wide=True,fast=False):
     result=check(read(title))
     if result is not None or fast:return result
     result=check(read(local_text_contrast(title)))
-    if result is not None or not wide:return result
+    if result is not None or not wide or box is not None:return result
     broader=image.crop((0,round(h*.015),round(w*.50),round(h*.29)))
     return check(read(local_text_contrast(broader)))
 
 
-def detect_scoreboard(image,read,*,wide=True):
+def detect_scoreboard(image,read,*,wide=True,calibration=None):
     """An actual row structure, not a title by itself, identifies a scoreboard."""
-    from dbd_tracker.recognition.detectors.scoreboard import inspect_scoreboard
+    from dbd_tracker.recognition.detectors.scoreboard import inspect_scoreboard,CalibratedScoreboard,inspect_calibrated
+    if calibration is not None:
+        regions=CalibratedScoreboard.from_store(calibration,image.size)
+        if regions is None:return False
+        if scoreboard_heading(image,read,wide=False,box=regions.title) is not True:return False
+        return inspect_calibrated(image,regions).accepts(True)
     evidence=inspect_scoreboard(image)
     if not evidence.candidate:return False
     return evidence.accepts(scoreboard_heading(image,read,wide=wide,fast=evidence.strong))
@@ -217,15 +222,22 @@ class MapFrames:
     def quality(image):
         import numpy as np
         from PIL import ImageFilter
-        crop=image.crop((0,0,round(image.width*.80),image.height)).convert("L")
-        crop.thumbnail((480,140))
-        a=np.asarray(crop,dtype=np.float32)
-        b=np.asarray(crop.filter(ImageFilter.GaussianBlur(2)),dtype=np.float32)
-        ink=(a-b>12)&(a>65)
+        crop=image.convert("RGB")
+        crop.thumbnail((640,280))
+        rgb=np.asarray(crop,dtype=np.float32)
+        gray=crop.convert("L")
+        a=np.asarray(gray,dtype=np.float32)
+        b=np.asarray(gray.filter(ImageFilter.GaussianBlur(2)),dtype=np.float32)
+        # Keep fading pale letters as well as bright ones, and downweight
+        # saturated scenery instead of letting it crowd the retained queue.
+        peak=float(np.percentile(a,98))
+        sat=rgb.max(2)-rgb.min(2)
+        ink=(a-b>max(4,peak*.075))&(a>max(18,peak*.40))&(sat<np.maximum(23,rgb.max(2)*.27))
         # Text forms groups of horizontal strokes; prefer a distinct row
         # of readable glyphs over uniformly dark or bright scenery.
         if not ink.size:return 0.
-        return float(np.percentile(ink.mean(axis=1),90)-ink.mean()*.45)
+        rows=ink.mean(axis=1)
+        return float(np.percentile(rows,95)-ink.mean()*.45+max(0.,rows.max()-np.median(rows))*.35)
 
     def offer(self,image,at):
         import hashlib
@@ -266,18 +278,21 @@ class MapFrames:
 
 class MatchScreenMonitor:
     """Independent visual scoreboard watcher and retained intro-banner worker."""
-    def __init__(self,capture,models,language,enabled,need_map,map_callback,map_snapshot,stop,monitor=None,capture_banner=None,on_scoreboard=lambda at:None,session_id=lambda at:"",always_detect=False,ocr_pool=None,title_ocr_pool=None):
+    def __init__(self,capture,models,language,enabled,need_map,map_callback,map_snapshot,stop,monitor=None,capture_banner=None,on_scoreboard=lambda at:None,session_id=lambda at:"",always_detect=False,ocr_pool=None,title_ocr_pool=None,*,capture_tab=None,tab_active=lambda:False,tab_wide=lambda:True,tab_callback=None):
         import queue
         self.capture=capture;self.models=models;self.language=language
         self.enabled=enabled;self.need_map=need_map;self.map_callback=map_callback
         self.map_snapshot=map_snapshot;self.stop=stop;self.monitor=monitor;self.capture_banner=capture_banner;self.on_scoreboard=on_scoreboard
         self.inbox=ScoreboardInbox();self.frames=MapFrames()
+        self.tab_frames=MapFrames(limit=4)
+        self.capture_tab=capture_tab;self.tab_active=tab_active;self.tab_wide=tab_wide;self.tab_callback=tab_callback
         self.session_id=session_id;self.always_detect=always_detect
         self.ocr_pool=ocr_pool;self.title_ocr_pool=title_ocr_pool
         self.map_detector=None
         from dbd_tracker.recognition.detectors.scoreboard import ScoreboardDetector
         self.scoreboard_detector=ScoreboardDetector()
         self.error="";self.map_error="";self.workers=[]
+        self.map_capture_error="";self.last_map_read=("","",False)
         self.last_title=None
         self.title_scoreboard=False
         self.last_heading=None
@@ -310,20 +325,58 @@ class MatchScreenMonitor:
 
     def _run(self):
         import time
+        from dbd_tracker.recognition.detectors.scoreboard import CalibratedScoreboard,calibrated_text_ink,inspect_calibrated
         pass_number=0
         last_title_check=float("-inf")
         while not self.stop.is_set():
             start=time.monotonic()
+            calibration=getattr(self,"calibration",None)
             try:
                 enabled=self.enabled()
                 if not enabled:self.inbox.absent()  # Pause delivery; never discard an already queued snapshot.
                 need_map=self.need_map()
-                if enabled or self.always_detect or (need_map and self.capture_banner is None):
+                observe=enabled or self.always_detect
+                if calibration is not None:
+                    phase=getattr(self,"scoreboard_phase",lambda:"unknown")()
+                    observe=observe and phase in ("unknown","match","results") and getattr(self,"scoreboard_ready",lambda:True)()
+                if observe or (need_map and self.capture_banner is None):
                     result=self.capture()
                     image,at=result if isinstance(result,tuple) else (result,time.monotonic())
                     if self.monitor and not isinstance(result,tuple):self.monitor.capture("scoreboard_watch",True,(at-start)*1000)
                     if need_map and self.capture_banner is None:self._submit_map(image,at)
-                    if enabled or self.always_detect:
+                    if observe and calibration is not None:
+                        # The title is the authoritative marker. A calibrated profile never
+                        # falls back to a layout search or to any other region of the frame.
+                        revision=getattr(calibration,"revision",None)
+                        regions=CalibratedScoreboard.from_store(calibration,image.size)
+                        self.title_scoreboard=False
+                        if regions is not None:
+                            title=image.crop(regions.title)
+                            if calibrated_text_ink(title):
+                                import hashlib
+                                language=self.language()
+                                token=(language,regions.title,hashlib.blake2b(title.tobytes(),digest_size=16).digest())
+                                if token!=self.last_title or (self.last_heading is None and at-last_title_check>=.6):
+                                    from contextlib import nullcontext
+                                    from dbd_tracker.recognition.scheduler import Priority
+                                    try:
+                                        read=self._reader(language,self.engines)
+                                        with (self.title_ocr_pool.guard(lambda:not self.stop.is_set(),priority=Priority.CRITICAL,key="scoreboard_watch") if self.title_ocr_pool is not None else nullcontext()):
+                                            self.last_heading=scoreboard_heading(image,read,wide=False,box=regions.title)
+                                    except Exception:
+                                        self.last_heading=None;self.engines.clear()
+                                    self.last_title=token;last_title_check=at
+                                if self.last_heading is True:
+                                    self.title_scoreboard=inspect_calibrated(image,regions).accepts(True)
+                            else:self.last_title=None;self.last_heading=None
+                        else:self.last_title=None;self.last_heading=None
+                        if self.monitor:self.monitor.scan("scoreboard_watch",(time.monotonic()-at)*1000)
+                        if self.title_scoreboard and not self.stop.is_set() and revision==getattr(calibration,"revision",None):
+                            if self.always_detect:self.on_scoreboard(at)
+                            if self.enabled() and self.inbox.offer(ScoreboardSnapshot(image,at,self.map_snapshot(at),self.session_id(at))):
+                                if not self.always_detect:self.on_scoreboard(at)
+                        else:self.inbox.absent()
+                    elif observe:
                         pass_number+=1
                         evidence=self.scoreboard_detector.inspect(image,at)
                         # Never start OCR on gameplay merely to look for a title.
@@ -352,32 +405,50 @@ class MatchScreenMonitor:
                                 if not self.always_detect:self.on_scoreboard(at)
                         elif not self.title_scoreboard:self.inbox.absent()
                     self.error=""
+                elif calibration is not None:
+                    self.last_title=None;self.last_heading=None;self.title_scoreboard=False;self.inbox.absent()
             except Exception as exc:
                 self.error=str(exc)[:160]
                 self.inbox.absent()
-            self.stop.wait(max(.05,.25-(time.monotonic()-start)))
+            self.stop.wait(max(.05,(.5 if calibration is not None else .25)-(time.monotonic()-start)))
 
     def _map_capture(self):
         import time
         if self.capture_banner is None:return
+        next_at=0.;prior_tab=False
         while not self.stop.is_set():
             start=time.monotonic()
-            if self.need_map():
+            tab=self.capture_tab is not None and self.tab_active()
+            interval=getattr(self,"map_interval",lambda:.10)()
+            # Explicit TAB retry is a short, user-triggered two-frame burst.
+            # Poll the key cheaply, not the OCR, to avoid missing brief presses.
+            due=start>=next_at or tab and not prior_tab
+            if due and self.need_map():
                 try:
-                    result=self.capture_banner()
+                    revision=getattr(getattr(self,"calibration",None),"revision",None)
+                    result=(self.capture_tab if tab else self.capture_banner)()
                     image,at=result if isinstance(result,tuple) else (result,time.monotonic())
                     if self.monitor and not isinstance(result,tuple):self.monitor.capture("map_watch",True,(at-start)*1000)
-                    self.frames.offer(image,at)
-                except Exception:pass
-            self.stop.wait(max(.05,.25-(time.monotonic()-start)))
+                    if revision==getattr(getattr(self,"calibration",None),"revision",None):
+                        (self.tab_frames if tab else self.frames).offer(image,at)
+                    self.map_capture_error=""
+                except Exception as exc:
+                    from dbd_tracker.capture_broker import CaptureCancelled
+                    if not isinstance(exc,CaptureCancelled):self.map_capture_error=str(exc)[:160]
+                next_at=start+(min(interval,.25) if tab else interval)
+            prior_tab=tab
+            self.stop.wait(.05 if self.capture_tab is not None else max(.025,min(.10,next_at-time.monotonic())))
 
     def _maps(self):
         import time
-        from dbd_tracker.recognition.detectors.maps import read_live_banner
+        from dbd_tracker.recognition.detectors.maps import read_live_banner,read_tab_banner
         engines={}
         while not self.stop.is_set():
             try:
-                frame=self.frames.take(time.monotonic())
+                revision=getattr(getattr(self,"calibration",None),"revision",None)
+                frame=self.tab_frames.take(time.monotonic())
+                tab=frame is not None
+                if frame is None:frame=self.frames.take(time.monotonic())
                 if frame is None:self.stop.wait(.12);continue
                 image,at=frame
                 if self.map_snapshot(at):continue
@@ -394,9 +465,13 @@ class MatchScreenMonitor:
                 from dbd_tracker.recognition.scheduler import Priority
                 from dbd_tracker.recognition.validation import fresh
                 with (self.ocr_pool.guard(lambda:not self.stop.is_set() and fresh(at,20),priority=Priority.MEDIUM,key="map_watch") if self.ocr_pool is not None else nullcontext()):
-                    map_id,verified,exact=self.map_detector.read_live(read,image,language) if self.map_detector is not None else read_live_banner(read,image)
+                    if tab:map_id,verified,exact=read_tab_banner(read,image,wide=self.tab_wide())
+                    else:map_id,verified,exact=self.map_detector.read_live(read,image,language) if self.map_detector is not None else read_live_banner(read,image)
                 if self.monitor:self.monitor.scan("map_watch",(time.monotonic()-started)*1000)
-                if map_id and not self.stop.is_set():self.map_callback(map_id,at,verified,exact)
+                self.last_map_read=("tab" if tab else "intro",map_id or "",bool(verified))
+                if map_id and not self.stop.is_set() and revision==getattr(getattr(self,"calibration",None),"revision",None):
+                    callback=self.tab_callback if tab else self.map_callback
+                    if callback:callback(map_id,at,verified,exact)
                 self.map_error=""
             except Exception as exc:
                 from dbd_tracker.capture_broker import CaptureCancelled

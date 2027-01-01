@@ -157,7 +157,7 @@ class LiveRegressions(unittest.TestCase):
         result=sample(9,"free",.74)
         self.assertEqual({t.kind for t in result.transitions},{"unhook"})
 
-    def test_confirmed_hook_does_not_prevent_profile_recovery(self):
+    def test_confirmed_hook_never_triggers_new_geometry_search(self):
         from dbd_tracker.hook_timers import TimerController,suggested_profile
         from tempfile import TemporaryDirectory
         game=SimpleNamespace(bbox=(0,0,1920,1080))
@@ -171,7 +171,9 @@ class LiveRegressions(unittest.TestCase):
             c.portrait_detector=Mock()
             with patch.object(c,"_discover_profile",return_value=("killer",suggested_profile(),[PortraitReading("free",.9)]*4)) as discover:
                 c._scan(c.generation,game,c._profiles())
-            discover.assert_called_once()
+            discover.assert_not_called()
+            self.assertEqual(c._profiles(),{"killer":suggested_profile()})
+            self.assertEqual(broker.capture.call_count,1)
 
 
     def test_managed_visual_path_does_not_call_ocr_in_lobby(self):

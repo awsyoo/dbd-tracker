@@ -44,6 +44,7 @@ from dbd_tracker.storage.recognition_queue import PersistentInbox, encode_image,
 from dbd_tracker.storage.export_queue import ExportQueue
 from dbd_tracker.storage.backup import daily
 from dbd_tracker.notifications import Notifications
+from dbd_tracker.calibration import CalibrationStore
 
 LOG = logging.getLogger("dbd_tracker.runtime")
 
@@ -53,6 +54,9 @@ class CoreRuntime:
                  register_hotkeys=True):
         self.cfg = dict(cfg)
         self.store, self.data, self.config_path = store, Path(data), Path(config_path)
+        self.calibration=CalibrationStore(self.data/"calibration.json")
+        self._calibration_lock=threading.Lock()
+        self._calibration_frame=None
         self.portal = portal or OverlayPortal()
         self.stop = threading.Event()
         self.events = queue.Queue()
@@ -125,7 +129,9 @@ class CoreRuntime:
         self.overlay = self._own(OverlayController(root, data, self.foreground, blocked, self.captures, pool))
         self.timers = self._own(TimerController(root, data, self.foreground, blocked, self.captures))
         self.timers.portrait_detector = self.recognition.portraits
-        self.recognition.portraits.set_references(self.timers.settings.references)
+        # State templates are shipped by the application, not captured from
+        # arbitrary user portraits during calibration.
+        self.recognition.portraits.set_references({})
         self.streamers = self._own(StreamerController(root, data,
             lambda: self.captures.find_window(require_foreground=False), blocked, domain.CHARACTERS,
             lambda: cfg.get("my_nickname", ""), self.store.encounter_counts, self.store.remember_twitch,
@@ -143,6 +149,9 @@ class CoreRuntime:
         self.phases.portrait_detector = self.recognition.portraits
         self.phases.map_detector = self.recognition.maps
         self.phases.scoreboard_detector = self.recognition.scoreboard
+        for controller in (self.timers,self.timeline,self.streamers,self.phases):
+            controller.calibration=self.calibration
+        self.recognition.scoreboard.calibration=self.calibration
         for controller in (self.overlay, self.timers, self.timeline, self.streamers):
             controller.state_bridge = self.bridge
             controller.phase = self.bridge.current
@@ -170,15 +179,37 @@ class CoreRuntime:
                                   state_events.MapConfirmed, state_events.GameStateChanged)) else None)
         self.engine.bus.subscribe(lambda event: self.timeline.apply_portraits(event)
             if isinstance(event, state_events.PortraitsConfirmed) else None)
+        from dbd_tracker.map_overlay import TabRetry,DEFAULT_TAB_REGION
+        tab_retry=TabRetry()
+        def tab_active():return tab_retry.active(time.monotonic(),self.bridge.current()=="match" and self.foreground() is not None)
+        def map_needed():
+            if not cfg.get("map_tracking_enabled",True) or self.bridge.map_hint():return False
+            target=self.foreground()
+            if target is None:return False
+            if tab_active():return self.calibration.absolute("map.tab",target.bbox) is not None
+            phase=self.bridge.current();snap=self.engine.snapshot()
+            if phase not in ("unknown","search","lobby","loading","match"):return False
+            if phase=="match" and snap.session and time.monotonic()-snap.session.started_at>15:return False
+            return self.calibration.absolute("map.intro",target.bbox) is not None
+        def map_capture(key):
+            from dbd_tracker.capture_broker import CaptureCancelled
+            def crop(rect):
+                box=self.calibration.absolute(key,rect)
+                if box is None:raise CaptureCancelled("Map area not calibrated for this resolution")
+                return box
+            return self.captures.watch("map_watch",crop)
         self.monitor = self._own(MatchScreenMonitor(lambda: self.captures.watch("scoreboard_watch"),
             data/"overlays"/"models", lambda: self.overlay.settings.game_language,
             lambda: cfg.get("auto_record_matches", True),
-            lambda: cfg.get("map_tracking_enabled", True) and self.bridge.current() in
-                ("unknown","menu","search","loading","lobby","match") and not self.bridge.map_hint(),
+            map_needed,
             lambda map_id, at, verified, exact: self.events.put(("map_evidence", map_id, at, verified, exact)),
             lambda at: self.bridge.map_for(at) if cfg.get("map_tracking_enabled", True) else "",
             self.stop, self.captures.monitor,
-            capture_banner=lambda: self.captures.watch("map_watch", lambda rect: region(rect, "map")),
+            capture_banner=lambda:map_capture("map.intro"),
+            capture_tab=lambda:map_capture("map.tab"),
+            tab_active=tab_active,
+            tab_wide=lambda:False,
+            tab_callback=lambda map_id,at,verified,exact:self.events.put(("map_evidence",map_id,at,verified,exact,"map_tab")),
             on_scoreboard=lambda at: self.events.put(("scoreboard_seen", at)),
             session_id=self.bridge.match_for, always_detect=True,
             ocr_pool=self.recognition.banner_ocr, title_ocr_pool=self.recognition.title_ocr))
@@ -186,6 +217,16 @@ class CoreRuntime:
             (e := self.session_evidence(snap.at)) and e[0] == snap.match_id and e[2]))
         self.monitor.map_detector = self.recognition.maps
         self.monitor.scoreboard_detector = self.recognition.scoreboard
+        self.monitor.calibration=self.calibration
+        self.monitor.map_interval=lambda:domain.capture_interval(cfg,"maps")
+        self.monitor.scoreboard_phase=lambda:self.bridge.current() if time.monotonic()-self.engine.snapshot().phase_at<15 else "unknown"
+        def scoreboard_ready():
+            from dbd_tracker.recognition.detectors.scoreboard import CalibratedScoreboard
+            target=self.foreground()
+            if target is None:return False
+            l,t,r,b=target.bbox
+            return CalibratedScoreboard.from_store(self.calibration,(r-l,b-t)) is not None
+        self.monitor.scoreboard_ready=scoreboard_ready
         self._started = True
         self.exports.request("csv")
         if cfg.get("auto_sync_google") and cfg.get("spreadsheet_id"):
@@ -232,7 +273,7 @@ class CoreRuntime:
                 started = time.perf_counter()
                 if reader is None or self.recognition_reset.is_set():
                     self.recognition_reset.clear()
-                    reader = domain.Reader(dict(self.cfg))
+                    reader = domain.Reader(dict(self.cfg),calibration=self.calibration)
                 self.store.load_references(reader.references)
                 image = decode_image(self.jobs.image(job.id))
                 rows = self.recognition.run_retained(lambda: reader.read(image))
@@ -359,8 +400,8 @@ class CoreRuntime:
     def _hotkeys(self):
         from ctypes import wintypes
         u = ctypes.windll.user32
-        from dbd_tracker.hotkeys import registered_hotkeys, CAPTURE_ID, OVERLAYS_ID, MAP_ID
-        with registered_hotkeys(u) as registered:
+        from dbd_tracker.hotkeys import registered_hotkeys, CAPTURE_ID, OVERLAYS_ID, MAP_ID, CALIBRATION_ID
+        with registered_hotkeys(u,calibration=True) as registered:
             if CAPTURE_ID not in registered:
                 self.events.put(("error", "F9 unavailable"))
             if OVERLAYS_ID not in registered:
@@ -385,6 +426,12 @@ class CoreRuntime:
                     self.events.put(("overlay_toggle",))
                 elif msg.wParam == MAP_ID:
                     self.events.put(("map_toggle",))
+                elif msg.wParam == CALIBRATION_ID:
+                    try:
+                        image=self.captures.calibration_image(self.foreground())
+                        with self._calibration_lock:self._calibration_frame=image.copy()
+                        self.events.put(("calibration_captured",))
+                    except Exception as exc:self.events.put(("error",str(exc)))
 
     def _capture_key(self, request):
         try:
@@ -394,6 +441,9 @@ class CoreRuntime:
             frame = self.captures.key_frame(request)
             at = FrameTime(FrameStamp.from_frame(frame))
             image = frame.image()
+            from dbd_tracker.recognition.detectors.scoreboard import CalibratedScoreboard
+            if CalibratedScoreboard.from_store(self.calibration,image.size) is None:
+                raise ValueError("Сначала настройте итоговую таблицу в Калибровке / Calibrate the scoreboard first.")
             self.captures.monitor.capture("scoreboard", False, (time.perf_counter()-started)*1000)
             map_id = self.bridge.map_for(at) if self.cfg.get("map_tracking_enabled", True) else ""
             if not self.monitor.inbox.offer_manual(ScoreboardSnapshot(image, at, map_id, self.bridge.match_for(at))):
@@ -414,7 +464,7 @@ class CoreRuntime:
         kind, *args = event
         if kind == "map_evidence":
             if self.cfg.get("map_tracking_enabled", True):
-                self.bridge.map_observation(args[0], args[1], args[2], "map_watch", args[3])
+                self.bridge.map_observation(args[0], args[1], args[2], args[4] if len(args)>4 else "map_watch", args[3])
         elif kind == "scoreboard_seen":
             self.bridge.scoreboard(args[0])
         elif kind == "overlay_toggle":
@@ -454,6 +504,8 @@ class CoreRuntime:
             self.revision += 1
         elif kind == "manual_captured":
             self.status = "captured"
+        elif kind == "calibration_captured":
+            self.ui_events.put(("calibration_captured",None))
         elif kind == "export_done":
             if not args[2]:
                 self.last_error = args[1]
@@ -499,6 +551,7 @@ class CoreRuntime:
                 "map_id": session.map_id if session else "", "capture": self.capture.status.value,
                 "capture_metrics": asdict(self.capture.metrics()), "recognition": self.recognition.stats(), "portrait_validation": self.engine.portrait_stats(),
                 "phase_error": self.phases.error, "map_ocr_error": self.monitor.map_error,
+                "map_capture_error":self.monitor.map_capture_error,"map_last_read":self.monitor.last_map_read,
                 "overlays": self.manager.diagnostics(), "timers_status": self.timers.status,
                 "twitch_status": self.streamers.status, "twitch_rows": rows,
                 "twitch_lobby_role": self.streamers.journal.role if self.streamers.journal.active and snap.phase.value=="lobby" and snap.pending.value in ("unknown","lobby") and self.streamers.lobby_epoch==snap.lobby_epoch else "",
@@ -540,8 +593,8 @@ class CoreRuntime:
         def apply():
             controller = {"maps": self.overlay, "timers": self.timers, "streamers": self.streamers}[name]
             allowed = {
-                "maps": {"enabled","automatic","opacity","size","x","y","monitor","selected","game_language"},
-                "timers": {"ds","endurance","revive_endurance","hook_stage","delay","scale","opacity","profile_mode"},
+                "maps": {"enabled","automatic","opacity","size","x","y","monitor","selected","game_language","intro_region","tab_region"},
+                "timers": {"ds","endurance","revive_endurance","delay","scale","opacity"},
                 "streamers": {"enabled","show_offline","language","provider","badge_scale","background_capture","client_id","nickname_tolerance"},
             }[name]
             if not set(values) <= allowed:
@@ -552,6 +605,10 @@ class CoreRuntime:
             if name == "maps":
                 if not 0 <= proposed.x <= 1 or not 0 <= proposed.y <= 1 or not 10 <= proposed.size <= 65 or not 15 <= proposed.opacity <= 100:
                     raise ValueError("Invalid map layout")
+                from dbd_tracker.map_overlay import valid_map_region
+                if not valid_map_region(proposed.intro_region) or not valid_map_region(proposed.tab_region):
+                    raise ValueError("Invalid map recognition region")
+                proposed=replace(proposed,intro_region=tuple(proposed.intro_region),tab_region=tuple(proposed.tab_region))
             elif name == "timers":
                 if not 70 <= proposed.scale <= 130 or not 30 <= proposed.opacity <= 100 or not -2 <= proposed.delay <= 4:
                     raise ValueError("Invalid timer layout")
@@ -582,15 +639,34 @@ class CoreRuntime:
         return self.scheduler.submit(apply).result(timeout=8)
 
     def calibrate(self, role, box, width, height):
+        return self.save_calibration((width,height),{"hud.portraits":{"box":list(box),"expected":""}})
+
+    def _reset_calibration_workers(self):
+        for controller in (self.phases,self.timers,self.timeline,self.streamers):
+            controller.generation+=1
+        self.streamers.clear("calibration_required")
+        self.timeline.text_epoch+=1
+        self.engine._portraits.interrupt()
+        for frames in (self.monitor.frames,self.monitor.tab_frames):
+            with frames.lock:frames.items.clear();frames.seen.clear()
+        self.monitor.last_title=None;self.monitor.last_heading=None
+        self.recognition_reset.set();self.revision+=1
+
+    def save_calibration(self,size,entries):
         def apply():
-            if role not in ("survivor", "killer"):
-                raise ValueError("Invalid HUD role")
-            profile = HudProfile.from_box(box, width, height)
-            if profile is None:
-                raise ValueError("Invalid HUD box")
-            self.timers.settings.profiles[role] = profile
-            self.timers.save(reset=True)
+            if "hud.portraits" in entries and entries["hud.portraits"] is not None:
+                HudProfile.from_box(entries["hud.portraits"]["box"],*size)
+            self.calibration.save(size,entries);self._reset_calibration_workers();return self.calibration.snapshot()
         return self.scheduler.submit(apply).result(timeout=8)
+
+    def import_calibration(self,raw):
+        def apply():
+            self.calibration.import_profile(raw);self._reset_calibration_workers();return self.calibration.snapshot()
+        return self.scheduler.submit(apply).result(timeout=8)
+
+    def last_calibration_frame(self):
+        with self._calibration_lock:
+            return self._calibration_frame.copy() if self._calibration_frame is not None else None
 
     def preview_overlay(self, name, role="survivor"):
         def preview():

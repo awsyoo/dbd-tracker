@@ -169,6 +169,8 @@ class JournalPanel(ttk.Frame):
             "main_menu":tr("Главный экран · ожидание лобби","Main screen · waiting for lobby"),
             "paused":tr("Пауза · последний снимок сохранён","Paused · last snapshot retained"),
             "killer_emblem":tr("Не распознан признак лобби","Lobby marker not recognized"),
+            "calibration_required":tr("Настройте зоны лобби в калибровке","Calibrate lobby regions first"),
+            "lobby_role":tr("Не распознан однозначный маяк роли","Lobby role marker not confirmed"),
             "survivor_identity":tr("Не найден свой ник в лобби выживших","Own name not found in survivor lobby"),
             "lobby_controls":tr("Не распознаны кнопки лобби","Lobby controls not recognized"),
             "lobby":lobby_status_text(journal.role,tr),

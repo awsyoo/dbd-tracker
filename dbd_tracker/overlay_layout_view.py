@@ -6,7 +6,6 @@ from PIL import Image, ImageTk
 from dbd_tracker import desktop_theme as theme
 from dbd_tracker.hook_timers import HudProfile, suggested_profile, adjust_box, TimerSettings
 from dbd_tracker.hook_timer_window import draw_slot
-from dbd_tracker.hook_stage import HookFace
 from dbd_tracker.map_overlay import fit_rect, OverlaySettings
 
 
@@ -96,8 +95,7 @@ def open_layout(parent,maps,timers,streamers,language):
             p=draft["profiles"].get(role(),suggested_profile())
             for n,(x,y,d) in enumerate(p.centres(rect)):
                 if not shot:canvas.create_oval(x-d/2,y-d/2,x+d/2,y+d/2,fill="#41434c",outline="#797b87")
-                if n==1:draw_slot(canvas,x,y,d,None,None,draft["timer_size"],min_x=l,hook=HookFace(1,22),max_x=l+w)
-                else:draw_slot(canvas,x,y,d,35,7,draft["timer_size"],min_x=l,max_x=l+w)
+                draw_slot(canvas,x,y,d,35,7,draft["timer_size"],min_x=l)
             box=p.box(rect)
         geometry["box"]=box
         if box:

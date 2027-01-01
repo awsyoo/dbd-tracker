@@ -99,7 +99,15 @@ class GameStateEngine:
         if f.sequence not in votes:return session
         strong={v.map_id for v in votes.values() if v.verified}
         candidates={v.map_id for v in votes.values()}
-        accepted=next(iter(strong)) if len(strong)==1 else next(iter(candidates)) if not strong and len(candidates)==1 and len(votes)>=2 else None
+        # Two agreeing exact TAB reads are a separate, explicit recovery
+        # source. A single weak fading intro must not block that recovery.
+        # Conflicting TAB reads or contradictory verified votes still do.
+        tab=[v for v in votes.values() if v.source=="map_tab" and v.map_exact]
+        tab_ids={v.map_id for v in tab}
+        accepted=next(iter(strong)) if len(strong)==1 else None
+        if not strong:
+            if len(tab)>=2 and len(tab_ids)==1:accepted=next(iter(tab_ids))
+            elif len(candidates)==1 and len(votes)>=2:accepted=next(iter(candidates))
         if accepted is None:return session
         return replace(session,map_id=accepted,map_sequence=max(v.frame.sequence for v in votes.values() if v.map_id==accepted))
     def _verified_intro(self,session,o):
@@ -162,6 +170,9 @@ class GameStateEngine:
         # Historical map evidence may enrich the exact archived session but
         # can never change phase, current map or an unrelated match.
         if o.kind==Kind.MAP:
+            # A TAB menu is positive map evidence only for the already known
+            # match at capture time, never evidence of a new match boundary.
+            if o.source=="map_tab" and session is None:return False
             if self._intro_pair(o,now):return True
             if session is None and b.capture==C.RUNNING and f.window_epoch==b.window_epoch and self._verified_intro(b.session,o):
                 session=b.session

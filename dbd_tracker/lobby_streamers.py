@@ -251,6 +251,92 @@ def slot_vacant(image,observation):
 
 CONTROL_BOXES=((.75,.90,.89,.95),(.045,.928,.115,.965))
 
+CALIBRATED_CONTROLS=("lobby.ready","lobby.back")
+CALIBRATED_ROLES=("killer","survivor")
+
+
+def calibrated_lobby_regions(calibration,size):
+    """Return only completed user-approved lobby profiles at this exact size."""
+    controls=calibration.boxes(CALIBRATED_CONTROLS,size)
+    roles={}
+    if controls:
+        for role in CALIBRATED_ROLES:
+            keys=(f"lobby.{role}.marker",*(f"lobby.{role}.nick.{n}" for n in range(1,5)))
+            boxes=calibration.boxes(keys,size)
+            if boxes:roles[role]=boxes
+    return controls,roles
+
+
+def _normalized_box(box,size):
+    return tuple(v/d for v,d in zip(box,size*2))
+
+
+def _inside(box,region):
+    return bool(box) and region[0]<=box[0]<=box[2]<=region[2] and region[1]<=box[1]<=box[3]<=region[3]
+
+
+def calibrated_slot_observation(lines,catalog,my_nick,region):
+    """One approved region, one nickname (or one character/name pair)."""
+    readable=[line for line in lines if _inside(line.box,region) and line.confidence>=.69 and 1<len(line.text.strip())<=64]
+    if not readable:return None
+    readable.sort(key=lambda line:(line.box[1],line.box[0]))
+    header=None;character=""
+    if len(readable)>1:
+        first=readable[0]
+        if first.confidence>=.72 and not re.search(r"[_#-]\s*[0-9oOlI]{1,3}$",first.text.strip()) and catalog.match(first.text):
+            header=first;character=catalog.match(first.text)
+            readable=[line for line in readable[1:] if line.box[1]>=first.box[3]-.003]
+        # Never pick the most optimistic of any conflicting text candidates.
+        if len({line.text.strip().casefold() for line in readable})!=1:return None
+    if not readable:return None
+    line=max(readable,key=lambda x:x.confidence)
+    name=line.text.strip()
+    if my_nick.strip() and name.casefold()==my_nick.strip().casefold():state="self"
+    elif catalog.anonymous(name,character) or re.match(r"^(?:BOT|БОТ)(?:\s|$)",name,re.I):
+        state="anonymous";name=catalog.anonymous_label(name)
+    elif not candidates(name):state="unsupported"
+    else:state="candidate"
+    return Observation(name,character,state,min(header.confidence,line.confidence) if header else line.confidence,
+                       line.box,header.box if header else ())
+
+
+def _calibrated_slot_box(calibration,size,role,observation):
+    """Locate a previously observed label in its one approved slot."""
+    if role not in CALIBRATED_ROLES:return None
+    boxes=calibration.boxes(tuple(f"lobby.{role}.nick.{n}" for n in range(1,5)),size)
+    if not boxes:return None
+    matches=[box for box in boxes if _inside(observation.box,_normalized_box(box,size)) and
+             (not observation.header_box or _inside(observation.header_box,_normalized_box(box,size)))]
+    return matches[0] if len(matches)==1 else None
+
+
+def calibrated_slot_unchanged(calibration,role,previous,current,observation,*,nickname_only=False):
+    if previous.size!=current.size or observation.state in ("unreadable","ambiguous_ocr"):return False
+    box=_calibrated_slot_box(calibration,current.size,role,observation)
+    if not box:return False
+    l,t,r,b=box;w,h=current.size
+    def local(region):
+        return ((region[0]*w-l)/(r-l),(region[1]*h-t)/(b-t),
+                (region[2]*w-l)/(r-l),(region[3]*h-t)/(b-t))
+    a,p=previous.crop(box),current.crop(box)
+    # Internal visual verification is clipped even when the OCR line lies
+    # right against a calibrated edge. It never relocates the ROI.
+    return label_unchanged(a,p,local(observation.box),threshold=.95) and (
+        nickname_only or not observation.header_box or label_unchanged(a,p,local(observation.header_box),threshold=.95))
+
+
+def calibrated_slot_vacant(calibration,role,image,observation):
+    if image is None:return False
+    box=_calibrated_slot_box(calibration,image.size,role,observation)
+    return bool(box and label_blank(image.crop(box),(0,0,1,1)))
+
+
+def calibrated_controls_unchanged(calibration,role,previous,current):
+    if previous.size!=current.size or role not in CALIBRATED_ROLES:return False,False,False
+    boxes=calibration.boxes((*CALIBRATED_CONTROLS,f"lobby.{role}.marker"),current.size)
+    if not boxes:return False,False,False
+    return tuple(label_unchanged(previous.crop(box),current.crop(box),(0,0,1,1)) for box in boxes)
+
 def lobby_visual_evidence(previous,current,rows,tracked=None):
     """Compare only player text and controls, not animated lobby scenery."""
     boxes=[o.box for o in rows if o.box and o.state!="unreadable"]
@@ -552,7 +638,70 @@ class LobbyOCR:
         return [replace(o,state="unreadable",nickname=f"@unreadable:{key(o.character)}:{round((o.box[0]+o.box[2])*12.5)}")
                 if o.state=="candidate" and o.nickname not in known else o for o in rows]
 
+    def _calibrated_scan(self,image,catalog,my_nick,audit):
+        """No guessed roles, moving rectangles, or fallback whole-scene reads."""
+        self.partial_scan=False;self.lobby_role="";self.gate_reason="calibration_required"
+        calibration=self.calibration
+        controls,roles=calibrated_lobby_regions(calibration,image.size)
+        if not roles:return False,[]
+        read=lambda box:self.read_control(image,_normalized_box(box,image.size))
+        ready,back=(read(box) for box in controls)
+        if any(key(text) in MENU_WORDS|SEARCH_WORDS|LOADING_WORDS for text in (ready,back)):
+            self.gate_reason="main_menu";return False,[]
+        if not lobby_controls((ready,back)):
+            self.gate_reason="lobby_controls";return False,[]
+        own=my_nick.strip() or getattr(self,"known_self_name","").strip()
+        # If the user has not supplied their nickname, only an explicitly
+        # calibrated profile label may be used as independent identity.
+        if not own and (profile:=calibration.box("lobby.profile",image.size)):
+            own=read(profile).strip()
+        matched=[]
+        for role,(marker,*_) in roles.items():
+            text=read(marker)
+            expected=calibration.expected(f"lobby.{role}.marker",image.size)
+            if expected and key(expected):
+                proved=key(text)==key(expected)
+            elif role=="killer":proved=key(text) in catalog.killers
+            else:proved=bool(own and text.strip().casefold()==own.casefold())
+            if proved:matched.append(role)
+        if len(matched)!=1:
+            self.gate_reason="lobby_role";return False,[]
+        role=self.lobby_role=matched[0]
+        self.gate_reason="lobby"
+        getattr(self,"on_controls",lambda:None)()
+        import hashlib
+        cache=getattr(self,"calibrated_cache",{})
+        next_cache={};rows=[];all_cached=True
+        for slot,box in enumerate(roles[role][1:],1):
+            region=_normalized_box(box,image.size)
+            crop=image.crop(box)
+            token=(image.size,role,slot,box,getattr(self,"language","en"),
+                   hashlib.blake2b(crop.tobytes(),digest_size=16).digest())
+            if token in cache:lines=cache[token]
+            else:
+                # Preprocess only these very pixels; resizing concerns OCR
+                # input quality, not UI geometry or a spatial search.
+                lines=self.read_zone(image,region,mask="local",scale=2)
+                all_cached=False
+            next_cache[token]=lines
+            row=calibrated_slot_observation(lines,catalog,own,region)
+            if row:rows.append(row)
+        self.calibrated_cache=next_cache
+        self.partial_scan=all_cached
+        # Overlapping boxes may have read a nickname twice. Fail closed on
+        # ambiguity, including the identity of the user's own slot.
+        rows=[replace(o,state="ambiguous_ocr") if sum(q.nickname.casefold()==o.nickname.casefold() for q in rows)>1 else o for o in rows]
+        if role=="survivor" and not any(o.state=="self" for o in rows):
+            if not own or not getattr(self,"known_survivor",False):
+                self.gate_reason="survivor_identity"
+                return False,[]
+            rows=self._safe_survivor_rows(rows)
+        if audit is not None:audit.extend(rows)
+        return True,[Player(o.character,o.nickname,o.box) for o in rows if o.state=="candidate"]
+
     def scan(self, image, catalog, my_nick, audit=None):
+        if getattr(self,"calibration",None) is not None:
+            return self._calibrated_scan(image,catalog,my_nick,audit)
         self.partial_scan=False;self.lobby_role=""
         self.gate_reason="killer_emblem"
         ready=self.read_control(image,READY_BOX)
@@ -1007,6 +1156,21 @@ class StreamerController:
         if getattr(self,"state_bridge",None):return self.phase() in ("unknown","menu","search","lobby")
         return not self.outside_lobby()
 
+    def calibration_ready(self,game):
+        calibration=getattr(self,"calibration",None)
+        if calibration is None:return True
+        l,t,r,b=game.bbox
+        return bool(calibrated_lobby_regions(calibration,(r-l,b-t))[1])
+
+    def _track_label(self,previous,current,o,role,*,strict=False,nickname_only=False):
+        calibration=getattr(self,"calibration",None)
+        if calibration is None:return track_slot(previous,current,o,strict=strict,nickname_only=nickname_only)
+        return o if calibrated_slot_unchanged(calibration,role,previous,current,o,nickname_only=nickname_only) else None
+
+    def _slot_vacant(self,image,o,role):
+        calibration=getattr(self,"calibration",None)
+        return slot_vacant(image,o) if calibration is None else calibrated_slot_vacant(calibration,role,image,o)
+
     def lobby_visible(self,now):
         if not self.lobby or self.outside_lobby() or self.frame_wait:return False
         if getattr(self,"state_bridge",None):
@@ -1054,7 +1218,7 @@ class StreamerController:
         """Cheap foreground-only exit check, independent of queued OCR."""
         try:
             def valid():
-                return not self.closed and generation==self.generation and self.settings.enabled and not self.suspended and self.find_window()==game and self.foreground(game)
+                return not self.closed and generation==self.generation and self.settings.enabled and not self.suspended and self.find_window()==game and self.foreground(game) and self.calibration_ready(game)
             if not valid():return
             if self.capture_broker is None:raise CaptureCancelled("Shared capture unavailable")
             image,_,at=self.capture_broker.capture(game,"streamers_visual",game.bbox,valid,borrow_full=True,include_timestamp=True)
@@ -1063,26 +1227,35 @@ class StreamerController:
             ref_at,ref_image,rows=reference
             anchors=dict(self.visual_anchors) or {o.nickname:(ref_at,ref_image,o) for o in rows}
             tracked=[];vacant=set();verified=set()
+            role=self.journal.role
             for name,(_,previous,o) in anchors.items():
-                moved=track_slot(previous,image,o,strict=True)
-                if moved is None and o.state=="candidate":moved=track_slot(previous,image,o,strict=True,nickname_only=True)
+                moved=self._track_label(previous,image,o,role,strict=True)
+                if moved is None and o.state=="candidate":moved=self._track_label(previous,image,o,role,strict=True,nickname_only=True)
                 if moved is not None:
                     tracked.append(moved);verified.add(name)
                 else:
-                    moved=track_slot(previous,image,o)
+                    moved=self._track_label(previous,image,o,role)
                     if moved is not None:tracked.append(moved)
-                    elif slot_vacant(image,o):vacant.add(name)
-            evidence=lobby_visual_evidence(ref_image,image,rows,tracked)
+                    elif self._slot_vacant(image,o,role):vacant.add(name)
+            calibration=getattr(self,"calibration",None)
+            if calibration is None:evidence=lobby_visual_evidence(ref_image,image,rows,tracked)
+            else:
+                ready,back,marker=calibrated_controls_unchanged(calibration,role,ref_image,image)
+                if tracked and marker and (ready or back):evidence="lobby"
+                elif not tracked and not ready and not marker and (len(rows)>=2 or (not back and vacant)):evidence="departed"
+                else:evidence="unknown"
             if valid():self.messages.put(("visual",generation,at,ref_at,evidence,tracked,vacant,image,verified))
         except (CaptureCancelled,OSError,RuntimeError):return
 
     @measured_scan("streamers","capture_broker")
     def _scan(self,generation,game,language):
         try:
-            def active():return not self.closed and generation==self.generation and not self.blocked() and self.find_window()==game and self.settings.enabled and not self.suspended and self.can_scan_lobby()
+            def active():return not self.closed and generation==self.generation and not self.blocked() and self.find_window()==game and self.settings.enabled and not self.suspended and self.can_scan_lobby() and self.calibration_ready(game)
             if not active():return
             if self.ocr is None or self.ocr_language!=language:
                 self.ocr=LobbyOCR(self.home/"models",language,self.ocr_pool) if self.ocr_pool is not None else LobbyOCR(self.home/"models",language);self.ocr_language=language
+            calibration=getattr(self,"calibration",None)
+            self.ocr.calibration=calibration
             if not active():return
             def grab():
                 if not self.foreground(game):
@@ -1102,7 +1275,7 @@ class StreamerController:
                 self.messages.put(("captured",generation,captured_at))
             if not active():return
             reference=self.visual_reference
-            reuse=(reference and self.lobby and time.monotonic()-self.last_full_ocr<3
+            reuse=(calibration is None and reference and self.lobby and time.monotonic()-self.last_full_ocr<3
                     and len(reference[2])==4 and all(o.state not in {"unreadable","ambiguous_ocr"} for o in reference[2])
                     and all(o.state!="candidate" or o.nickname in self.members.visits for o in reference[2]))
             moved=track_rows(reference[1],image,reference[2],strict=True) if reuse else []
@@ -1127,12 +1300,17 @@ class StreamerController:
                 return fresh,fresh_at
             def verified_rows(rows,fresh):
                 verified=[]
+                role=getattr(self.ocr,"lobby_role","")
                 for o in rows:
-                    moved=track_slot(image,fresh,o,strict=True)
-                    if moved is None and o.state=="candidate":moved=track_slot(image,fresh,o,strict=True,nickname_only=True)
+                    moved=self._track_label(image,fresh,o,role,strict=True)
+                    if moved is None and o.state=="candidate":moved=self._track_label(image,fresh,o,role,strict=True,nickname_only=True)
                     if moved is not None:verified.append(moved)
-                    elif not o.header_box and slot_text_unchanged(image,fresh,o):verified.append(o)
-                if (verified and any(label_unchanged(image,fresh,box) for box in CONTROL_BOXES)
+                    elif calibration is None and not o.header_box and slot_text_unchanged(image,fresh,o):verified.append(o)
+                if calibration is None:controls_ok=any(label_unchanged(image,fresh,box) for box in CONTROL_BOXES)
+                else:
+                    ready,back,marker=calibrated_controls_unchanged(calibration,role,image,fresh)
+                    controls_ok=marker and (ready or back)
+                if (verified and controls_ok
                         and (not any(o.state=="self" for o in rows) or any(o.state=="self" for o in verified))):
                     return verified
                 return []
@@ -1164,13 +1342,14 @@ class StreamerController:
                     if active():self.messages.put(("stale",generation,original_at))
                     return
             names={o.nickname.casefold() for o in audit}
-            missing={n for n,old in tuple(self.roster.rows.items()) if n.casefold() not in names and slot_vacant(vacancy_image,old)}
+            role=getattr(self.ocr,"lobby_role","") or self.journal.role
+            missing={n for n,old in tuple(self.roster.rows.items()) if n.casefold() not in names and self._slot_vacant(vacancy_image,old,role)}
             matched=set();changed=set()
             # Distinguish a transcription error from a real new nickname in
             # the same slot, independently of the character's outfit.
             for n,(at,previous,old) in tuple(self.visual_anchors.items()):
                 if n.casefold() in names or at>captured_at or not any(self.roster.close(old,o) for o in audit):continue
-                if track_slot(previous,vacancy_image,old,strict=True,nickname_only=True) is not None:matched.add(n)
+                if self._track_label(previous,vacancy_image,old,role,strict=True,nickname_only=True) is not None:matched.add(n)
                 else:changed.add(n)
             if active():self.messages.put(("scan",generation,lobby,players,audit,self.ocr.gate_reason,captured_at,original_at,missing,vacancy_image,getattr(self.ocr,"lobby_role",""),True,matched,changed))
         except CaptureCancelled:return
@@ -1524,6 +1703,13 @@ class StreamerController:
             if not self.settings.enabled and (self.scan_worker is None or not self.scan_worker.is_alive()):
                 self.ocr=None;self.ocr_language=None
             game=self.find_window() if active else None
+            calibration_required=bool(game and not self.calibration_ready(game))
+            if calibration_required:
+                if self.lobby or self.game is not None or self.roster.rows:
+                    self.clear("calibration_required")
+                    self.game=None
+                self.status="calibration_required"
+                game=None
             if game!=self.game:
                 if game:
                     identity=(getattr(game,"hwnd",id(game)),getattr(game,"pid",None))
@@ -1537,7 +1723,7 @@ class StreamerController:
                 self.game=game
                 self.notify()
             if not game:
-                reason=("disabled" if not self.settings.enabled else "phase_wait" if not self.can_scan_lobby()
+                reason=("calibration_required" if calibration_required else "disabled" if not self.settings.enabled else "phase_wait" if not self.can_scan_lobby()
                         else "paused" if self.suspended or self.blocked() else "waiting")
                 if self.journal.reason!=reason:
                     if self.lobby and active:self.journal.reason=reason

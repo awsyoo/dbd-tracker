@@ -13,6 +13,23 @@ from dbd_tracker.timeline_hud import classify_state
 
 
 class HudHealthRegression(unittest.TestCase):
+    def test_injury_reference_cannot_override_a_healthy_copper_portrait(self):
+        image=Image.new("RGB",(96,96),(35,37,30));draw=ImageDraw.Draw(image)
+        draw.ellipse((15,8,80,87),fill=(155,82,54))
+        draw.ellipse((30,18,70,72),fill=(186,140,113))
+        draw.line((15,73,80,29),fill=(151,100,66),width=5)
+        from dbd_tracker.timeline_hud import injury_slash
+        self.assertFalse(injury_slash(image))
+        obs=HudObservation(None,True,False)
+        with patch("dbd_tracker.timeline_hud.references",return_value={"injured":"injury","free":"face"}), \
+             patch("dbd_tracker.timeline_hud.score_bank",side_effect=lambda _,bank:{"injury":.94,"face":.81}.get(bank,-1) if isinstance(bank,str) else -1), \
+             patch("dbd_tracker.timeline_hud.classify_observation",return_value=("injured",.95)):
+            self.assertEqual(classify_state(image,obs)[0],"free")
+            draw.line((8,77,88,17),fill=(230,40,30),width=5)
+            self.assertTrue(injury_slash(image))
+            self.assertEqual(classify_state(image,obs)[0],"injured")
+            self.assertIsNone(classify_state(Image.new("RGB",(96,96)),HudObservation(None,False,True))[0])
+
     def test_outer_ring_and_yellow_marker_do_not_create_injury(self):
         im=Image.new("RGB",(96,96),(22,29,33))
         draw=ImageDraw.Draw(im)
@@ -24,11 +41,9 @@ class HudHealthRegression(unittest.TestCase):
         draw.ellipse((5,5,91,91),outline="white",width=8)
         detector=PortraitDetector()
         core=core_box((48,48,96))
-        with patch("dbd_tracker.timeline_hud.deep_wound",return_value=True) as bar:
-            reading=detector.with_wound(detector.read(im.crop(core)),im)
-            self.assertEqual(reading.state,"free")
-            self.assertIs(reading.deep_wound,False)
-            bar.assert_not_called()
+        reading=detector.read(im.crop(core))
+        self.assertEqual(reading.state,"free")
+        self.assertFalse(hasattr(reading,"deep_wound"))
         for offset in (-4,2,8):
             draw.line((5,78+offset,91,15+offset),fill=(220,55,42),width=3)
         self.assertEqual(detector.read(im.crop(core)).state,"injured")

@@ -2,7 +2,6 @@
 from collections import OrderedDict, deque
 from dbd_tracker.recognition.scheduler import Priority
 from dbd_tracker.recognition.validation import fresh
-from dbd_tracker.recognition.detectors.portraits import wound_box
 from dbd_tracker.performance_monitor import measured_scan
 import hashlib
 import queue
@@ -17,8 +16,8 @@ from contextlib import nullcontext
 from dataclasses import replace
 from dbd_tracker.recognition_cache import ExactFeatures
 
-from dbd_tracker.hook_timers import core_box, suggested_profiles
-from dbd_tracker.timeline_hud import classify_state, deep_wound, chase_marker, collapse_bar, activity, hook_ticks, objective, hud_objectives, fractional_crop
+from dbd_tracker.hook_timers import core_box, calibrated_hud_profile
+from dbd_tracker.timeline_hud import classify_state, chase_marker, collapse_bar, activity, objective, hud_objectives, fractional_crop, calibrated_objectives
 from dbd_tracker.map_overlay import Ocr, read_end_label, read_map_banner, region
 from dbd_tracker.digit_counter import counter_box
 from dbd_tracker.ocr_filters import local_text_contrast
@@ -32,13 +31,13 @@ def bounded(rect,box):
     l,t,r,b=rect
     return max(l,round(box[0])),max(t,round(box[1])),min(r,round(box[2])),min(b,round(box[3]))
 
-HUD_INTERVALS={"chase":.20,"activity":.30,"objectives":.50,"hooks":.50}
+HUD_INTERVALS={"chase":.20,"activity":.30,"objectives":.50}
 
 
 class HudSchedule:
     def __init__(self):self.last={}
     def due(self,now,recording):
-        return frozenset(k for k,v in HUD_INTERVALS.items() if k=="chase" or not recording or now-self.last.get(k,-1e9)>=v)
+        return frozenset(k for k,v in HUD_INTERVALS.items() if not recording or now-self.last.get(k,-1e9)+1e-9>=v)
     def mark(self,now,groups):
         for group in groups:self.last[group]=now
 
@@ -73,8 +72,27 @@ def read_score_text(ocr,im):
         lines+=retry
     return scores,lines
 
-def text_snapshot(image,rect,profile,kind,role=None):
+def text_snapshot(image,rect,profile,kind,role=None,calibration=None):
     """Retain only text pixels while a potentially slow model runs."""
+    if calibration is not None:
+        if profile is None:return ()
+        l,t,r,b=rect;size=(r-l,b-t)
+        if kind=="counter":
+            x,y,d=profile.centres(rect)[-1]
+            boxes=[]
+            for layout in ((role,) if role in ("killer","survivor") else ("killer","survivor")):
+                approved=calibration.box("hud."+layout+".objective",size)
+                if approved is None:continue
+                digit=tuple(round(v-(l if i%2==0 else t)) for i,v in enumerate(counter_box(x,y,d,layout)))
+                if approved[0]<=digit[0]<digit[2]<=approved[2] and approved[1]<=digit[1]<digit[3]<=approved[3]:
+                    boxes.append(digit)
+                else:boxes.append(approved) # exact group, no inferred extension
+        elif kind.startswith("name"):
+            box=calibration.box("hud.nick."+str(int(kind[-1])+1),size);boxes=[box] if box is not None else []
+        elif kind=="scores":
+            box=calibration.box("hud.scores",size);boxes=[box] if box is not None else []
+        else:return ()
+        return tuple(image.crop(box) for box in boxes)
     if kind=="counter":
         x,y,d=profile.centres(rect)[-1]
         roles=(role,) if role in ("killer","survivor") else ("killer","survivor")
@@ -126,15 +144,20 @@ def read_text_snapshot(o,kind,images,ocr):
     return result,diagnostic
 
 
-def read_observation(now,rect,capture,ocr,profiles,recording=False,read_names=False,read_end=True,read_banner=True,read_scores=True,read_counter=True,chase_history=None,features=None,sampled=None,name_slot=None,state_reader=None,portrait_detector=None):
+def read_observation(now,rect,capture,ocr,profiles,recording=False,read_names=False,read_end=True,read_banner=True,read_scores=True,read_counter=True,chase_history=None,features=None,sampled=None,name_slot=None,state_reader=None,portrait_detector=None,calibration=None):
     """Shared screen-region recognition; capture() can read a saved frame."""
+    if calibration is not None:
+        return read_calibrated_observation(now,rect,capture,ocr,calibration,recording=recording,
+            read_names=read_names,read_scores=read_scores,read_counter=read_counter,
+            chase_history=chase_history,features=features,sampled=sampled,name_slot=name_slot,
+            state_reader=state_reader,portrait_detector=portrait_detector)
     l,t,r,b=rect;w=r-l;h=b-t
     def feature(fn,image):return features.read(fn,image) if features is not None else fn(image)
     groups=set(HUD_INTERVALS if sampled is None else sampled)
     choices=[]
-    # Calibrated geometry has priority, but a profile from the other role
-    # must not prevent acquisition on a different HUD scale.
-    candidates=list(dict.fromkeys([*profiles,*suggested_profiles(rect)])) if not recording else (profiles or suggested_profiles(rect))
+    # Offline test/replay callers likewise provide an explicit geometry.
+    candidates=list(profiles[:1])
+    if not candidates:return Observation(now,sampled=frozenset()),None,{"recognized_slots":0}
     for p in candidates:
         centers=p.centres(rect)
         x,y,d=centers[-1]
@@ -156,14 +179,10 @@ def read_observation(now,rect,capture,ocr,profiles,recording=False,read_names=Fa
     _,_,centers,states,profile,shot,group,readings=max(choices,key=lambda c:c[:2])
     def local(box):
         a,b,c,e=box;return shot.crop(tuple(round(v) for v in (a-group[0],b-group[1],c-group[0],e-group[1])))
-    if readings is not None:
-        readings=tuple(portrait_detector.with_wound(o,local(wound_box(c))) if o.state in ("free","injured") else o
-                       for o,c in zip(readings,centers))
-        states=[(o.state,o.strength) for o in readings]
     count=sum(s is not None for s,c in states)
     x,y,d=centers[-1]
     gen=None;intro=None;end=None;names=(None,)*4;scores=None;bot_slots=None
-    deep=(None,)*4;chase=(None,)*4;ready=None;collapse=None;hatch=None;activities=(None,)*4;ticks=(None,)*4
+    chase=(None,)*4;ready=None;collapse=None;hatch=None;activities=(None,)*4
     objective_verified=False
     diagnostic={"generator_ocr":None,"generator_source":None,"score_ocr":None,"recognized_slots":count}
     if count>=3 or (recording and count>=2):
@@ -216,10 +235,6 @@ def read_observation(now,rect,capture,ocr,profiles,recording=False,read_names=Fa
                         if value is not None:digits.add(value)
                     gen=next(iter(digits)) if len(digits)==1 else None
                     if gen is not None:diagnostic["generator_source"]="ocr"
-        if "activity" in groups:
-            deep=tuple(o.deep_wound for o in readings) if readings is not None else tuple(
-                feature(deep_wound,local(wound_box(c))) if state=="injured" else False if state=="free" else None
-                for c,(state,_) in zip(centers,states))
         if "chase" in groups:
             values=[]
             for i,((x,y,d),(state,_)) in enumerate(zip(centers,states)):
@@ -245,12 +260,9 @@ def read_observation(now,rect,capture,ocr,profiles,recording=False,read_names=Fa
         # power/intent/badge is never interpreted as a teammate action.
         if "activity" in groups and role=="survivor":
             activities=tuple(feature(activity,local((x+d*.78,y-d*.46,x+d*1.19,y-d*.04))) if state in ("free","injured") else "idle" if state is not None else None for (x,y,d),(state,_) in zip(centers,states))
-            activities=tuple("mend_self" if a=="self_heal" and deep[i] is True else
-                             "idle" if a=="recover_dying" else a
-                             for i,a in enumerate(activities))
+            activities=tuple("idle" if a=="recover_dying" else a for a in activities)
         diagnostic["hud_role"]=role
-        if "hooks" in groups:ticks=tuple(feature(hook_ticks,local((x+d*1.20,y-d*.34,x+d*1.53,y-d*.01))) if state is not None else None for (x,y,d),(state,_) in zip(centers,states))
-        diagnostic.update(deep_wound=deep,chase=chase,exit_ready=ready,collapse=collapse,hatch_open=hatch,activities=activities,hook_counts=ticks)
+        diagnostic.update(chase=chase,exit_ready=ready,collapse=collapse,hatch_open=hatch,activities=activities)
     if read_banner and not recording:
         intro=read_map_banner(ocr.read,capture(region(rect,"map")))
     if read_end and (count<3 or all(s in ("escaped","sacrificed","dead") for s,_ in states)):
@@ -284,7 +296,101 @@ def read_observation(now,rect,capture,ocr,profiles,recording=False,read_names=Fa
         scores,diagnostic["score_ocr"]=read_score_text(ocr,capture(score_box(rect)))
     tiles=tuple(local(core_box(c)).convert("RGB").resize((40,42)).tobytes() if valid and state in ("free","injured") else None
                 for c,(state,_) in zip(centers,states))
-    return Observation(now,valid,tuple(s for s,c in states),gen,intro,end,names,scores,tuple(c for s,c in states),bot_slots,deep,chase,ready,collapse,activities,ticks,hatch,None if sampled is None else frozenset(groups),tiles),profile,diagnostic
+    return Observation(now,valid,tuple(s for s,c in states),gen,intro,end,names,scores,tuple(c for s,c in states),bot_slots,chase,ready,collapse,activities,hatch,None if sampled is None else frozenset(groups),tiles),profile,diagnostic
+
+
+def read_calibrated_observation(now,rect,capture,ocr,calibration,*,recording=False,read_names=False,
+        read_scores=False,read_counter=False,chase_history=None,features=None,sampled=None,
+        name_slot=None,state_reader=None,portrait_detector=None):
+    """Only explicitly approved ROIs may be read in the live timeline."""
+    l,t,r,b=rect;size=(r-l,b-t)
+    profile=calibrated_hud_profile(calibration,rect)
+    diagnostic={"generator_ocr":None,"generator_source":None,"score_ocr":None,"recognized_slots":0}
+    if profile is None:return Observation(now,sampled=frozenset()),None,diagnostic
+    def box(key):
+        value=calibration.box(key,size)
+        return tuple(a+(l if i%2==0 else t) for i,a in enumerate(value)) if value is not None else None
+    def feature(fn,image):return features.read(fn,image) if features is not None else fn(image)
+    group=box("hud.portraits");shot=capture(group)
+    def local(bounds):
+        a,c,e,f=tuple(round(v) for v in bounds)
+        if not (group[0]<=a<e<=group[2] and group[1]<=c<f<=group[3]):
+            raise CaptureCancelled("Portrait outside calibration")
+        return shot.crop((a-group[0],c-group[1],e-group[0],f-group[1]))
+    centres=profile.centres(rect)
+    readings=portrait_detector.read_slots(local,centres) if portrait_detector is not None else None
+    states=[(o.state,o.strength) for o in readings] if readings is not None else [
+        feature(state_reader or classify_state,local(core_box(c))) for c in centres]
+    count=sum(state is not None for state,_ in states)
+    diagnostic["recognized_slots"]=count
+    groups=set(HUD_INTERVALS if sampled is None else sampled)
+    role=chase_history.get(("role",profile)) if chase_history is not None else None
+    gen=ready=hatch=collapse=None
+    chase=[None]*4;activities=[None]*4;names=[None]*4;bots=[];scores=None
+    objective_verified=False
+    if count>=3 or (recording and count>=2):
+        if not recording or count<3 or role is None:groups.add("objectives")
+        if "objectives" in groups:
+            obj,gen,detected_role=calibrated_objectives(calibration,rect,capture,profile,
+                features=features,read_digit=True,role_hint=role)
+            objective_verified=obj is not None
+            if detected_role:
+                role=detected_role
+                if chase_history is not None:chase_history[("role",profile)]=role
+            hatch=True if obj=="hatch" else False if obj in ("exit","generator") else None
+            ready=True if obj in ("exit","hatch") else False if obj=="generator" else None
+            if gen is not None:diagnostic["generator_source"]="shape"
+            approved=box("hud.collapse")
+            if approved is not None:
+                if ready is False:collapse=False
+                elif recording or ready is True:collapse=feature(collapse_bar,capture(approved))
+        if "chase" in groups:
+            for i,(state,_) in enumerate(states):
+                approved=box("hud.chase."+str(i+1))
+                if approved is None:continue
+                key=(profile,i)
+                if state in ("free","injured"):
+                    history=chase_history.setdefault(key,{}) if chase_history is not None else None
+                    if history is not None:
+                        if now-history.get("at",now)>2.5:history.clear()
+                        history["at"]=now
+                    chase[i]=chase_marker(capture(approved),history)
+                else:
+                    if chase_history is not None:chase_history.pop(key,None)
+                    chase[i]=False if state is not None else None
+        if "activity" in groups and role=="survivor":
+            for i,(state,_) in enumerate(states):
+                approved=box("hud.activity."+str(i+1))
+                if approved is None:continue
+                if state in ("free","injured"):
+                    a=feature(activity,capture(approved))
+                    activities[i]="idle" if a=="recover_dying" else a
+                elif state is not None:activities[i]="idle"
+    hud_key=("hud_recent",profile)
+    recent=chase_history.get(hud_key,-1e9) if chase_history is not None else -1e9
+    has_objective=any(box(f"hud.{r}.objective") is not None for r in ("killer","survivor"))
+    strong=count>=3 and (objective_verified or recording or not has_objective)
+    if strong and chase_history is not None:chase_history[hud_key]=now
+    partial=recording and count>=2 and (objective_verified or
+        (0<=now-recent<=1.5 and sum(state is not None and c>=.77 for state,c in states)>=2))
+    valid=strong or partial
+    if valid and read_names and ocr is not None:
+        for i in range(4):
+            approved=box("hud.nick."+str(i+1))
+            if approved is None or (name_slot is not None and i!=name_slot):continue
+            names[i],bot=read_name(ocr,capture(approved))
+            if bot:bots.append(i)
+    if valid and recording and read_scores and ocr is not None:
+        approved=box("hud.scores")
+        if approved is not None:scores,diagnostic["score_ocr"]=read_score_text(ocr,capture(approved))
+    tiles=tuple(local(core_box(c)).convert("RGB").resize((40,42)).tobytes() if valid and state in ("free","injured") else None
+                for c,(state,_) in zip(centres,states))
+    diagnostic.update(hud_role=role,objective_verified=objective_verified,chase=tuple(chase),
+        exit_ready=ready,collapse=collapse,hatch_open=hatch,activities=tuple(activities))
+    return Observation(now,valid,tuple(s for s,c in states),gen,names=tuple(names),scores=scores,
+        confidence=tuple(c for s,c in states),bot_slots=tuple(bots) if read_names else None,
+        chases=tuple(chase),exit_ready=ready,collapse=collapse,activities=tuple(activities),hatch_open=hatch,
+        sampled=frozenset(groups),portrait_tiles=tiles),profile,diagnostic
 
 
 class ScanFrame:
@@ -508,7 +614,7 @@ class TimelineController:
             schedule=self.hud_schedule;groups=schedule.due(now,recording)
             # HUD states, objectives and chase are always evaluated without OCR.
             # Text uses the same captured image but runs in an independent worker.
-            observation,profile,diagnostic=read_observation(now,rect,frame.capture,None,profiles,recording,False,False,False,False,False,self.chase_history,features,groups,state_reader=self.state_reader,portrait_detector=self.portrait_detector)
+            observation,profile,diagnostic=read_observation(now,rect,frame.capture,None,profiles,recording,False,False,False,False,False,self.chase_history,features,groups,state_reader=self.state_reader,portrait_detector=self.portrait_detector,calibration=getattr(self,"calibration",None))
             observation=replace(observation,now=frame.captured_at or now)
             foreground_check()
             schedule.mark(now,observation.sampled or groups)
@@ -543,6 +649,12 @@ class TimelineController:
                             ("end",read_end and session.status=="recording" and (not o.valid or all(x in ("dead","escaped","sacrificed") for x in o.states))),
                             ("banner",read_banner and not recording)):
             if wanted and o.now-self.text_last.get(kind,-1e9)>=intervals[kind]:due.append(kind)
+        calibration=getattr(self,"calibration",None)
+        snapshots={}
+        if calibration is not None:
+            for k in due:
+                snapshots[k]=text_snapshot(image,game.bbox,profile,k,role=role,calibration=calibration)
+            due=[k for k in due if snapshots[k]]
         if not due:return
         # Prioritize short-lived notifications, without starving remaining tasks.
         last_kind=max(self.text_last,key=self.text_last.get) if self.text_last else None
@@ -553,7 +665,7 @@ class TimelineController:
             kind="counter"
         else:kind="scores" if "scores" in due and last_kind!="scores" else min(due,key=lambda k:self.text_last.get(k,-1e9))
         self.text_last[kind]=o.now
-        self.text_worker=threading.Thread(target=self.scan_text,args=(generation,self.text_epoch,session,game,language,o,profile,text_snapshot(image,game.bbox,profile,kind,role=role),kind),daemon=True)
+        self.text_worker=threading.Thread(target=self.scan_text,args=(generation,self.text_epoch,session,game,language,o,profile,snapshots[kind] if calibration is not None else text_snapshot(image,game.bbox,profile,kind,role=role),kind),daemon=True)
         self.text_worker.start()
 
     def scan_text(self,generation,epoch,session,game,language,o,profile,image,kind):
@@ -803,8 +915,14 @@ class TimelineController:
             recording=self.recorder.status=="recording" and not self.recorder.awaiting_hud and self.idle_misses<3
             if now-self.last_scan < self.scan_interval():return
             self.last_scan=now
-            trusted=self.trusted_profile() if managed else None
-            profiles=[trusted] if trusted is not None else [self.active_profile] if recording and self.active_profile else list(dict.fromkeys(self.profiles()))
+            calibration=getattr(self,"calibration",None)
+            if calibration is not None:
+                trusted=calibrated_hud_profile(calibration,game.bbox)
+                if trusted is None:return
+                profiles=[trusted]
+            else:
+                trusted=self.trusted_profile() if managed else None
+                profiles=[trusted] if trusted is not None else [self.active_profile] if recording and self.active_profile else list(dict.fromkeys(self.profiles()))
             read_names=recording
             read_end=not managed  # Dedicated structural scoreboard watcher owns results.
             read_banner=not managed and not self.recorder.id

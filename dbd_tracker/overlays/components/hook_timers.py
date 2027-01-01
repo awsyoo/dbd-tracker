@@ -1,7 +1,6 @@
 """Render confirmed per-slot countdowns, without inference from pixels."""
 from dbd_tracker.hook_timers import suggested_profile, TimerFace, timer_face, FADE_SECONDS
 from dbd_tracker.game_state import events
-from dbd_tracker.hook_stage import HookFace
 from dbd_tracker.overlays.models import Decision, RenderFrame, Lifecycle as L
 from dbd_tracker.overlays.visibility import visibility
 
@@ -32,19 +31,15 @@ class TimerComponent:
             return decision
         if c.calibrating and not preview:
             return Decision(L.HIDDEN, "calibration")
-        profiles = c._profiles(now)
+        profiles = c._profiles(now, rect=context.game.bbox if context.game else None)
         if preview:
             index, role = c.preview_slot
             profile = profiles.get(role) or cfg.profiles.get(role) or suggested_profile()
             rect = (0, 0, c.root.winfo_screenwidth(), c.root.winfo_screenheight())
             elapsed = 8 - (c.preview_until - now)
-            values = [(None, None, None)] * 4
-            if c.preview_hook and elapsed < 8:
-                values[index] = (None, None, HookFace(1, 36 - min(elapsed, 4), elapsed >= 4,
-                                                     elapsed < 4, (36 - min(elapsed, 4)) / 70))
-            elif not c.preview_hook:
-                values[index] = (timer_face(8 - elapsed + 40) if elapsed < 8 else TimerFace(40., max(0., 1+(8-elapsed)/FADE_SECONDS)),
-                                 timer_face(8 - elapsed), None)
+            values = [(None, None)] * 4
+            values[index] = (timer_face(8 - elapsed + 40) if elapsed < 8 else TimerFace(40., max(0., 1+(8-elapsed)/FADE_SECONDS)),
+                             timer_face(8 - elapsed))
         else:
             if c.match_id != context.snapshot.match_id:
                 return Decision(L.WAITING, "no_match_timer_data")
@@ -52,10 +47,7 @@ class TimerComponent:
             if profile is None or c.active not in c.slots:
                 return Decision(L.WAITING, "hud_not_calibrated")
             rect = context.game.bbox
-            values = [(*slot.visual_values(now, cfg),
-                       (slot.hook_clock.face(now, max(1.5, 2*c.capture_interval())) or HookFace(0, None))
-                       if cfg.hook_stage and slot.stable == "hooked" else None)
-                      for slot in c.slots[c.active]]
+            values = [slot.visual_values(now,cfg) for slot in c.slots[c.active]]
         count = sum(value is not None for row in values for value in row)
         if not count:
             return Decision(L.WAITING, "no_active_timer")

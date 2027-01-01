@@ -49,12 +49,10 @@ class Observation:
     scores: tuple | None = None
     confidence: tuple = (0.,)*4
     bot_slots: tuple | None = None
-    deep_wounds: tuple = (None,)*4
     chases: tuple = (None,)*4
     exit_ready: bool | None = None
     collapse: bool | None = None
     activities: tuple = (None,)*4
-    hook_counts: tuple = (None,)*4
     hatch_open: bool | None = None
     # None preserves the legacy full-frame observation contract. A missing
     # sampled group is not an unknown/negative visual observation.
@@ -96,7 +94,6 @@ TERMINAL_STATES=frozenset(("dead","escaped","sacrificed"))
 STATE_INTERVALS=frozenset(("hooked","downed","carried","injured"))
 STATE_TIMEOUT=3.
 HEAL_CONFIRM_SECONDS=2.
-MEND_CONFIRM_SECONDS=2.
 # A single strong intermediate may be confirmed by a subsequent stable state.
 # These sequences describe observed intermediate states, not invented ones.
 STATE_BRIDGES={
@@ -137,7 +134,7 @@ class Recorder:
         self.started_at=None; self.last_frame=None; self.slot_seen=[None]*4;self.state_seen=[None]*4;self.state_since=[None]*4;self.state_unknown=[False]*4
         self.bot_seen=set();self.bot_pending=set();self.last_release={}
         self.portrait_tiles=[None]*4;self.portrait_tile_states=[None]*4
-        self.flags={};self.flag_pending={};self.flag_seen={};self.chase_started={};self.endgame_seen=set();self.activities=[None]*4;self.activity_pending={};self.activity_started={};self.activity_seen={};self.terminal={};self.hook_counts=[0]*4;self.hook_pending={};self.hatch_pending=None;self.hatch_visible=False
+        self.flags={};self.flag_pending={};self.flag_seen={};self.chase_started={};self.endgame_seen=set();self.activities=[None]*4;self.activity_pending={};self.activity_started={};self.activity_seen={};self.terminal={};self.hatch_pending=None;self.hatch_visible=False
 
     def ms(self,now):
         return max(0,round((now-self.started)*1000))
@@ -176,11 +173,10 @@ class Recorder:
             self.close_chase(slot,self.flag_seen.get(("chase",slot),last or self.last),False)
         if slot in self.activity_started:
             self.close_activity(slot,self.activity_seen.get(slot,last or self.last),False)
-        for kind in ("chase","deep_wound"):
-            key=(kind,slot)
-            self.flags.pop(key,None);self.flag_pending.pop(key,None);self.flag_seen.pop(key,None)
+        key=("chase",slot)
+        self.flags.pop(key,None);self.flag_pending.pop(key,None);self.flag_seen.pop(key,None)
         self.activity_pending.pop(slot,None);self.activity_seen.pop(slot,None)
-        self.hook_pending.pop(slot,None);self.activities[slot]=None
+        self.activities[slot]=None
         self.stable[slot]=self.terminal.get(slot);self.pending[slot]=None
         self.slot_seen[slot]=None;self.state_seen[slot]=None;self.state_since[slot]=None;self.state_unknown[slot]=False
         self.partial=True
@@ -198,10 +194,8 @@ class Recorder:
                     self.close_chase(slot,end,True)
                 else:self.close_chase(slot,max(start,last),False)
             self.flags[key]=False;self.flag_pending.pop(key,None);self.flag_seen[key]=at
-            deep=("deep_wound",slot)
-            self.flags.pop(deep,None);self.flag_pending.pop(deep,None);self.flag_seen.pop(deep,None)
         current=self.activities[slot]
-        if state in BLOCKED_ACTION_STATES or (state=="downed" and current!="recover_dying") or (state!="downed" and current=="recover_dying") or (state=="free" and current in ("self_heal","mend_self")):
+        if state in BLOCKED_ACTION_STATES or (state=="downed" and current!="recover_dying") or (state!="downed" and current=="recover_dying") or (state=="free" and current=="self_heal"):
             if slot in self.activity_started:
                 kind,start,_=self.activity_started[slot]
                 end=max(start,at)
@@ -224,12 +218,7 @@ class Recorder:
         self.close_interval(slot,end,complete=not missing and continuous,approximate=approximate,missing_intermediate=missing)
         if missing or not continuous and old is not None:self.partial=True
         self.stable[slot]=state;self.state_seen[slot]=at;self.state_since[slot]=at
-        self.hook_pending.pop(slot,None)
         self.stop_incompatible_actions(slot,state,at)
-        if state=="free":
-            # A healthy portrait cannot prove a separate mending action.
-            key=("deep_wound",slot)
-            self.flags[key]=False;self.flag_pending.pop(key,None);self.flag_seen[key]=at
         if state in TERMINAL_STATES:self.terminal[slot]=state
         kind=state
         if old=="hooked" and state in ("free","injured"):kind="unhook"
@@ -387,46 +376,13 @@ class Recorder:
             self.emit("chase_interval","state",start,slot,duration_ms=max(0,self.ms(now)-self.ms(start)),
                       confidence=.80,payload={"complete":complete and known})
 
-    def observe_deep_wounds(self,o):
-        for slot,value in enumerate(o.deep_wounds):
-            key=("deep_wound",slot);old=self.flags.get(key)
-            if self.stable[slot] in BLOCKED_CHASE_STATES:continue
-            boundary=self.state_since[slot] if self.shared_portraits else self.slot_seen[slot]
-            if (boundary is not None and o.now<boundary) or 0<o.confidence[slot]<.65:
-                self.flag_pending.pop(key,None);continue
-            if value is True and o.states[slot]!="injured":
-                self.flag_pending.pop(key,None);continue
-            if value is None or o.states[slot] not in ("free","injured"):
-                self.flag_pending.pop(key,None)
-                continue
-            # Only an injured, visible portrait with a missing bar can
-            # establish mending. Healthy misreads cannot end a deep wound.
-            if value is False and (self.stable[slot]!="injured" or o.states[slot]!="injured"):
-                self.flag_pending.pop(key,None)
-                if old is None and self.stable[slot]=="free":self.flags[key]=False
-                continue
-            self.flag_seen[key]=o.now
-            if value==old:self.flag_pending.pop(key,None);continue
-            prev=self.flag_pending.get(key)
-            count=prev[2]+1 if prev and prev[0]==value and 0<=o.now-prev[3]<=STATE_TIMEOUT else 1
-            at=prev[1] if count>1 else o.now
-            self.flag_pending[key]=(value,at,count,o.now)
-            if count<2 or (value is True and self.stable[slot]!="injured") or (value is False and old is True and (count<3 or o.now-at<MEND_CONFIRM_SECONDS)):continue
-            self.flags[key]=value;self.flag_pending.pop(key,None)
-            if value or old is True:
-                self.emit("deep_wound" if value else "deep_wound_end","state",at,slot,confidence=.85,payload={"initial":old is None})
-
     def flags_observe(self,o):
-        if o.sampled_group("activity"):self.observe_deep_wounds(o)
         for kind,values in (("chase",o.chases),):
-            if not o.sampled_group("activity" if kind=="deep_wound" else "chase"):continue
+            if not o.sampled_group("chase"):continue
             for slot,value in enumerate(values):
                 key=(kind,slot);old=self.flags.get(key)
                 if self.stable[slot] in BLOCKED_CHASE_STATES:
                     continue
-                if kind=="deep_wound" and value is True and (o.states[slot]!="injured" or self.stable[slot]!="injured"):
-                    # No wound event from a yellow effect beside healthy HUD.
-                    self.flag_pending.pop(key,None);continue
                 if not self.mobile_evidence(o,slot):
                     # Keep an already running interval until the confirmed
                     # state boundary, but never start/end it on a conflicting
@@ -447,16 +403,15 @@ class Recorder:
                 count=prev[2]+1 if prev and prev[0]==value and 0<=o.now-prev[3]<=STATE_TIMEOUT else 1
                 at=prev[1] if count>1 else o.now
                 self.flag_pending[key]=(value,at,count,o.now)
-                # A missed animated frame must not terminate a chase or deep wound.
+                # A missed animated frame must not terminate a chase.
                 if count<(2 if value or old is None else 3):continue
                 self.flags[key]=value;self.flag_pending.pop(key,None)
                 if value:
-                    self.emit("chase_start" if kind=="chase" else kind,"state",at,slot,confidence=.80,payload={"initial":old is None})
+                    self.emit("chase_start","state",at,slot,confidence=.80,payload={"initial":old is None})
                     if kind=="chase":self.chase_started[slot]=(at,old is False)
                 elif old is True:
-                    if kind=="chase" or o.states[slot] in ("free","injured"):
-                        self.emit("chase_end" if kind=="chase" else "deep_wound_end","state",at,slot,confidence=.80)
-                    if kind=="chase":self.close_chase(slot,at,True)
+                    self.emit("chase_end","state",at,slot,confidence=.80)
+                    self.close_chase(slot,at,True)
         for kind,value in (("exit_ready",o.exit_ready),("gate_open",o.collapse)):
             if not o.sampled_group("objectives"):continue
             if kind in self.endgame_seen:continue
@@ -496,13 +451,13 @@ class Recorder:
                 if o.states[slot] is not None:continue
                 value=None
             if value=="recover_dying":value="idle"
-            if value in ("self_heal","mend_self") and o.states[slot]!="injured":
-                # A healthy survivor cannot heal/mend themselves. A
+            if value=="self_heal" and o.states[slot]!="injured":
+                # A healthy survivor cannot heal themselves. A
                 # lingering icon is not evidence of a new treatment.
                 self.activity_pending.pop(slot,None);continue
             if value=="repair" and (self.gen_floor==0 or "gate_open" in self.endgame_seen):
                 value="idle"
-            if value not in ("repair","self_heal","heal_other","mend_self","bless_totem","cleanse_totem","killer_interaction","open_exit","invocation","open_chest","idle"):
+            if value not in ("repair","self_heal","heal_other","bless_totem","cleanse_totem","killer_interaction","open_exit","invocation","open_chest","idle"):
                 self.activity_pending.pop(slot,None)
                 last=self.activity_seen.get(slot)
                 if last is not None and o.now-last>=2:
@@ -522,14 +477,6 @@ class Recorder:
             if value!="idle":
                 self.emit(value+"_start","state",prev[1],slot,confidence=.80,payload={"initial":old is None})
                 self.activity_started[slot]=(value,prev[1],old is not None)
-        for slot,value in enumerate(o.hook_counts if o.sampled_group("hooks") else ()):
-            if self.stable[slot]!="hooked" or o.states[slot]!="hooked" or value not in (1,2) or value<=self.hook_counts[slot]:
-                self.hook_pending.pop(slot,None);continue
-            prev=self.hook_pending.get(slot)
-            if not prev or prev[0]!=value or not 0<=o.now-prev[1]<=STATE_TIMEOUT:
-                self.hook_pending[slot]=(value,o.now);continue
-            self.hook_counts[slot]=value;self.hook_pending.pop(slot,None)
-            self.emit("hook_stage","state",prev[1],slot,confidence=.85,payload={"stage":value})
         if not o.sampled_group("objectives"):return
         if o.hatch_open is True and not self.hatch_visible and "hatch_closed" not in self.endgame_seen:
             if self.hatch_pending and self.hatch_pending[0] and 0<=o.now-self.hatch_pending[1]<=3:
@@ -556,7 +503,7 @@ class Recorder:
         self.gen=None;self.gen_pending=None;self.score_visible={};self.bot_pending.clear()
         for slot in list(self.chase_started):self.close_chase(slot,self.last,False)
         for slot in list(self.activity_started):self.close_activity(slot,self.last,False)
-        self.flags.clear();self.flag_pending.clear();self.flag_seen.clear();self.activity_pending.clear();self.activity_seen.clear();self.activities=[None]*4;self.hook_pending.clear();self.hatch_pending=None;self.hatch_visible=False
+        self.flags.clear();self.flag_pending.clear();self.flag_seen.clear();self.activity_pending.clear();self.activity_seen.clear();self.activities=[None]*4;self.hatch_pending=None;self.hatch_visible=False
 
     def finish(self,now,confirmed=False):
         if not self.id or self.status!="recording":return
@@ -671,9 +618,6 @@ class Recorder:
         if self.gap:
             self.emit("resume","match",o.now);self.gap=False
         self.last=max(self.last,o.now) if self.shared_portraits else o.now
-        if o.sampled_group("activity"):
-            # Adjacent power markers / yellow scenery are not primary health evidence.
-            o=replace(o,deep_wounds=tuple(False if s=="free" else w for s,w in zip(o.states,o.deep_wounds)))
         if (o.sampled_group("objectives") and o.exit_ready is True and o.collapse is False
                 and o.hatch_open is not True and isinstance(o.generators,int) and o.generators>0):
             # A positive digit and normal powered exits contradict each

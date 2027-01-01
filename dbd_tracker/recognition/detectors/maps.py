@@ -2,9 +2,14 @@
 from collections import OrderedDict
 from hashlib import blake2b
 from threading import Lock
+import re
 from dbd_tracker.map_catalog import BY_ID, MAPS, match_map, normalize
 
+_MAP_LABEL=re.compile(r"^\s*(?:current\s+map|map(?:\s+name)?|location|текущая\s+карта|название\s+карты|карта|локация)(?:\s*[:：-]\s*|\s+)",re.I)
+_MAP_LABEL_KEYS={"map","currentmap","mapname","location","карта","текущаякарта","названиекарты","локация"}
+
 def _ocr_map(text, *, fuzzy=True):
+    text=_MAP_LABEL.sub("",text)
     m=match_map(text,fuzzy=fuzzy)
     if m:return m
     # The RPD banner fades at the right edge, and WING may be read as
@@ -27,6 +32,7 @@ for _map in MAPS:
 
 def _map_text(text,*,fuzzy=True):
     """OCR sometimes joins the complete map and its region on one text line."""
+    text=_MAP_LABEL.sub("",text)
     return _ocr_map(text,fuzzy=False) or _MAP_WITH_REALM.get(normalize(text)) or (_ocr_map(text) if fuzzy else None)
 
 def map_candidates(lines,threshold=.80,*,fuzzy=True):
@@ -115,6 +121,44 @@ def read_live_banner(read,image):
         return read(im)
     map_id,verified=read_map_banner_evidence(replay,image)
     return map_id,verified,False
+
+
+def read_tab_banner(read,image,*,wide=False):
+    """Read the in-match menu, never using approximate name matches.
+
+    In the automatic broad region require map-specific adjacent context. In
+    a calibrated title-only region a complete exact name suffices for a vote.
+    Overlapping vertical tiles preserve text size at high resolutions.
+    """
+    from dbd_tracker.ocr_filters import local_text_contrast
+    if wide:
+        w,h=image.size
+        crops=(image.crop((0,0,round(w*.56),h)),image.crop((round(w*.44),0,w,h)))
+    else:crops=(image,)
+    def evidence(lines):
+        exact=map_candidates(lines,threshold=.90,fuzzy=False)
+        supported=set()
+        realms={normalize(m.realm) for m in MAPS}
+        seen_realms={normalize(t) for t,c in lines if c>=.85 and normalize(t) in realms}
+        if len(exact)==1 and seen_realms-{normalize(BY_ID[next(iter(exact))].realm)}:return set()
+        for i,(text,confidence) in enumerate(lines):
+            if confidence<.86:continue
+            match=_map_text(text,fuzzy=False)
+            if match is None or match.id not in exact:continue
+            context=normalize(text)
+            label=bool(_MAP_LABEL.match(text)) or (i>0 and lines[i-1][1]>=.85 and normalize(lines[i-1][0]) in _MAP_LABEL_KEYS)
+            realm=normalize(match.realm)
+            realm_seen=realm in context or any(normalize(t)==realm and c>=.85 for t,c in lines)
+            if label or realm_seen:supported.add(match.id)
+        return supported if wide else exact
+    found=set().union(*(evidence(read(crop)) for crop in crops))
+    if not found:
+        found=set().union(*(evidence(read(local_text_contrast(crop))) for crop in crops))
+    if len(found)!=1:return None,False,False
+    map_id=next(iter(found))
+    # TAB results must confirm a current match, never create one. Require
+    # two independent captures even when the menu contains a map label.
+    return map_id,False,True
 
 
 class MapBannerDetector:

@@ -36,9 +36,9 @@ Try **Test match** without opening the game. It uses example data and never writ
 
 **Public beta:** recognition is best-effort and may require correction. The installer is unsigned; download only from official Releases. [Installation, upgrades and migration](docs/windows-installer.md).
 
-## New Qt interface
+## Calibration (0.18)
 
-In 0.17.7, open the **DBD Tracker (Qt)** Start menu shortcut. The normal shortcut launches the legacy interface; both use the same local history and only one instance can run at once. From source: `python tracker.py --qt-ui`. [Migration and validation status](docs/ui-0.17.md).
+The Qt interface is the default. Open **Calibration** and capture a full-size game-window frame with Ctrl+Alt+C, the delayed capture button, or a local screenshot. Draw and confirm the required regions for your resolution. Unconfigured regions are not searched; changing resolution requires a matching profile. The scoreboard editor can repeat the first row after the first and fifth row anchors are confirmed. Review all generated rectangles before committing them. F9 remains match capture. Existing match history is preserved.
 
 ## Personal statistics
 

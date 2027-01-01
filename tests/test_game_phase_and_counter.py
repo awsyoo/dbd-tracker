@@ -144,24 +144,23 @@ class SamplingTests(unittest.TestCase):
     def test_skipped_fields_do_not_reset_confirmation(self):
         r=Recorder();r.begin(1,"map")
         states=("injured","free","free","free")
-        def observed(now,n,deep):
-            return Observation(now,True,states,n,deep_wounds=(deep,False,False,False),sampled=frozenset({"activity","objectives"}))
-        r.observe(observed(2,5,False));r.observe(observed(2.6,5,False))
-        r.observe(observed(3,4,True))
+        def observed(now,n):
+            return Observation(now,True,states,n,sampled=frozenset({"activity","objectives"}))
+        r.observe(observed(2,5));r.observe(observed(2.6,5))
+        r.observe(observed(3,4))
         r.observe(Observation(3.2,True,states,sampled=frozenset({"chase"})))
-        r.observe(observed(3.6,4,True))
+        r.observe(observed(3.6,4))
         self.assertEqual(r.gen,4)
         self.assertEqual(sum(e.type=="generator" for e in r.events),1)
-        self.assertEqual(sum(e.type=="deep_wound" for e in r.events),1)
 
     def test_slow_groups_do_not_call_detectors_when_not_due(self):
         rect=(0,0,1920,1080);profile=suggested_profile()
         capture=lambda box:Image.new("RGB",(box[2]-box[0],box[3]-box[1]))
         ocr=Mock()
-        with patch("dbd_tracker.timeline_capture.classify_state",return_value=("free",.9)),patch("dbd_tracker.timeline_capture.hud_objectives") as objectives,patch("dbd_tracker.timeline_capture.activity") as activity,patch("dbd_tracker.timeline_capture.hook_ticks") as hooks:
+        with patch("dbd_tracker.timeline_capture.classify_state",return_value=("free",.9)),patch("dbd_tracker.timeline_capture.hud_objectives") as objectives,patch("dbd_tracker.timeline_capture.activity") as activity:
             o,_,_=read_observation(3,rect,capture,ocr,[profile],True,False,False,False,False,False,{("role",profile):"survivor"},sampled={"chase"})
         self.assertTrue(o.valid)
-        objectives.assert_not_called();activity.assert_not_called();hooks.assert_not_called();ocr.read.assert_not_called()
+        objectives.assert_not_called();activity.assert_not_called();ocr.read.assert_not_called()
 
 
 class CounterTests(unittest.TestCase):

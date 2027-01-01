@@ -1,7 +1,6 @@
 """Canonical, pixel-only portrait classification shared by the live consumers."""
 from collections import OrderedDict
 from concurrent.futures import Future
-from dataclasses import replace
 from hashlib import blake2b
 from math import isfinite
 import threading
@@ -13,11 +12,6 @@ from dbd_tracker.recognition.observations import PortraitReading
 
 STATES=("free","injured","downed","carried","hooked","sacrificed","dead","escaped")
 MOBILE=("free","injured")
-
-
-def wound_box(centre):
-    x,y,d=centre
-    return tuple(round(v) for v in (x+d*.70,y+d*.18,x+d*2.04,y+d*.53))
 
 
 class PortraitDetector:
@@ -110,22 +104,14 @@ class PortraitDetector:
         reading=self.read(image)
         return reading.state,reading.strength
 
-    def with_wound(self,reading,image):
-        from dbd_tracker.timeline_hud import deep_wound
-        if reading.state=="free":return replace(reading,deep_wound=False)
-        if reading.state!="injured":return reading
-        flag=self._read(image,"wound",lambda _:deep_wound(image))
-        return replace(reading,deep_wound=flag)
-
-    def read_slot(self,capture,centre,*,with_wounds=False):
+    def read_slot(self,capture,centre):
         from dbd_tracker.hook_timers import core_box
-        result=self.read(capture(core_box(centre)))
-        return self.with_wound(result,capture(wound_box(centre))) if with_wounds and result.state in MOBILE else result
+        return self.read(capture(core_box(centre)))
 
-    def read_slots(self,capture,centres,*,with_wounds=False):
+    def read_slots(self,capture,centres):
         centres=tuple(centres)
         if len(centres)!=4:raise ValueError("Expected four portrait positions")
-        return tuple(self.read_slot(capture,c,with_wounds=with_wounds) for c in centres)
+        return tuple(self.read_slot(capture,c) for c in centres)
 
     def stats(self):
         with self._lock:

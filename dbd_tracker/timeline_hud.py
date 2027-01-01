@@ -126,7 +126,10 @@ def injury_slash(image):
     red=r-np.maximum(g,b)
     centre=red[3:-3,3:-3]
     contrast=centre-(red[:-6,3:-3]+red[6:,3:-3])*.5
-    mask=(centre>=10)&(r[3:-3,3:-3]>=24)&(contrast>=5)&_SLASH_CORE
+    # Copper hair and warm clothing are not the saturated red overlay.
+    # Require a narrow chromatic ridge, spanning both sides of the portrait.
+    cr=r[3:-3,3:-3]
+    mask=(centre>=np.maximum(12,cr*.28))&(cr>=24)&(contrast>=5)&_SLASH_CORE
     if mask.sum()<48:return False
     for bins in _SLASH_BINS:
         hist=np.bincount(bins[mask],minlength=86)
@@ -134,7 +137,7 @@ def injury_slash(image):
         peak=int(np.argmax(counts))
         if counts[peak]<48:continue
         xs=_SLASH_X[mask & (abs(bins-peak)<=1)]
-        if len(np.unique(xs))>=29 and np.ptp(xs)>=30:return True
+        if len(np.unique(xs))>=29 and np.ptp(xs)>=30 and xs.min()<=7 and xs.max()>=34:return True
     return False
 
 
@@ -147,6 +150,7 @@ def classify_state(image,obs=None,local_refs=None,*,retry_portrait=True):
     base,confidence=classify_observation(obs,base_refs)
     ranked=sorted(scores,key=scores.get,reverse=True)
     best,runner=ranked[:2];s=scores[best]
+    slash=injury_slash(image)
     # A central hook glyph can be surrounded by red blood and white power
     # markers. Confirm its geometry before considering portrait injury.
     special={"hooked","downed","carried","dead","escaped","sacrificed"}
@@ -159,7 +163,7 @@ def classify_state(image,obs=None,local_refs=None,*,retry_portrait=True):
     # A pale face can satisfy the white-pixel symbol heuristic. A distinctly
     # better portrait descriptor plus agreeing inner crops rejects such false
     # glyphs without treating an unknown skull as healthy.
-    if retry_portrait and (obs.symbol or base is None) and best=="free" and s>=.74 and s-scores[runner]>=.065 and not injury_slash(image):
+    if retry_portrait and (obs.symbol or base is None) and best=="free" and s>=.74 and s-scores[runner]>=.065 and not slash:
         w,h=image.size
         checks=[]
         for margin in (.05,.10):
@@ -172,8 +176,16 @@ def classify_state(image,obs=None,local_refs=None,*,retry_portrait=True):
     # Red streaks also appear behind incapacity glyphs during animations.
     # Only a real chromatic portrait may override its state with a slash.
     glyph_candidate=(best in special and s>=.77 and s-scores[runner]>=.025)
-    if obs.portrait and not obs.symbol and not glyph_candidate and injury_slash(image):
+    if obs.portrait and not obs.symbol and not glyph_candidate and slash:
         return "injured",.94
+    # Injury is a visible overlay, not an identity/texture class. A healthy
+    # red-haired character can be closer to an injured reference than to any
+    # healthy reference. Never let reference matching bypass the slash gate.
+    if not slash and (best=="injured" or base=="injured"):
+        if obs.portrait and not obs.symbol and not glyph_candidate:
+            return "free",max(.80,scores["free"])
+        if best=="injured":return None,max(s,confidence)
+        base,confidence=None,confidence
     # Terminal observations cannot be undone by the recorder. Check the actual
     # silhouette when a hook or skull is the strongest reference candidate.
     if (best in ("hooked","sacrificed") and s>=.75) or base in ("hooked","sacrificed"):
@@ -196,12 +208,12 @@ def classify_state(image,obs=None,local_refs=None,*,retry_portrait=True):
             return None,s
         if best!="free" or (not obs.symbol and base not in special):
             return best,s
-    if base=='free' and scores['injured']>=.73 and scores['injured']>=scores['free']-.025:
+    if base=='free' and slash and scores['injured']>=.73 and scores['injured']>=scores['free']-.025:
         # Avoid calling unresolved slashed portraits healthy.
         return None,max(scores.values())
     if base in special and obs.portrait and not obs.symbol:return None,confidence
     if base=="free" and obs.symbol:return None,confidence
-    if base is None and retry_portrait and best=="free" and s>=.70 and not injury_slash(image):
+    if base is None and retry_portrait and best=="free" and s>=.70 and not slash:
         # A slightly displaced portrait can put a light shoulder or power
         # ring into the original core. Retry only a probable face, not an
         # unresolved incapacity glyph. Two nested interior crops must agree.
@@ -212,32 +224,6 @@ def classify_state(image,obs=None,local_refs=None,*,retry_portrait=True):
     return base,confidence
 
 def crop(capture,box):return capture(tuple(round(v) for v in box))
-
-def deep_wound(image):
-    """Tri-state reading of the yellow progress bar, independent of exposure."""
-    a=np.asarray(image.convert("RGB").resize((112,24),Image.Resampling.BILINEAR),dtype=np.int16)
-    r,g,b=a.transpose(2,0,1)
-    yellow=np.minimum(r,g)-b
-    # The native band can be nearly olive on a dark HUD. Measure chroma
-    # against the rows outside the bar rather than absolute brightness.
-    background=np.median(np.concatenate((yellow[:4],yellow[-4:])),axis=0)
-    contrast=yellow-background
-    mask=(r>=20)&(g>=20)&(r>=g*.82)&(r<=g*1.75)&(yellow>=9)&(contrast>=6)
-    coverage=mask.mean(1)
-    weak=False
-    for i in range(1,len(coverage)-2):
-        both=mask[i]&mask[i+1]
-        xs=np.flatnonzero(both)
-        if len(xs)<12:continue
-        span=xs[-1]-xs[0]+1
-        if len(xs)<span*.78:continue
-        # Thin, bounded horizontal fill. Partial survivor-side bars begin
-        # at the left edge; short unanchored yellow scenery is not a bar.
-        if min(coverage[:i])>=.25 or min(coverage[i+2:])>=.25:continue
-        if len(xs)>=60 or (len(xs)>=20 and xs[0]<=12 and np.median(contrast[i:i+2, xs])>=12):
-            return True
-        if xs[0]<=15 or len(xs)>=30:weak=True
-    return None if weak else False
 
 def chase_marker(image,history=None):
     """Require paired side arms; static obsession brackets are not a chase."""
@@ -382,16 +368,6 @@ def activity(image):
             return a[1]
     return direct
 
-def hook_ticks(image):
-    a=np.asarray(image.convert("L").resize((31,31)),dtype=np.float32)
-    # At each expected tick there must be a sustained, narrow vertical ridge.
-    def ridge(x):
-        centre=a[5:26,x-1:x+2].mean(1)
-        sides=np.maximum(a[5:26,x-5:x-2].mean(1),a[5:26,x+3:x+6].mean(1))
-        return (centre-sides>23).mean()>=.65
-    first,second=ridge(10),ridge(19)
-    return 2 if first and second else 1 if first else None
-
 def objective(image):
     return match_feature(image,"objective_",("generator","exit","hatch"),.77,.045)
 
@@ -412,9 +388,10 @@ def fractional_crop(image,box):
                            Image.Transform.EXTENT,box,Image.Resampling.BILINEAR)
 
 
-def hud_objectives(crop,x,y,d,with_role=False,features=None,read_digit=True,alternate_crop=None,role_hint=None):
+def hud_objectives(crop,x,y,d,with_role=False,features=None,read_digit=True,alternate_crop=None,role_hint=None,roles=("killer","survivor")):
     """Isolated door, hatch, generator glyphs for both HUD layouts."""
     def score(im,label):
+        if im is None:return -1.
         vector=features.read(objective_descriptor,im) if features is not None else objective_descriptor(im)
         return score_bank(vector,references().get(label,()))
     def sample(source):
@@ -422,6 +399,7 @@ def hud_objectives(crop,x,y,d,with_role=False,features=None,read_digit=True,alte
             return source((x+d*(cx-half),y+d*.88,x+d*(cx+half),y+d*1.57))
         candidates=[]
         for role,exit_x,gen_x,hatch_x in (("killer",.95,1.43,1.80),("survivor",0,.52,1.08)):
+            if role not in roles:continue
             ex=score(glyph(exit_x),"objective_icon_exit")
             ge=score(glyph(gen_x,.40),"objective_icon_generator")
             # Hatch is relevant only when exits are plausible. Save the
@@ -444,6 +422,7 @@ def hud_objectives(crop,x,y,d,with_role=False,features=None,read_digit=True,alte
         best=max(eligible or candidates,key=lambda q:q[0])
         return best,identify(best),False
     candidates=sample(crop)
+    if not candidates:return (None,None,None) if with_role else (None,None)
     primary,(obj,role),ambiguous=select(candidates)
     # Rounding pixel edges has a disproportionately large effect on small
     # icons. Retry only an almost-matching objective, never a blank region.
@@ -459,17 +438,51 @@ def hud_objectives(crop,x,y,d,with_role=False,features=None,read_digit=True,alte
     if obj=="generator" and read_digit:
         box=counter_box(x,y,d,role)
         im=crop(box)
-        digit=features.read(recognize_counter_robust,im) if features is not None else recognize_counter_robust(im)
-        if digit is None and alternate_crop is not None and d<85:
+        digit=(features.read(recognize_counter_robust,im) if features is not None else recognize_counter_robust(im)) if im is not None else None
+        if digit is None and im is not None and alternate_crop is not None and d<85:
             digit=recognize_counter_resampled(im,alternate_crop(box))
     # A faint glyph may fail its own threshold despite a readable number.
     # Require independent agreement and a previously verified HUD layout.
-    if obj is None and not ambiguous and read_digit and role_hint in ("killer","survivor"):
+    if obj is None and not ambiguous and read_digit and role_hint in roles:
         candidate=next(q for q in candidates if q[-1]==role_hint)
         _,ex,ge,_,_=candidate
         if ge>=.70 and ge-ex>=.045 and max(q[1] for q in candidates)<.78:
             box=counter_box(x,y,d,role_hint)
             im=crop(box)
-            digit=features.read(recognize_counter_robust,im) if features is not None else recognize_counter_robust(im)
+            digit=(features.read(recognize_counter_robust,im) if features is not None else recognize_counter_robust(im)) if im is not None else None
             if digit is not None:obj,role="generator",role_hint
     return (obj,digit,role) if with_role else (obj,digit)
+
+
+def calibrated_objectives(store,rect,capture,profile,*,features=None,read_digit=False,role_hint=None):
+    """Inspect only the explicitly calibrated objective areas for each role.
+
+    All icon sub-crops retain the fixed geometry derived from the manually
+    selected portraits. An out-of-bounds sub-crop is absent, never expanded.
+    """
+    if store is None or profile is None:return None,None,None
+    l,t,r,b=rect;size=(r-l,b-t)
+    x,y,d=profile.centres(rect)[-1]
+    candidates=[]
+    for role in ("killer","survivor"):
+        approved=store.box("hud."+role+".objective",size)
+        if approved is None:continue
+        bounds=tuple(v+(l if i%2==0 else t) for i,v in enumerate(approved))
+        def crop(box):
+            a,c,e,f=tuple(round(v) for v in box)
+            if not (bounds[0]<=a<e<=bounds[2] and bounds[1]<=c<f<=bounds[3]):return None
+            return capture((a,c,e,f))
+        observation=hud_objectives(crop,x,y,d,with_role=True,features=features,
+            read_digit=read_digit,roles=(role,),role_hint=role_hint)
+        if observation[0] is None:
+            # The user may choose a group whose geometry differs from the
+            # standard offset of the objective relative to the portraits.
+            # Try the complete approved group once, not a moving search.
+            obj=features.read(objective,capture(bounds)) if features is not None else objective(capture(bounds))
+            if obj is not None:observation=(obj,None,role)
+        if observation[0] is not None:candidates.append(observation)
+    if len(candidates)==1:return candidates[0]
+    if len(candidates)>1 and role_hint in ("killer","survivor"):
+        preferred=[v for v in candidates if v[2]==role_hint]
+        if len(preferred)==1:return preferred[0]
+    return None,None,None

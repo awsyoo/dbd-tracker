@@ -1,4 +1,5 @@
 """Retained-scoreboard review. Original crops, no OCR or SQL in widgets."""
+import io
 from PySide6.QtCore import Qt, QStringListModel
 from PySide6.QtGui import QPixmap,QKeySequence,QShortcut
 from PySide6.QtWidgets import (QDialog,QVBoxLayout,QHBoxLayout,QGridLayout,QScrollArea,QWidget,
@@ -40,6 +41,14 @@ class ReviewDialog(QDialog):
             frame=QFrame()
             frame.setProperty("panel",True)
             contents=QVBoxLayout(frame)
+            if draft.original is not None and len(row.row_box)==4:
+                # Preserve exactly the approved row fragment, not a crop from
+                # the legacy reference-resolution canvas.
+                data=io.BytesIO();draft.original.crop(row.row_box).save(data,format="PNG")
+                pix=QPixmap();pix.loadFromData(data.getvalue(),"PNG")
+                fragment=QLabel();fragment.setPixmap(pix.scaled(420,64,Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation))
+                contents.addWidget(fragment)
             fields=QGridLayout()
             character=QComboBox()
             character.setEditable(True)

@@ -67,18 +67,17 @@ class PortraitDetectorTests(unittest.TestCase):
             d.read(im)
             self.assertEqual(classify.call_count,2)
 
-    def test_unknown_and_deep_wound_are_distinct_and_no_false_state(self):
+    def test_unknown_no_false_state(self):
         Detector, Reading = self.get()
         d=Detector();image=Image.new("RGB",(20,20))
         with patch("dbd_tracker.timeline_hud.classify_state",side_effect=[("free",.9),("hooked",float("nan")),("dead",.2),(None,.97)]):
             samples=[image.copy() for _ in range(4)]
             for i,im in enumerate(samples):im.putpixel((0,0),(i,0,0))
-            with patch("dbd_tracker.timeline_hud.deep_wound",return_value=True):
-                result=d.with_wound(d.read(samples[0]),image)
-                self.assertEqual(result.state,"free")
-                self.assertIs(result.deep_wound,False)
-                for im in samples[1:]:
-                    self.assertIsNone(d.with_wound(d.read(im),image).state)
+            result=d.read(samples[0])
+            self.assertEqual(result.state,"free")
+            self.assertFalse(hasattr(result,"deep_wound"))
+            for im in samples[1:]:
+                self.assertIsNone(d.read(im).state)
 
     def test_timer_and_timeline_accept_same_detector_readings_without_legacy_reclassification(self):
         Detector, Reading = self.get()
@@ -87,14 +86,12 @@ class PortraitDetectorTests(unittest.TestCase):
         image=Image.new("RGB",(1920,1080))
         def crop(box):return image.crop(box)
         with patch("dbd_tracker.timeline_hud.classify_state",return_value=("free",.93)),patch(
-                  "dbd_tracker.timeline_hud.deep_wound",return_value=True),patch(
                   "dbd_tracker.timeline_capture.hud_objectives",return_value=("generator",3,"killer")):
             o,_,_=read_observation(1.,rect,crop,None,[p],recording=True,read_end=False,
                 read_banner=False,read_scores=False,read_counter=False,sampled={"activity"},
                 portrait_detector=detector)
-            readings=detector.read_slots(crop,p.centres(rect),with_wounds=True)
+            readings=detector.read_slots(crop,p.centres(rect))
         self.assertEqual(o.states,tuple(r.state for r in readings))
-        self.assertEqual(o.deep_wounds,(False,)*4)
         with TemporaryDirectory() as tmp:
             timers=TimerController(Mock(),Path(tmp),Mock())
             timers.portrait_detector=detector

@@ -33,7 +33,7 @@ from dbd_tracker.capture.window_manager import GameWindow, select_game_window, f
 from dbd_tracker.map_stats import canonical_map_id,map_label,map_choices
 from scripts.update_app import latest_release, validate_checkout, UpdateRateLimited
 
-VERSION = "0.17.15"
+VERSION = "0.18.0"
 FROZEN = bool(getattr(sys, "frozen", False))
 # Bundled assets are in PyInstaller's _internal directory, not beside the exe.
 ROOT = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parents[1]
@@ -1510,6 +1510,7 @@ class Row:
     perks: tuple = (None,None,None,None)
     perk_candidates: tuple = ()  # ephemeral, ranked similarities (not probabilities)
     perk_boxes: tuple = ()  # crop coordinates in retained review image
+    row_box: tuple = ()  # approved row fragment in the same image
 
 def demo_match(my_nick):
     """Fresh synthetic scoreboard rows; never read a game or user history."""
@@ -1770,13 +1771,14 @@ def choose_score(reads):
     return best,confidence<.65 or tied or (contradictory and votes<2)
 
 class Reader:
-    def __init__(self, cfg):
+    def __init__(self, cfg, calibration=None):
         # Lazy OCR imports keep startup and database-only tests lightweight.
         global cv2
         from dbd_tracker.performance_monitor import configure_opencv
         cv2=configure_opencv()
         from dbd_tracker.runtime_worker import make_ocr
         self.cfg = cfg
+        self.calibration = calibration
         self.references = PerkReferences()
         self.ocr = make_ocr(intra_op_num_threads=2, inter_op_num_threads=2)
         self._cyrillic=None
@@ -1887,13 +1889,82 @@ class Reader:
         nick = " ".join(parts).strip()
         return canonical_character(name), nick, confidence if nick else 0., bot, not bool(initial)
 
+    def _read_calibrated(self,image,calibration):
+        """Read precisely the saved rectangles; no full-frame rescaling or search."""
+        from dbd_tracker.auto_record import scoreboard_heading
+        from dbd_tracker.recognition.detectors.scoreboard import CalibratedScoreboard
+        from dbd_tracker.ocr_filters import filtered_bgr
+        from dbd_tracker.scoreboard_layout import non_perk_shape
+        self.review_image=None;self.layout_verified=False
+        regions=CalibratedScoreboard.from_store(calibration,image.size)
+        if regions is None:
+            raise ValueError(f"Не завершена калибровка итоговой таблицы для {image.width}×{image.height} / Scoreboard calibration is incomplete")
+        def bgr(im,height=None):
+            # Normalize only an already approved crop, never change its bounds.
+            if height is not None and im.height!=height:
+                im=im.resize((max(1,round(im.width*height/im.height)),height),Image.Resampling.LANCZOS)
+            return cv2.cvtColor(np.asarray(im.convert("RGB")),cv2.COLOR_RGB2BGR)
+        def read_heading(im,engine=None):
+            crop=bgr(im)
+            boxes=self._attempt(lambda:self.boxes(crop,engine),[],"heading crop")
+            return [(box[2],box[3]) for box in boxes]
+        heading=scoreboard_heading(image,read_heading,wide=False,box=regions.title)
+        if heading is None:
+            alternate=self._attempt(self.cyrillic,None,"alternate model")
+            if alternate is not None:
+                heading=scoreboard_heading(image,lambda im:read_heading(im,alternate),wide=False,box=regions.title)
+        if heading is not True:
+            raise ValueError("Заголовок итоговой таблицы не найден в выбранной области / Scoreboard title not found in the calibrated area")
+        self.layout_verified=True
+        rows=[]
+        for idx,region in enumerate(regions.rows,1):
+            role="killer" if idx==5 else "survivor"
+            crop=bgr(image.crop(region.identity),28)
+            boost=self.sharpen(crop)
+            candidates=[self._identity_read(crop,v) for v in (crop,boost,255-boost)]
+            threshold=float(self.cfg.get("auto_review_min_confidence",.80))
+            name,nick,conf,status,reasons=choose_row(candidates,self.cfg["my_nickname"],threshold,role)
+            if reasons or status=="skip" or name not in CHARACTERS:
+                # A second contrast filter or language model may recover text, but
+                # the user-approved identity rectangle is never enlarged.
+                candidates.append(self._identity_read(crop,filtered_bgr(crop)))
+                alternate=self._attempt(self.cyrillic,None,"alternate model")
+                if alternate is not None:
+                    candidates.extend(self._identity_read(crop,v,alternate) for v in (crop,boost))
+                name,nick,conf,status,reasons=choose_row(candidates,self.cfg["my_nickname"],threshold,role)
+            score_crop=bgr(image.crop(region.score),30)
+            readings=[self._score_read(score_crop)]
+            if readings[0][0] is None or readings[0][1]<.85:
+                score_boost=self.sharpen(score_crop)
+                readings.extend(self._score_read(v) for v in (score_boost,255-score_boost,filtered_bgr(score_crop)))
+            score,score_uncertain=choose_score(readings)
+            if score is None:reasons.append("очки не прочитаны")
+            elif score_uncertain:reasons.append("проверь очки")
+            outcome=self._attempt(lambda:detect_outcome(image.crop(region.outcome)),"unknown","outcome crop") if region.outcome is not None else "unknown"
+            if role=="survivor" and outcome=="unknown":reasons.append("проверь исход")
+            crops=[image.crop(box) for box in region.perks]
+            matches=[self._attempt(lambda c=c:(None,[]) if non_perk_shape(c) else self.references.suggest(c,role),(None,[]),"perk crop") for c in crops]
+            perks=tuple(value for value,_ in matches)
+            ranked=tuple(tuple(candidates[:6]) for _,candidates in matches)
+            rows.append(Row(idx,name,nick,role,score,status,conf,bool(reasons),"; ".join(reasons),outcome,
+                            normalize_perks(perks,role),ranked,region.perks,region.fragment))
+        if sum(r.status=="self" for r in rows)!=1:
+            target=next((r for r in rows if r.status=="self"),rows[0]);target.uncertain=True
+            target.notes=(target.notes+"; " if target.notes else "")+"не удалось однозначно найти свой ник"
+        # Exact original coordinates remain valid in the retained review image.
+        self.review_image=image.convert("RGB")
+        return rows
+
     def read(self, image):
+        calibration=getattr(self,"calibration",None)
+        if calibration is not None:return self._read_calibrated(image,calibration)
         from dbd_tracker.ocr_filters import filtered_bgr
         from dbd_tracker.scoreboard_layout import height_normalized, locate, non_perk_shape
         self.review_image=None
         source=height_normalized(image)
         original=cv2.cvtColor(np.asarray(source),cv2.COLOR_RGB2BGR)
-        layout=locate(source)
+        from dbd_tracker.recognition.detectors.scoreboard import reader_layout
+        layout=reader_layout(source,locate(source))
         self.layout_verified=layout.verified
         if not layout.verified and abs(source.width-2048)>45:
             raise ValueError("Не удалось определить расположение итоговой таблицы. Проверь масштаб интерфейса.")
@@ -2840,7 +2911,8 @@ def run_gui(cfg, store, *, preview_driver=None):
     except Exception:
         shutdown_gui(root,stop,(overlay,timers,streamers,recognition,captures))
         raise
-    from dbd_tracker.map_overlay import region as overlay_region
+    from dbd_tracker.map_overlay import region as overlay_region, TabRetry, DEFAULT_TAB_REGION
+    tab_retry=TabRetry()
     screen_monitor=MatchScreenMonitor(
         lambda:captures.watch("scoreboard_watch"),DATA/"overlays"/"models",
         lambda:overlay.settings.game_language,
@@ -2848,8 +2920,12 @@ def run_gui(cfg, store, *, preview_driver=None):
         lambda:cfg.get("map_tracking_enabled",True) and bridge.current() in ("unknown","menu","search","loading","lobby","match") and not bridge.map_hint(),
         lambda map_id,at,verified,exact:events.put(("map_evidence",map_id,at,verified,exact)),
         lambda at:bridge.map_for(at) if cfg.get("map_tracking_enabled",True) else "",
-        stop,captures.monitor,capture_banner=lambda:captures.watch("map_watch",lambda rect:overlay_region(rect,"map")),on_scoreboard=lambda at:events.put(("scoreboard_seen",at)),session_id=bridge.match_for,always_detect=True,
-        ocr_pool=recognition.banner_ocr,title_ocr_pool=recognition.title_ocr)
+        stop,captures.monitor,capture_banner=lambda:captures.watch("map_watch",lambda rect:overlay_region(rect,"map",overlay.settings)),on_scoreboard=lambda at:events.put(("scoreboard_seen",at)),session_id=bridge.match_for,always_detect=True,
+        ocr_pool=recognition.banner_ocr,title_ocr_pool=recognition.title_ocr,
+        capture_tab=lambda:captures.watch("map_watch",lambda rect:overlay_region(rect,"tab",overlay.settings)),
+        tab_active=lambda:tab_retry.active(time.monotonic(),bridge.current()=="match" and captures.find_window(require_foreground=True) is not None),
+        tab_wide=lambda:overlay.settings.tab_region==DEFAULT_TAB_REGION,
+        tab_callback=lambda map_id,at,verified,exact:events.put(("map_evidence",map_id,at,verified,exact,"map_tab")))
     def session_evidence(at):
         session=state_engine.at_capture(at)
         if not session:return None
@@ -3415,7 +3491,9 @@ def run_gui(cfg, store, *, preview_driver=None):
             ttk.Label(grid,text=L(t),style="Column.TLabel").grid(row=0,column=j,sticky="w",padx=5,pady=(0,7))
         vals=[]; photos=[]; nick_entries=[]; perk_vars=[]; refresh_rows=[]; first_warning=[]
         refs=None if text_only else store.load_references(PerkReferences())
-        im=None if text_only else image.convert("RGB").resize((2048,1148),Image.Resampling.LANCZOS)
+        im=None if text_only else image.convert("RGB")
+        if im is not None and not any(r.row_box for r in rows):
+            im=im.resize((2048,1148),Image.Resampling.LANCZOS)
         for i,r in enumerate(rows):
             y=298+116*i
             # Horizontal divisions separate players, with a red rule for the killer.
@@ -3430,7 +3508,7 @@ def run_gui(cfg, store, *, preview_driver=None):
                 portrait.show(r.role,r.character);portrait.pack(side="left",padx=(3,0))
                 tk.Label(fragment,text=(L(ROLES.get(r.role,"Не определена"))+((" · "+L("Я")) if r.status=="self" else "")),bg=theme.SURFACE,fg=theme.KILLER if r.role=="killer" else theme.SURVIVOR,font=("Segoe UI",9,"bold"),anchor="w",padx=4).pack(side="left",fill="both",expand=True)
             else:
-                p=ImageTk.PhotoImage(im.crop((215,y-19,700,y+19)).resize((225 if compact else 280,32)),master=win)
+                p=ImageTk.PhotoImage(im.crop(r.row_box or (215,y-19,700,y+19)).resize((225 if compact else 280,32)),master=win)
                 photos.append(p);ttk.Label(grid,image=p).grid(row=3*i+1,column=0,pady=(5,2),padx=4)
             c=tk.StringVar(master=win,value=character_display_name(r.character,language_of(cfg)));n=tk.StringVar(master=win,value=r.nickname);s=tk.StringVar(master=win,value="" if optional_score(r.score)<0 else str(r.score));st=tk.StringVar(master=win,value=ui_status[r.status])
             if text_only:
@@ -4047,7 +4125,7 @@ def run_gui(cfg, store, *, preview_driver=None):
                     bridge.scoreboard(e[1])
                 elif e[0]=="map_evidence":
                     if cfg.get("map_tracking_enabled",True):
-                        bridge.map_observation(e[1],e[2],e[3],"map_watch",e[4])
+                        bridge.map_observation(e[1],e[2],e[3],e[5] if len(e)>5 else "map_watch",e[4])
                 elif e[0]=="overlay_toggle":
                     overlay_manager.toggle_visibility()
                 elif e[0]=="map_toggle":
@@ -4237,7 +4315,7 @@ def main():
     p.add_argument("--import-outcomes",type=Path,help="Import labelled local outcome icon crops")
     p.add_argument("--self-test",action="store_true",help="Initialize the OCR engine without using game data")
     p.add_argument("--qt-ui",action="store_true",help="Launch the experimental production Qt interface")
-    p.add_argument("--legacy-ui",action="store_true",help="Launch the existing Tk interface")
+    p.add_argument("--legacy-ui",action="store_true",help="Compatibility alias for the calibrated Qt interface")
     args=p.parse_args()
     if args.import_outcomes:
         from dbd_tracker.recognition.detectors.outcomes import OutcomeClassifier
@@ -4271,7 +4349,8 @@ def main():
     if args.image or args.sync:
         cfg=config(require_nick=True)
     if args.image:
-        rows=Reader(cfg).read(Image.open(args.image))
+        from dbd_tracker.calibration import CalibrationStore
+        rows=Reader(cfg,calibration=CalibrationStore(DATA/"calibration.json")).read(Image.open(args.image))
         print(json.dumps([asdict(r) for r in rows],ensure_ascii=False,indent=2))
         return
     if args.sync:
@@ -4301,11 +4380,10 @@ def main():
         cfg=config(require_nick=False)
         store=store_for_gui(DATA/"dbd.sqlite",language_of(cfg))
         if store is None:return
-        if args.qt_ui and not args.legacy_ui:
-            from dbd_tracker.ui.production import run_production
-            update_tag=run_production(cfg,store)
-        else:
-            update_tag=run_gui(cfg,store)
+        # One supported UI and one calibration-aware CoreRuntime. The old
+        # launcher flag cannot bypass strict recognition in 0.18.
+        from dbd_tracker.ui.production import run_production
+        update_tag=run_production(cfg,store)
     finally:
         if installed_mutex:kernel.CloseHandle(installed_mutex)
         kernel.CloseHandle(mutex)

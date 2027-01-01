@@ -29,6 +29,7 @@ PAGES=(
     ("statistics","Статистика","Statistics"),
     ("timeline","Хронология","Timeline"),
     ("overlays","Оверлеи","Overlays"),
+    ("calibration","Калибровка","Calibration"),
     ("diagnostics","Диагностика","Diagnostics"),
     ("settings","Настройки","Settings"),
 )
@@ -179,7 +180,7 @@ class ProductionShell(QMainWindow):
         self.setup_tray()
         self.shortcuts=[QShortcut(QKeySequence("Ctrl+K"),self)]
         self.shortcuts[0].activated.connect(self.command_menu)
-        for i,(key,_,_) in enumerate(PAGES):
+        for i,(key,_,_) in enumerate(PAGES[:9]):
             shortcut=QShortcut(QKeySequence(f"Ctrl+{i+1}"),self)
             shortcut.activated.connect(lambda key=key:self.navigate(key))
             self.shortcuts.append(shortcut)
@@ -266,7 +267,7 @@ class ProductionShell(QMainWindow):
     def started(self,_):
         self.ready=True
         self.message.setText("")
-        self.navigate(self.current)
+        self.navigate("calibration" if not self.runtime.calibration.snapshot()["profiles"] else self.current)
         if self.runtime.cfg.get("auto_check_updates",True):
             QTimer.singleShot(1500,self.check_update)
 
@@ -694,6 +695,9 @@ class ProductionShell(QMainWindow):
                   (self.tr("Последняя ошибка","Last error"),snapshot.get("error",""),""),
                   (self.tr("Каталог","Catalog"),snapshot.get("catalog","idle"),""),
                   (self.tr("База данных","Database"),"OK",str(self.runtime.store.path))]
+            source,map_id,verified=snapshot.get("map_last_read",("","",False))
+            rows.append((self.tr("Распознавание карты","Map recognition"),map_id or self.tr("Не распознана","Not recognized"),
+                         snapshot.get("map_ocr_error") or snapshot.get("map_capture_error") or source))
             for key,val in snapshot.get("overlays",{}).items():
                 rows.append((key,self.runtime_label(val.get("state","")),self.runtime_label(val.get("reason","") or val.get("error",""))))
             for key,val in snapshot.get("capture_metrics",{}).items():
@@ -744,6 +748,10 @@ class ProductionShell(QMainWindow):
         form.addRow(label,widget)
         return widget,getter
 
+    def page_calibration(self):
+        from .calibration_page import CalibrationPage
+        return CalibrationPage(self)
+
     def page_overlays(self):
         page,container=self.form_page("overlays")
         page.loader=lambda:self.services.settings
@@ -789,47 +797,17 @@ class ProductionShell(QMainWindow):
                         fields["x"][0].setValue(x/max(.01,1-w))
                         fields["y"][0].setValue(y/max(.01,1-h))
                     editor.changed.connect(position)
+                    cal=QPushButton(self.tr("Калибровка зон карты","Calibrate map regions"))
+                    cal.clicked.connect(lambda:self.navigate("calibration"));vertical.addWidget(cal)
                 elif name=="timers":
                     add("ds","Осколок","Will to Live","bool")
                     add("endurance","Стойкость","Endurance","bool")
                     add("revive_endurance","Стойкость после подъёма","Revive endurance","bool")
-                    add("hook_stage","Стадия крюка","Hook stage","bool")
                     add("scale","Размер","Size","int",minimum=70,maximum=130)
                     add("opacity","Прозрачность","Opacity","int",minimum=30,maximum=100)
                     add("delay","Поправка времени","Timing correction","float",minimum=-2,maximum=4)
-                    add("profile_mode","Профиль","Profile","enum",[(self.tr("Авто","Auto"),"auto"),*self.role_choices(False)])
-                    role=combo(self.role_choices(False))
-                    vertical.addWidget(role)
-                    editor=LayoutEditor()
-                    def reset_editor(*_,editor=editor,role=role,values=values):
-                        p=values["profiles"].get(role.currentData(),{"x":.058,"y":.45,"diameter":.05,"pitch":.09})
-                        w=p["diameter"]*9/16
-                        editor.set_box("hud",(p["x"]-w/2,p["y"]-p["diameter"]/2,w,p["diameter"]+3*p["pitch"]))
-                    role.currentIndexChanged.connect(reset_editor)
-                    reset_editor()
-                    vertical.addWidget(editor)
-                    def apply_hud(editor=editor,role=role):
-                        x,y,w,h=editor.box
-                        sw=editor.pixmap.width() if editor.pixmap else 1600
-                        sh=editor.pixmap.height() if editor.pixmap else 900
-                        box=(round(x*sw),round(y*sh),round((x+w)*sw),round((y+h)*sh))
-                        chosen=role.currentData()
-                        self.run_command(lambda:self.runtime.calibrate(chosen,box,sw,sh),lambda _:self.message.setText(self.t("save")))
-                    cal=QPushButton(self.tr("Сохранить HUD","Save HUD"))
-                    cal.clicked.connect(apply_hud)
-                    vertical.addWidget(cal)
-                    screenshot=QPushButton(self.tr("Снимок через 3 с","Capture in 3 s"))
-                    def capture_frame(editor=editor):
-                        self.message.setText(self.tr("Переключитесь в игру","Switch to the game"))
-                        self.run_command(self.services.calibration_frame,editor.set_image)
-                    screenshot.clicked.connect(capture_frame)
-                    vertical.addWidget(screenshot)
-                    upload=QPushButton(self.tr("Открыть снимок","Open screenshot"))
-                    def choose_frame(editor=editor):
-                        path,_=QFileDialog.getOpenFileName(self,"HUD","","Images (*.png *.jpg *.jpeg *.webp)")
-                        if path:self.run_command(lambda:self.services.calibration_frame(path),editor.set_image)
-                    upload.clicked.connect(choose_frame)
-                    vertical.addWidget(upload)
+                    cal=QPushButton(self.tr("Калибровка игрового HUD","Calibrate gameplay HUD"))
+                    cal.clicked.connect(lambda:self.navigate("calibration"));vertical.addWidget(cal)
                 else:
                     add("enabled","Включён","Enabled","bool")
                     add("show_offline","Офлайн-каналы","Offline channels","bool")
@@ -1073,6 +1051,8 @@ class ProductionShell(QMainWindow):
                 break
             if kind=="review":
                 self.pending_review=key
+            elif kind=="calibration_captured":
+                self.message.setText(self.tr("Кадр калибровки сохранён. Откройте вкладку Калибровка.","Calibration frame captured. Open Calibration."))
         if self.pending_review and self.ready and not self.command_busy and self.review is None:
             key=self.pending_review
             self.pending_review=None

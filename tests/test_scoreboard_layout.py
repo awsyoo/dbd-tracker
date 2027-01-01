@@ -5,6 +5,52 @@ from dbd_tracker.tracker import refine_perk_candidate
 from dbd_tracker.hook_timers import suggested_profiles
 
 class ScoreboardLayoutTests(unittest.TestCase):
+    def test_standard_rows_win_over_decorative_banner_grid_and_hidden_killer_perks(self):
+        from unittest.mock import patch
+        from dbd_tracker.scoreboard_layout import standard_row_structure
+        image=Image.new("RGB",(2048,1148),"#45484a")
+        draw=ImageDraw.Draw(image)
+        for row in range(5):
+            y=274+116*row
+            draw.rectangle((65,y,1100,y+115),fill="#364148" if row<4 else "#642525")
+            if row<4:
+                # Low-contrast genuine icons, compared with much brighter
+                # repetitive decoration on the right side of each row.
+                for x in (242,299,357,414):
+                    cy=y+80;draw.polygon([(x-23,cy),(x,cy-23),(x+23,cy),(x,cy+23)],fill="#4b4353")
+            for j in range(4):
+                x=730+j*57;cy=y+80
+                draw.polygon([(x-24,cy),(x,cy-24),(x+24,cy),(x,cy+24)],fill="#e640fe")
+            draw.line((65,y,1100,y),fill="#15171b",width=3)
+        draw.line((65,854,1100,854),fill="#15171b",width=3)
+        self.assertTrue(standard_row_structure(image))
+        with patch("dbd_tracker.scoreboard_layout._search",side_effect=AssertionError("Do not follow banners")):
+            layout=locate(image)
+        self.assertTrue(layout.verified)
+        self.assertEqual((layout.scale,layout.x,layout.y),(1.,0.,0.))
+        self.assertFalse(standard_row_structure(Image.new("RGB",(2048,1148),"#45484a")))
+
+    def test_bad_colour_transform_is_reviewed_at_text_row_coordinates(self):
+        from unittest.mock import patch
+        from dbd_tracker.scoreboard_layout import ScoreboardLayout
+        from dbd_tracker.recognition.detectors.scoreboard import reader_layout
+        image=Image.new("RGB",(2048,1148))
+        shifted=ScoreboardLayout(.90,470,15,True)
+        with patch("dbd_tracker.recognition.detectors.scoreboard._bands",side_effect=[(5,5,5,90),(2,1,1,30)]):
+            self.assertEqual(reader_layout(image,shifted),ScoreboardLayout())
+        with patch("dbd_tracker.recognition.detectors.scoreboard._bands",side_effect=[(5,5,5,90),(5,5,5,90)]):
+            self.assertEqual(reader_layout(image,shifted),shifted)
+
+    def test_dim_scoreboard_with_dividers_requires_heading(self):
+        from dbd_tracker.recognition.detectors.scoreboard import ScoreboardEvidence
+        from dbd_tracker.scoreboard_layout import ScoreboardLayout
+        evidence=ScoreboardEvidence(ScoreboardLayout(verified=True),2,2,2,True)
+        self.assertTrue(evidence.candidate)
+        self.assertFalse(evidence.strong)
+        self.assertFalse(evidence.accepts(None))
+        self.assertTrue(evidence.accepts(True))
+        self.assertFalse(evidence.accepts(False))
+
     def scene(self,width,scale,dx,dy,colour="#9b51b0"):
         im=Image.new("RGB",(width,1148),"#22282d")
         draw=ImageDraw.Draw(im)

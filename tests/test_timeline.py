@@ -146,18 +146,18 @@ class TimelineTests(unittest.TestCase):
         self.assertIn("generators_complete",[e.type for e in r.events])
         self.assertNotIn("gate_open",[e.type for e in r.events])
 
-    def test_visible_flags_chase_and_deep_wound(self):
+    def test_visible_chase(self):
         r=self.started();f=(False,)*4
-        for t in (13,14):self.sample(r,t,chases=f,deep_wounds=f)
+        for t in (13,14):self.sample(r,t,chases=f)
         for t in (15,16):self.sample(r,t,states=("free","injured","free","free"),
-                                      chases=(False,True,False,False),deep_wounds=(False,True,False,False))
+                                      chases=(False,True,False,False))
         # One disappearing arc does not end the chase.
-        self.sample(r,17,states=("free","injured","free","free"),chases=f,deep_wounds=f)
-        self.sample(r,18,states=("free","injured","free","free"),chases=(False,True,False,False),deep_wounds=(False,True,False,False))
-        for t in (19,20,21):self.sample(r,t,states=("free","injured","free","free"),chases=f,deep_wounds=f)
+        self.sample(r,17,states=("free","injured","free","free"),chases=f)
+        self.sample(r,18,states=("free","injured","free","free"),chases=(False,True,False,False))
+        for t in (19,20,21):self.sample(r,t,states=("free","injured","free","free"),chases=f)
         self.assertEqual([(e.type,e.participant_id) for e in r.events if e.type in
-                          ("chase_start","chase_end","deep_wound","deep_wound_end")],
-                         [("deep_wound",1),("chase_start",1),("deep_wound_end",1),("chase_end",1)])
+                          ("chase_start","chase_end")],
+                         [("chase_start",1),("chase_end",1)])
         interval=next(e for e in r.events if e.type=="chase_interval")
         self.assertTrue(interval.payload["complete"]);self.assertEqual(interval.duration_ms,4000)
 
@@ -184,28 +184,19 @@ class TimelineTests(unittest.TestCase):
         self.assertNotIn("generators_complete",kinds)
         self.assertEqual(kinds.count("gate_open"),1)
 
-    def test_actions_and_hook_stages(self):
+    def test_actions_and_hook_state(self):
         r=self.started()
         for t in (13,14):self.sample(r,t,activities=("repair","idle","idle","idle"))
         self.sample(r,15,activities=(None,"idle","idle","idle"))
         for t in (16,17):self.sample(r,t,activities=("repair","idle","idle","idle"))
         for t in (18,19):self.sample(r,t,states=("injured","free","free","free"),activities=("self_heal","idle","idle","idle"))
         for t in (20,21,22,23):
-            self.sample(r,t,states=("free","hooked","free","free"),hook_counts=(None,2,None,None))
+            self.sample(r,t,states=("free","hooked","free","free"))
         kinds=[e.type for e in r.events]
         self.assertEqual(kinds.count("repair_start"),1);self.assertIn("repair_end",kinds)
         self.assertIn("self_heal_start",kinds)
-        self.assertEqual([e.payload["stage"] for e in r.events if e.type=="hook_stage"],[2])
-
-    def test_tick_ridges(self):
-        from dbd_tracker.timeline_hud import hook_ticks
-        from PIL import Image,ImageDraw
-        a=Image.new("RGB",(31,31),"#333333")
-        self.assertIsNone(hook_ticks(a))
-        ImageDraw.Draw(a).rectangle((9,5,11,25),fill="#bbbbbb")
-        self.assertEqual(hook_ticks(a),1)
-        ImageDraw.Draw(a).rectangle((18,5,20,25),fill="#bbbbbb")
-        self.assertEqual(hook_ticks(a),2)
+        self.assertIn("hooked",kinds)
+        self.assertNotIn("hook_stage",kinds)
 
     def test_final_hud_outcomes_and_no_resurrection(self):
         r=self.started()
@@ -256,7 +247,7 @@ class TimelineTests(unittest.TestCase):
         self.assertEqual(event_group({"type":"open_chest_interval","payload":{}}),"objectives")
 
     def test_hud_features_file(self):
-        from dbd_tracker.timeline_hud import references,collapse_bar,deep_wound,gate_ready
+        from dbd_tracker.timeline_hud import references,collapse_bar,gate_ready
         from PIL import Image,ImageDraw
         self.assertTrue({"free","injured","downed","carried","hooked","exit_ready"}.issubset(references()))
         a=Image.new("RGB",(300,85),"#222222")
@@ -264,8 +255,4 @@ class TimelineTests(unittest.TestCase):
         for color in ("#b0b0b0","#e22d19"):
             b=a.copy();ImageDraw.Draw(b).line((0,42,299,42),fill=color,width=2)
             self.assertTrue(collapse_bar(b))
-        a=Image.new("RGB",(112,18),"#222222")
-        self.assertFalse(deep_wound(a))
-        ImageDraw.Draw(a).rectangle((4,7,89,11),fill="#baac38")
-        self.assertTrue(deep_wound(a))
         self.assertIsNone(gate_ready(Image.new("RGB",(60,60),"#222222")))

@@ -103,8 +103,9 @@ class ReplayDetectors:
     @staticmethod
     def _normalized(image):
         from dbd_tracker.scoreboard_layout import height_normalized,locate
+        from dbd_tracker.recognition.detectors.scoreboard import reader_layout
         source=height_normalized(image)
-        return locate(source).normalize(source)
+        return reader_layout(source,locate(source)).normalize(source)
 
     def outcomes(self,image,sample):
         from dbd_tracker.tracker import detect_outcome

@@ -166,9 +166,20 @@ def probe(rect,capture,read,profiles,features,read_map=True,read_control=None,ma
     return Evidence()
 
 
-def probe_managed_controls(rect,capture,control):
+def probe_managed_controls(rect,capture,control,calibration=None):
     """Read the button text, not the animated button background or ESC hint."""
     l,t,r,b=rect;w=r-l;h=b-t
+    if calibration is not None:
+        # Exact user-approved zones; no wide/legacy fallback.
+        right=calibration.absolute("lobby.ready",rect)
+        left=calibration.absolute("lobby.back",rect)
+        if right is None:return Evidence()
+        lines=control(capture(right))
+        result=phase_from_controls(lines)
+        if result.phase!=UNKNOWN:return result
+        if left is not None and keys(lines)&(READY_WORDS|MENU_WORDS|SEARCH_WORDS):
+            return phase_from_controls(lines,control(capture(left)))
+        return Evidence()
     def read(box):
         x,y,u,v=box
         return control(capture((round(l+w*x),round(t+h*y),round(l+w*u),round(t+h*v))))
@@ -183,6 +194,28 @@ def probe_managed_controls(rect,capture,control):
             left=read(box)
             if keys(left)&BACK_WORDS:return phase_from_controls(right,left)
     return Evidence()
+
+
+def probe_calibrated_hud(rect,capture,calibration,features,portrait_detector=None):
+    """One approved HUD geometry and two explicitly configured objective ROIs."""
+    from dbd_tracker.hook_timers import calibrated_hud_profile
+    from dbd_tracker.timeline_hud import calibrated_objectives
+    profile=calibrated_hud_profile(calibration,rect)
+    if profile is None:return None
+    boundary=calibration.absolute("hud.portraits",rect)
+    if boundary is None:return None
+    image=capture(boundary)
+    def local(box):
+        return image.crop(tuple(round(v-boundary[i%2]) for i,v in enumerate(box)))
+    centres=profile.centres(rect)
+    states=[o.state for o in portrait_detector.read_slots(local,centres)] if portrait_detector is not None else [features.read(classify_state,local(core_box(c)))[0] for c in centres]
+    if sum(s is not None for s in states)<3 or not any(s in ("free","injured","hooked","downed","carried") for s in states):return None
+    objective,_,role=calibrated_objectives(calibration,rect,capture,profile,features=features,read_digit=False)
+    # The user explicitly owns portrait positions. If objective regions were
+    # not calibrated, three coherent active portraits still establish HUD.
+    if objective is not None or all(calibration.absolute(f"hud.{r}.objective",rect) is None for r in ("killer","survivor")):
+        return Evidence("match",role=role)
+    return None
 
 
 class PhaseState:
@@ -272,11 +305,13 @@ class PhaseController:
             check()
             frame=ScanFrame(game.bbox,None,check,check,lambda:self.broker.capture(
                 game,"phase_visual",game.bbox,active,borrow_full=True,include_timestamp=True))
-            evidence=probe_hud(game.bbox,frame.capture,profiles,self.visual_features,self.portrait_detector)
+            calibration=getattr(self,"calibration",None)
+            evidence=(probe_calibrated_hud(game.bbox,frame.capture,calibration,self.visual_features,self.portrait_detector)
+                      if calibration is not None else probe_hud(game.bbox,frame.capture,profiles,self.visual_features,self.portrait_detector))
             if evidence is None:return
             # A final scoreboard may contain portrait-like pixels. Validate
             # only actual HUD candidates rather than scanning rows on blanks.
-            if self.scoreboard_detector is not None and self.scoreboard_detector.inspect(
+            if calibration is None and self.scoreboard_detector is not None and self.scoreboard_detector.inspect(
                     frame.capture(game.bbox),frame.captured_at).strong:return
             check()
             self.results.put((generation,frame.captured_at,evidence,""))
@@ -315,7 +350,8 @@ class PhaseController:
             from types import SimpleNamespace
             controls=ExactOCR(lambda:SimpleNamespace(read=engine().read_control),check,self.control_cache)
             evidence=None
-            if self.bridge is not None and self.scoreboard_detector is not None and self.visual_worker is None:
+            calibration=getattr(self,"calibration",None)
+            if calibration is None and self.bridge is not None and self.scoreboard_detector is not None and self.visual_worker is None:
                 # The retained scoreboard watcher and this structural check
                 # share the detector. A non-candidate with a coherent HUD can
                 # establish gameplay without waiting for title/banner OCR.
@@ -326,7 +362,7 @@ class PhaseController:
                 max_age=5 if self.bridge is not None else 20
                 with (self.pool.guard(lambda:active() and fresh(frame.captured_at,max_age,allow_missing=True),priority=Priority.HIGH,key="phase") if self.pool is not None else nullcontext()):
                     if self.bridge is not None:
-                        evidence=probe_managed_controls(game.bbox,frame.capture,controls.read)
+                        evidence=probe_managed_controls(game.bbox,frame.capture,controls.read,calibration)
                     else:
                         evidence=probe(game.bbox,frame.capture,reader.read,profiles,self.features,read_map,controls.read,self.track_maps() or self.timeline_maps(),portrait_detector=self.portrait_detector,map_detector=self.map_detector,language=lang)
                 if self.bridge is not None and not fresh(frame.captured_at,max_age):return
@@ -387,12 +423,15 @@ class PhaseController:
                 # The bridge validates actual frame identity and ordering.
                 if g==self.generation and game is not None:self.apply_evidence(at,evidence,now,error)
             if not game:return
-            profiles=list(self.profiles())
-            if now-self.last_visual_scan>=self.capture_interval() and not (self.visual_worker and self.visual_worker.is_alive()):
+            calibration=getattr(self,"calibration",None)
+            profiles=list(self.profiles()) if calibration is None else []
+            has_hud=calibration is None or calibration.absolute("hud.portraits",game.bbox) is not None
+            has_controls=calibration is None or calibration.absolute("lobby.ready",game.bbox) is not None
+            if has_hud and now-self.last_visual_scan>=self.capture_interval() and not (self.visual_worker and self.visual_worker.is_alive()):
                 self.last_visual_scan=now
                 self.visual_worker=threading.Thread(target=self.scan_visual,args=(self.generation,game,profiles),daemon=True)
                 self.visual_worker.start()
-            if self.worker and self.worker.is_alive():return
+            if not has_controls or self.worker and self.worker.is_alive():return
             if now-self.last_scan<self.scan_interval():return
             self.last_scan=now
             self.worker=threading.Thread(target=self.scan,args=(self.generation,game,profiles,self.language(),False),daemon=True)

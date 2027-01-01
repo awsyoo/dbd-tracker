@@ -2,6 +2,21 @@
 
 Recent releases and future changes. The complete historical record is available in the [Russian changelog](CHANGELOG.md). New releases require matching version sections in both files.
 
+## 0.18.0
+
+- One exact-resolution calibration profile supplies user-approved recognition regions. No automatic scale or location search in the production runtime; unconfigured features stay inactive.
+- Calibration page with Ctrl+Alt+C frame capture, screenshot import, region testing and profile export/import. F9 remains match capture and F10 controls overlays.
+- Separate intro/TAB map crops, one shared portrait profile, four name regions per lobby role and manually confirmed scoreboard fields with repeated-row preview.
+- Retired hook-stage counting, hook countdown and deep-wound detection while preserving injury, hook/unhook, Will to Live, Endurance and prior historical records.
+- Qt is now the default and only supported launch path for strict calibration. Map-intro sampling is bounded; TAB is an explicit retry source.
+
+## 0.17.16
+
+- Require a visible diagonal red injury overlay, not merely a portrait close to an injured reference. Copper hair and warm clothing cannot trigger a reference-only injury.
+- Retain map-intro frames more frequently and add a separate in-match TAB recognition source. Both title regions can be calibrated independently from a local screenshot or a fresh game capture and tested with OCR before saving. TAB is observed without interception; conflicting or ambiguous titles remain unknown.
+- Prioritize the standard scoreboard's row dividers and text alignment over coloured decorations, including cases with dim opponent rows and hidden killer perks. Unverified geometry remains review-only.
+- Includes synthetic regression cases and desktop calibration tests. Actual gameplay screenshots and Qt rendering still require live validation.
+
 ## 0.17.15
 
 - Add a small subdued hint above the map: Ctrl+Alt+M · Show / hide, localized to the interface language. The shortcut toggles only the in-game map presentation without clearing the recognized map, hiding timers or hiding Twitch. F10 still controls all overlays.

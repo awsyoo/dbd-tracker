@@ -373,9 +373,46 @@ class ProductionServices:
         finally:
             self.runtime.scheduler.submit(lambda:setattr(self.runtime.timers,"calibrating",False)).result(8)
 
+    def last_calibration_frame(self):
+        image=self.runtime.last_calibration_frame()
+        if image is None:raise ValueError("No calibration frame. Press Ctrl+Alt+C in the game first.")
+        return _png(image)
+
+    def test_calibration_region(self,data,size,key,box):
+        from PIL import Image
+        from dbd_tracker.calibration import checked_box
+        from dbd_tracker.map_overlay import Ocr
+        from dbd_tracker.hook_timers import HudProfile,core_box
+        from dbd_tracker.timeline_hud import classify_state
+        with Image.open(io.BytesIO(data)) as source:
+            if source.size!=tuple(size):raise ValueError("Capture dimensions changed")
+            image=source.convert("RGB");box=checked_box(box,size);crop=image.crop(box)
+            if key=="hud.portraits":
+                profile=HudProfile.from_box(box,*size)
+                return " | ".join(f"{i}: {state or '?'} ({confidence:.2f})" for i,c in enumerate(profile.centres((0,0,*size)),1) for state,confidence in [classify_state(image.crop(tuple(round(v) for v in core_box(c))))])
+            if key in ("map.intro","map.tab"):
+                from dbd_tracker.map_overlay import preview_map_ocr
+                normalized=tuple(v/size[i%2] for i,v in enumerate(box))
+                title,raw=preview_map_ocr(image,normalized,"intro_region" if key=="map.intro" else "tab_region",self.runtime.overlay.settings.game_language,self.runtime.data/"overlays"/"models",self.language)
+                return f"{title or '?'} | {raw}"
+            if key.startswith("scoreboard.perk."):
+                role="killer" if key.split(".")[2]=="5" else "survivor"
+                result,candidates=d.PerkReferences().suggest(crop,role)
+                return str(result or candidates[:3] or "?")
+            if key.startswith("scoreboard.outcome."):return d.detect_outcome(crop)
+            read=Ocr(self.runtime.data/"overlays"/"models",self.runtime.overlay.settings.game_language).read
+            return " | ".join(f"{word} ({confidence:.2f})" for word,confidence in read(crop)) or "No text"
+
 
     def map_options(self):
         return dict(map_choices(self.language))
+
+    def test_map_region(self,data,bounds,source,language):
+        """Preview local OCR on a calibration screenshot; never change a match."""
+        from PIL import Image
+        from dbd_tracker.map_overlay import preview_map_ocr
+        with Image.open(io.BytesIO(data)) as image:
+            return preview_map_ocr(image.convert("RGB"),bounds,source,language,self.runtime.data/"overlays"/"models",self.language)
 
     def import_map(self,source,map_id):
         from PIL import Image

@@ -13,7 +13,7 @@ from PySide6.QtGui import QColor, QFont, QFontMetrics, QImage, QPainter, QPen, Q
 from PySide6.QtWidgets import QWidget
 
 from dbd_tracker.map_overlay import map_window_layout, map_hint_width
-from dbd_tracker.hook_timer_window import draw_slot, hook_badge_geometry, _face
+from dbd_tracker.hook_timer_window import draw_slot, _face
 from dbd_tracker.streamer_window import LABELS, PENDING, badge_anchor
 from dbd_tracker.twitch_api import advertises, unverified_advertisement
 
@@ -197,9 +197,6 @@ class TimerWindow:
         for (x,y,d), row in zip(centres,values):
             if any(_face(v) for v in row[:2]):
                 bounds.append((x-d*1.4,y-d*.85,x+d*.95,y+d*.95))
-            if len(row)>2 and row[2]:
-                bx,cy,bw,bh,_,_ = hook_badge_geometry(x,y,d,row[2],scale)
-                bounds.append((bx-2,cy-bh/2-2,bx+bw+3,cy+bh/2+2))
         if not bounds:
             self.hide()
             return 0
@@ -217,7 +214,7 @@ class TimerWindow:
             now=time.monotonic()
             for (x,y,d),row in zip(centres,values):
                 draw_slot(canvas,x-left,y-top,d,*row[:2],scale,min_x=(rect[0]-left if rect else -left),
-                          now=now,hook=row[2] if len(row)>2 else None,max_x=width)
+                          now=now)
         self.surface.draw = paint
         self.surface.place(left,top,width,height)
         return sum(v is not None for row in values for v in row)

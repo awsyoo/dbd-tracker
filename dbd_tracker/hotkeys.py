@@ -4,6 +4,8 @@ from contextlib import contextmanager
 CAPTURE_ID=1
 OVERLAYS_ID=2
 MAP_ID=3
+CALIBRATION_ID=4
+CALIBRATION_SHORTCUT="Ctrl+Alt+C"
 MAP_SHORTCUT="Ctrl+Alt+M"
 OVERLAYS_SHORTCUT="F10"
 SHORTCUTS=((CAPTURE_ID,0x4000,0x78), (OVERLAYS_ID,0x4000,0x79),
@@ -11,10 +13,11 @@ SHORTCUTS=((CAPTURE_ID,0x4000,0x78), (OVERLAYS_ID,0x4000,0x79),
 
 
 @contextmanager
-def registered_hotkeys(user32):
+def registered_hotkeys(user32,*,calibration=False):
     registered=set()
     try:
-        for ident, modifiers, key in SHORTCUTS:
+        shortcuts=SHORTCUTS+((CALIBRATION_ID,0x4000|0x0002|0x0001,0x43),) if calibration else SHORTCUTS
+        for ident, modifiers, key in shortcuts:
             if user32.RegisterHotKey(None,ident,modifiers,key):
                 registered.add(ident)
         yield frozenset(registered)

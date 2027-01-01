@@ -19,6 +19,55 @@ class MapPipelineTests(unittest.TestCase):
         self.now+=.25;self.seq+=1
         return FrameStamp(str(self.seq),1,self.seq,self.now)
 
+    def test_calibrated_intro_and_tab_region_round_trip(self):
+        from dbd_tracker.map_overlay import OverlaySettings,region,valid_map_region,DEFAULT_INTRO_REGION
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        settings=OverlaySettings(intro_region=(.02,.80,.35,.92),tab_region=(.6,.1,.93,.2))
+        with TemporaryDirectory() as directory:
+            path=Path(directory)/"map.json";settings.save(path)
+            self.assertEqual(OverlaySettings.load(path),settings)
+            self.assertEqual(region((-1920,0,0,1080),"tab",settings),(-768,108,-134,216))
+            path.write_text('{"intro_region":[0.8,0.3,0.1,0.4]}')
+            self.assertEqual(OverlaySettings.load(path).intro_region,DEFAULT_INTRO_REGION)
+        self.assertFalse(valid_map_region((0,0,float('nan'),1)))
+
+    def test_tab_reader_requires_exact_title_and_menu_context_if_uncalibrated(self):
+        from dbd_tracker.recognition.detectors.maps import read_tab_banner
+        im=Image.new("RGB",(1600,900))
+        self.assertEqual(read_tab_banner(lambda _:[("Coal Tower",.99)],im,wide=True),(None,False,False))
+        self.assertEqual(read_tab_banner(lambda _:[("Map: Coal Tower",.99)],im,wide=True),("coaltower",False,True))
+        self.assertEqual(read_tab_banner(lambda _:[("Coal Tower",.99)],im),("coaltower",False,True))
+        self.assertEqual(read_tab_banner(lambda _:[("Coal Towe",.99)],im),(None,False,False))
+        self.assertEqual(read_tab_banner(lambda _:[("Coal Tower",.99),("Autohaven Wreckers",.99)],im),(None,False,False))
+
+    def test_tab_does_not_create_a_match_and_confirms_existing_match(self):
+        def tab(frame):
+            return self.core.observe(Observation(Kind.MAP,frame,"map_tab",self.now,.95,map_id="coaltower",map_exact=True))
+        self.phase(P.LOBBY);self.phase(P.LOBBY)
+        self.assertFalse(tab(self.frame()));self.assertFalse(tab(self.frame()))
+        self.assertEqual(self.core.snapshot().phase,P.LOBBY)
+        self.phase(P.MATCH);self.phase(P.MATCH)
+        self.assertFalse(tab(self.frame()));self.assertTrue(tab(self.frame()))
+        self.assertEqual(self.core.snapshot().session.map_id,"coaltower")
+
+    def test_two_exact_tab_reads_recover_from_an_unconfirmed_intro_guess(self):
+        self.phase(P.LOADING);self.phase(P.LOADING)
+        self.vote(self.frame(),"bloodlodge")
+        self.phase(P.MATCH);self.phase(P.MATCH)
+        def tab():
+            f=self.frame()
+            return self.core.observe(Observation(Kind.MAP,f,"map_tab",self.now,.95,map_id="coaltower",map_exact=True))
+        self.assertFalse(tab());self.assertTrue(tab())
+        self.assertEqual(self.core.snapshot().session.map_id,"coaltower")
+
+    def test_tab_retry_is_passive_and_clears_when_not_eligible(self):
+        from dbd_tracker.map_overlay import TabRetry
+        key=Mock(return_value=True);retry=TabRetry(key)
+        self.assertTrue(retry.active(10,True));key.return_value=False
+        self.assertTrue(retry.active(11,True));self.assertFalse(retry.active(11.1,False))
+        self.assertFalse(retry.active(11.2,True))
+
     def phase(self,p,frame=None):
         f=frame or self.frame()
         return self.core.observe(Observation(Kind.PHASE,f,"phase",self.now,1.,phase=p))

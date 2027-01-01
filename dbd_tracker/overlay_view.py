@@ -11,6 +11,120 @@ from dbd_tracker.map_overlay import fit_rect
 from dbd_tracker import desktop_theme as theme
 from dbd_tracker.ui_controls import search_field,bind_scrollwheel
 
+def open_map_regions(parent,controller,language):
+    """Calibrate the two OCR regions in the default desktop interface."""
+    from dbd_tracker.map_overlay import DEFAULT_INTRO_REGION,DEFAULT_TAB_REGION,valid_map_region,preview_map_ocr
+    tr=lambda ru,en:ru if language=="ru" else en
+    top=tk.Toplevel(parent);top.title(tr("Области распознавания карты","Map recognition areas"))
+    top.transient(parent.winfo_toplevel())
+    keys=("intro_region","tab_region")
+    defaults=dict(zip(keys,(DEFAULT_INTRO_REGION,DEFAULT_TAB_REGION)))
+    areas={key:tuple(getattr(controller.settings,key)) for key in keys}
+    images={};photo=[None];drag=[None];job=[None];poll=[None];result=queue.Queue()
+    width=min(950,max(380,parent.winfo_screenwidth()-120))
+    height=min(535,max(220,parent.winfo_screenheight()-280))
+    frame=ttk.Frame(top,padding=12);frame.pack(fill="both",expand=True)
+    ttk.Label(frame,text=tr("Выбери экран игры и выдели прямоугольник вокруг названия карты.","Choose the game screen and draw a rectangle around the map title.")).pack(anchor="w")
+    source=ttk.Combobox(frame,values=(tr("Начало матча (слева внизу)","Match intro (bottom left)"),tr("Меню TAB","TAB menu")),state="readonly")
+    source.current(0);source.pack(fill="x",pady=6)
+    current=lambda:keys[max(0,source.current())]
+    canvas=tk.Canvas(frame,width=width,height=height,bg="#17171b",highlightthickness=0);canvas.pack()
+    view=[(0,0,width,height)]
+    status=tk.StringVar(master=top,value=tr("Открой снимок или сделай захват в игре. TAB передаётся игре.","Open a screenshot or capture the game. TAB remains available to the game."))
+    ttk.Label(frame,textvariable=status,wraplength=width,style="Muted.TLabel").pack(fill="x",pady=6)
+    def render(*_):
+        canvas.delete("all");im=images.get(current())
+        if im is not None:
+            ratio=min(width/im.width,height/im.height);w,h=round(im.width*ratio),round(im.height*ratio)
+            x,y=(width-w)//2,(height-h)//2
+            photo[0]=ImageTk.PhotoImage(im.resize((w,h),Image.Resampling.LANCZOS),master=canvas)
+            canvas.create_image(x,y,image=photo[0],anchor="nw")
+        else:
+            ratio=min(width/16,height/9);w,h=round(16*ratio),round(9*ratio);x,y=(width-w)//2,(height-h)//2
+            canvas.create_rectangle(x,y,x+w,y+h,fill="#26262d",outline="")
+            canvas.create_text(width/2,height/2,text=tr("Снимок игры не загружен","No game screenshot loaded"),fill="#a0a0a9")
+        view[0]=(x,y,w,h)
+        a,b,c,d=areas[current()]
+        canvas.create_rectangle(x+a*w,y+b*h,x+c*w,y+d*h,outline="#bf92f8",width=2,tags="area")
+    def point(event):
+        x,y,w,h=view[0]
+        return max(0,min(1,(event.x-x)/w)),max(0,min(1,(event.y-y)/h))
+    def begin(event):drag[0]=point(event)
+    def move(event):
+        if drag[0] is None:return
+        a,b=drag[0];c,d=point(event);x,y,w,h=view[0]
+        canvas.coords("area",x+min(a,c)*w,y+min(b,d)*h,x+max(a,c)*w,y+max(b,d)*h)
+    def end(event):
+        if drag[0] is None:return
+        a,b=drag[0];c,d=point(event);drag[0]=None
+        proposed=(min(a,c),min(b,d),max(a,c),max(b,d))
+        if valid_map_region(proposed):areas[current()]=proposed
+        render()
+    canvas.bind("<Button-1>",begin);canvas.bind("<B1-Motion>",move);canvas.bind("<ButtonRelease-1>",end)
+    source.bind("<<ComboboxSelected>>",render)
+    def load():
+        path=filedialog.askopenfilename(parent=top,filetypes=[(tr("Снимки","Screenshots"),"*.png *.jpg *.jpeg *.webp")])
+        if not path:return
+        try:
+            with Image.open(path) as im:
+                if im.width*im.height>25_000_000:raise ValueError("Image too large")
+                images[current()]=im.convert("RGB")
+            render()
+        except Exception as exc:status.set(str(exc))
+    def capture():
+        if job[0] is not None:return
+        key=current();status.set(tr("Переключись в игру. Захват через 3 секунды.","Switch to the game. Capture in 3 seconds."))
+        top.withdraw()
+        def read():
+            job[0]=None
+            try:
+                game=controller.find_window()
+                if game is None or controller.capture_broker is None:raise RuntimeError(tr("Окно DBD недоступно","DBD window unavailable"))
+                images[key]=controller.capture_broker.calibration_image(game)
+                status.set(tr("Выдели название карты.","Draw around the map title."));render()
+            except Exception as exc:status.set(str(exc))
+            finally:top.deiconify();top.lift()
+        job[0]=top.after(3000,read)
+    def reset():areas[current()]=defaults[current()];render()
+    def test():
+        key=current();im=images.get(key)
+        if im is None:status.set(tr("Сначала загрузи снимок","Load a screenshot first"));return
+        bounds=areas[key];lang=controller.settings.game_language
+        test_button.configure(state="disabled");status.set(tr("Распознавание…","Recognizing…"))
+        def worker():
+            try:result.put((True,preview_map_ocr(im,bounds,key,lang,controller.home/"models",language)))
+            except Exception as exc:result.put((False,str(exc)))
+        def check():
+            poll[0]=None
+            try:ok,value=result.get_nowait()
+            except queue.Empty:poll[0]=top.after(100,check);return
+            test_button.configure(state="normal")
+            if not ok:status.set(value);return
+            title,raw=value
+            status.set((title or tr("Карта не распознана","Map not recognized"))+(f" | OCR: {raw}" if raw else ""))
+        threading.Thread(target=worker,daemon=True).start();poll[0]=top.after(100,check)
+    def saved():
+        previous={k:getattr(controller.settings,k) for k in keys}
+        try:
+            for k in keys:setattr(controller.settings,k,areas[k])
+            controller.save();controller.notify()
+        except Exception as exc:
+            for k,v in previous.items():setattr(controller.settings,k,v)
+            status.set(str(exc));return
+        close()
+    def close():
+        for pending in (job,poll):
+            if pending[0] is not None:top.after_cancel(pending[0]);pending[0]=None
+        top.destroy()
+    actions=ttk.Frame(frame);actions.pack(fill="x")
+    ttk.Button(actions,text=tr("Открыть снимок","Open screenshot"),command=load).pack(side="left",padx=(0,4))
+    ttk.Button(actions,text=tr("Захват через 3 с","Capture in 3 s"),command=capture).pack(side="left",padx=(0,4))
+    ttk.Button(actions,text=tr("Автообласть","Automatic area"),command=reset).pack(side="left",padx=(0,4))
+    test_button=ttk.Button(actions,text=tr("Проверить OCR","Test OCR"),command=test);test_button.pack(side="left")
+    ttk.Button(actions,text=tr("Сохранить","Save"),style="Accent.TButton",command=saved).pack(side="right")
+    top.protocol("WM_DELETE_WINDOW",close);render()
+    return top
+
 def open_overlay(parent, controller, language):
     tr=lambda ru,en:ru if language=="ru" else en
     page=ttk.Frame(parent,padding=(20,18))
@@ -151,6 +265,7 @@ def open_overlay(parent, controller, language):
     def change_lang(_):
         cfg.game_language="ru" if lang_combo.current()==1 else "en";save(True)
     lang_combo.bind("<<ComboboxSelected>>",change_lang)
+    ttk.Button(right,text=tr("Области распознавания карты","Map recognition areas"),command=lambda:open_map_regions(page,controller,language)).pack(fill="x",pady=(8,0))
     ttk.Label(right,text=tr("Для русского OCR нужны локальные файлы модели и словаря. Ручной выбор доступен всегда.","Russian OCR needs local model and dictionary files. Manual selection always works."),style="Muted.TLabel",wraplength=340).pack(anchor="w",pady=(4,6))
     def test_overlay():
         if not library.available(cfg.selected):

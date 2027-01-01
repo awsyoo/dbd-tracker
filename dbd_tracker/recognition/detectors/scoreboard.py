@@ -7,7 +7,7 @@ from threading import Lock
 import numpy as np
 from PIL import Image, ImageFilter
 
-from dbd_tracker.scoreboard_layout import ScoreboardLayout, height_normalized, locate
+from dbd_tracker.scoreboard_layout import ScoreboardLayout, height_normalized, locate, standard_row_structure
 
 
 @dataclass(frozen=True,slots=True)
@@ -16,18 +16,84 @@ class ScoreboardEvidence:
     names: int=0
     scores: int=0
     pairs: int=0
+    dividers: bool=False
+    calibrated: bool=False
 
     @property
     def candidate(self):
-        return self.names>=4 and self.scores>=4 and self.pairs>=3
+        if self.calibrated:return self.pairs>=2
+        return (self.names>=4 and self.scores>=4 and self.pairs>=3) or (self.dividers and self.pairs>=2)
 
     @property
     def strong(self):
-        return self.layout.verified and self.candidate
+        return self.layout.verified and self.names>=4 and self.scores>=4 and self.pairs>=3
 
     def accepts(self,heading):
         # Explicit counter-evidence vetoes even a convincing grid.
+        if self.calibrated:return heading is True and self.candidate
         return heading is not False and (self.strong or (self.candidate and heading is True))
+
+
+@dataclass(frozen=True,slots=True)
+class CalibratedRow:
+    identity: tuple
+    score: tuple
+    outcome: tuple|None
+    perks: tuple
+    fragment: tuple
+
+
+@dataclass(frozen=True,slots=True)
+class CalibratedScoreboard:
+    """Exact user-approved screenshot coordinates. No search or extrapolation."""
+    title: tuple
+    rows: tuple[CalibratedRow,...]
+
+    @classmethod
+    def from_store(cls,calibration,size):
+        keys=["scoreboard.title"]
+        for i in range(1,6):
+            keys.extend((f"scoreboard.identity.{i}",f"scoreboard.score.{i}"))
+            if i<5:keys.append(f"scoreboard.outcome.{i}")
+            keys.extend(f"scoreboard.perk.{i}.{j}" for j in range(1,5))
+        boxes=calibration.boxes(keys,size)
+        if boxes is None or len(boxes)!=len(keys):return None
+        def valid(box):
+            try:l,t,r,b=box
+            except (TypeError,ValueError):return False
+            return all(type(v) is int for v in (l,t,r,b)) and 0<=l<r<=size[0] and 0<=t<b<=size[1] and min(r-l,b-t)>=3
+        if not all(valid(box) for box in boxes):return None
+        values=dict(zip(keys,boxes));rows=[]
+        for i in range(1,6):
+            identity=tuple(values[f"scoreboard.identity.{i}"])
+            score=tuple(values[f"scoreboard.score.{i}"])
+            outcome=tuple(values[f"scoreboard.outcome.{i}"]) if i<5 else None
+            perks=tuple(tuple(values[f"scoreboard.perk.{i}.{j}"]) for j in range(1,5))
+            fragment=calibration.box(f"scoreboard.row.{i}",size)
+            rows.append(CalibratedRow(identity,score,outcome,perks,tuple(fragment) if valid(fragment) else identity))
+        return cls(tuple(values["scoreboard.title"]),tuple(rows))
+
+
+def calibrated_text_ink(image):
+    """Cheap local evidence to reject empty regions. Not an OCR or geometry search."""
+    gray=image.convert("L")
+    gray.thumbnail((224,42),Image.Resampling.BOX)
+    a=np.asarray(gray,dtype=np.float32)
+    if not a.size or np.percentile(a,99)-np.percentile(a,15)<5:return False
+    blurred=np.asarray(gray.filter(ImageFilter.GaussianBlur(1.2)),dtype=np.float32)
+    ink=(a-blurred>=max(2.,float(np.percentile(a,99))*.025))
+    return int(ink.sum())>=max(4,int(a.size*.007))
+
+
+def inspect_calibrated(image,regions):
+    """Examine only field rectangles, after the calibrated title is confirmed."""
+    if regions is None:return ScoreboardEvidence(calibrated=True)
+    names=scores=pairs=0
+    for row in regions.rows:
+        n=calibrated_text_ink(image.crop(row.identity))
+        s=calibrated_text_ink(image.crop(row.score))
+        names+=n;scores+=s;pairs+=n and s
+    return ScoreboardEvidence(ScoreboardLayout(verified=True),names,scores,pairs,calibrated=True)
 
 
 def _integral(source):
@@ -91,6 +157,23 @@ def _search_rows(integral):
     return latest
 
 
+def reader_layout(source,layout):
+    """If a colour-only transform disagrees with the text rows, prefer a
+    standard-aligned review over confidently cutting arbitrary banner art.
+    A fallback chosen without structural proof is never auto-committed.
+    """
+    if not layout.verified or abs(source.width-2048)>45:return layout
+    if abs(layout.scale-1)<=.022 and abs(layout.x)<=12 and abs(layout.y)<=14:return layout
+    integral=_integral(source)
+    n,s,p,_=_bands(integral,np.int32(134),np.int32(149),1.)
+    if n<4 or s<4 or p<3:return layout
+    x=np.int32(round((layout.x+268*layout.scale)/2))
+    y=np.int32(round((layout.y+298*layout.scale)/2))
+    an,ass,ap,_=_bands(integral,x,y,layout.scale)
+    if an<4 or ass<4 or ap<3:return ScoreboardLayout()
+    return layout
+
+
 def inspect_scoreboard(image,*,source=None,layout=None):
     """A heading is never sufficient. Colour grid + text rows can stand alone."""
     try:source=height_normalized(image) if source is None else source
@@ -99,7 +182,13 @@ def inspect_scoreboard(image,*,source=None,layout=None):
     # A manual reader may already have the exact perk-grid transform.
     if layout is None or not layout.verified:
         candidate=_search_rows(integral)
-        if candidate is None:return ScoreboardEvidence()
+        if candidate is None:
+            # Dim/hidden opponent rows may defeat the text density test;
+            # divisions and at least two rows allow heading OCR to decide.
+            if standard_row_structure(source):
+                n,s,p,_=_bands(integral,np.int32(134),np.int32(149),1.)
+                return ScoreboardEvidence(ScoreboardLayout(verified=True),int(n),int(s),int(p),True)
+            return ScoreboardEvidence()
         if layout is None:layout=locate(source)
     else:candidate=None
     if layout is not None and layout.verified:
@@ -113,12 +202,15 @@ def inspect_scoreboard(image,*,source=None,layout=None):
 
 class ScoreboardDetector:
     """Share frame-specific visual evidence between phase and automatic capture."""
-    def __init__(self):
+    def __init__(self,calibration=None):
         self._cache=OrderedDict();self._pending={};self._lock=Lock();self._hits=0;self._calls=0
+        self.calibration=calibration
 
     def inspect(self,image,at=None):
         stamp=getattr(at,"stamp",None)
-        key=(stamp.window_epoch,stamp.frame_id,image.size) if stamp is not None else None
+        regions=CalibratedScoreboard.from_store(self.calibration,image.size) if self.calibration is not None else None
+        if self.calibration is not None and regions is None:return ScoreboardEvidence(calibrated=True)
+        key=(stamp.window_epoch,stamp.frame_id,image.size,regions) if stamp is not None else None
         with self._lock:
             if key in self._cache:
                 self._hits+=1;self._cache.move_to_end(key);return self._cache[key]
@@ -132,7 +224,7 @@ class ScoreboardDetector:
             try:return pending.result(timeout=.75)
             except TimeoutError:return ScoreboardEvidence()
         try:
-            result=inspect_scoreboard(image)
+            result=inspect_calibrated(image,regions) if self.calibration is not None else inspect_scoreboard(image)
             if key is not None:
                 with self._lock:
                     self._cache[key]=result;self._cache.move_to_end(key)

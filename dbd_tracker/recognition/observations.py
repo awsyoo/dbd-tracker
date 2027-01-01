@@ -7,4 +7,3 @@ class PortraitReading:
     # Strength is evidence similarity, not a calibrated probability.
     state: str | None
     strength: float
-    deep_wound: bool | None = None

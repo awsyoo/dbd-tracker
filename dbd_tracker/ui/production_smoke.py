@@ -47,6 +47,25 @@ def run_smoke():
                 window.navigate(key)
                 page=window.pages[key]
                 wait(lambda:page.loaded,key)
+            # Actual mouse selection and persistence on the new calibration page.
+            from PySide6.QtCore import Qt,QPoint
+            from PySide6.QtTest import QTest
+            import io
+            window.navigate("calibration")
+            page=window.pages["calibration"]
+            screenshot=io.BytesIO();Image.new("RGB",(800,600),(28,30,32)).save(screenshot,format="PNG")
+            page.load_frame(screenshot.getvalue());app.processEvents()
+            page.group.setCurrentIndex(page.group.findData("map"));page.area.setCurrentIndex(page.area.findData("map.intro"))
+            screen=page.editor.screen()
+            left=QPoint(round(screen.left()+screen.width()*.10),round(screen.top()+screen.height()*.70))
+            right=QPoint(round(screen.left()+screen.width()*.40),round(screen.top()+screen.height()*.86))
+            QTest.mousePress(page.editor,Qt.MouseButton.LeftButton,pos=left)
+            QTest.mouseMove(page.editor,right,20)
+            QTest.mouseRelease(page.editor,Qt.MouseButton.LeftButton,pos=right)
+            assert page.dirty and page.save.isEnabled()
+            page.save.click()
+            wait(lambda:runtime.calibration.box("map.intro",(800,600)) is not None,"calibration saved")
+            assert runtime.calibration.box("map.intro",(1920,1080)) is None
             # Exercise each legacy analytical feature inside Qt, not just
             # module imports. Tables and visual canvases load from the same DB.
             from dbd_tracker.ui.advanced_dialog import ANALYSES
