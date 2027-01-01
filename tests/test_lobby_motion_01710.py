@@ -7,7 +7,7 @@ from PIL import Image,ImageDraw,ImageFont
 from dbd_tracker.lobby_streamers import Characters,LobbyOCR,Line
 from dbd_tracker.streamer_journal import Observation
 
-CAT=Characters(json.loads((Path(__file__).resolve().parents[1]/"assets"/"characters.json").read_text()))
+CAT=Characters(json.loads((Path(__file__).resolve().parents[1]/"assets"/"characters.json").read_text(encoding="utf-8")))
 def pair(char,nick,x,y):
     return [Line(char,.99,(x-.037,y,x+.037,y+.010)),
             Line(nick,.99,(x-.037,y+.012,x+.037,y+.023))]
