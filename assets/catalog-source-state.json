@@ -268,7 +268,7 @@
       "aliases": "Sienna Shaw",
       "name": "Sienna Shaw",
       "role": "survivor",
-      "ru": null
+      "ru": "Сиенна"
     },
     "steve-harrington": {
       "aliases": "Steve Harrington",
@@ -382,7 +382,7 @@
       "aliases": "Good Guy Chucky The Lakeshore Strangler Charles Lee Ray",
       "name": "The Good Guy",
       "role": "killer",
-      "ru": "Хороший Парень"
+      "ru": null
     },
     "the-hag": {
       "aliases": "Hag Witch Lisa Sherwood",
@@ -520,7 +520,7 @@
       "aliases": "Terrifier Art The Clown",
       "name": "The Terrifier",
       "role": "killer",
-      "ru": "Неведомое"
+      "ru": "Ужасающий"
     },
     "the-trapper": {
       "aliases": "Trapper Chuckles Evan MacMillan",
@@ -733,7 +733,7 @@
       "name": "Batteries Included",
       "owner": "The Good Guy",
       "role": "killer",
-      "ru": "Батарейки в комплекте"
+      "ru": null
     },
     "beast-of-prey": {
       "name": "Beast of Prey",
@@ -745,7 +745,7 @@
       "name": "Best Gift Ever",
       "owner": "Sienna Shaw",
       "role": "survivor",
-      "ru": null
+      "ru": "Лучший подарок на свете"
     },
     "better-than-new": {
       "name": "Better than New",
@@ -1333,7 +1333,7 @@
       "name": "Friends 'til the End",
       "owner": "The Good Guy",
       "role": "killer",
-      "ru": "Друзья до гроба"
+      "ru": null
     },
     "fruits-of-your-labor": {
       "name": "Fruits of Your Labor",
@@ -1345,7 +1345,7 @@
       "name": "Funny Business",
       "owner": "The Terrifier",
       "role": "killer",
-      "ru": null
+      "ru": "Смешные дела"
     },
     "furtive-chase": {
       "name": "Furtive Chase",
@@ -1357,7 +1357,7 @@
       "name": "Gaining Steam",
       "owner": null,
       "role": "killer",
-      "ru": null
+      "ru": "Набирая обороты"
     },
     "game-afoot": {
       "name": "Game Afoot",
@@ -1435,7 +1435,7 @@
       "name": "Hex: Eye for an Eye",
       "owner": null,
       "role": "killer",
-      "ru": null
+      "ru": "Порча: око за око"
     },
     "hex-face-the-darkness": {
       "name": "Hex: Face the Darkness",
@@ -1531,7 +1531,7 @@
       "name": "Hex: Two Can Play",
       "owner": "The Good Guy",
       "role": "killer",
-      "ru": "Порча: игра для двоих"
+      "ru": null
     },
     "hex-under-your-thumb": {
       "name": "Hex: Under Your Thumb",
@@ -1657,7 +1657,7 @@
       "name": "Kill Spree",
       "owner": "The Terrifier",
       "role": "killer",
-      "ru": null
+      "ru": "Череда убийств"
     },
     "kindred": {
       "name": "Kindred",
@@ -1687,7 +1687,7 @@
       "name": "Laughingstock",
       "owner": "The Terrifier",
       "role": "killer",
-      "ru": null
+      "ru": "Смешливый шут"
     },
     "lay-waste": {
       "name": "Lay Waste",
@@ -1891,7 +1891,7 @@
       "name": "One-Track Mind",
       "owner": null,
       "role": "killer",
-      "ru": null
+      "ru": "Узость мышления"
     },
     "one-two-three-four": {
       "name": "One-Two-Three-Four!",
@@ -2233,7 +2233,7 @@
       "name": "Shared Trauma",
       "owner": "Sienna Shaw",
       "role": "survivor",
-      "ru": null
+      "ru": "Общая травма"
     },
     "shattered-hope": {
       "name": "Shattered Hope",
@@ -2545,7 +2545,7 @@
       "name": "Valkyrie's Rage",
       "owner": "Sienna Shaw",
       "role": "survivor",
-      "ru": null
+      "ru": "Ярость валькирии"
     },
     "vigil": {
       "name": "Vigil",
@@ -2639,10 +2639,13 @@
     }
   },
   "rename_hints": {
+    "batteries-included": "gaining-steam",
     "deadlock": "no-holds-barred",
     "decisive-strike": "will-to-live",
     "dying-light": "cull-the-weak",
+    "friends-til-the-end": "one-track-mind",
     "hex-plaything": "hex-fortune-s-fool",
+    "hex-two-can-play": "hex-eye-for-an-eye",
     "object-of-obsession": "bound-by-obsession",
     "play-with-your-food": "see-how-they-run",
     "save-the-best-for-last": "keep-them-waiting",
