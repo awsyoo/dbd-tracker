@@ -106,11 +106,43 @@ class GameStateEngine:
         """Bind a retained intro just before the first HUD, never cross a lobby/epoch."""
         f=o.frame;idle=self._last_idle_frame
         return (session is not None and session.partial and session.ended_at is None
-                and o.source=="map_watch" and o.verified
+                and o.source=="map_watch" and (o.verified or o.map_exact)
                 and f.window_epoch==session.window_epoch
                 and f.sequence<session.start_sequence
                 and 0<=session.started_at-f.captured_at<=8
                 and (idle is None or (idle.window_epoch==f.window_epoch and idle.sequence<f.sequence)))
+
+    def _intro_pair(self,o,now):
+        """Confirm a distinct, agreeing intro pair without waiting for phase OCR."""
+        b=self._snapshot;f=o.frame
+        if (o.source!="map_watch" or not (o.verified or o.map_exact) or not o.map_id
+                or b.phase not in (P.UNKNOWN,*IDLE,P.RESULTS) or b.capture!=C.RUNNING
+                or f.window_epoch!=b.window_epoch or not 0<=now-f.captured_at<=8):
+            return False
+        idle=self._last_idle_frame
+        floor=idle.sequence if idle and idle.window_epoch==f.window_epoch else 0
+        if b.session and b.session.ended_sequence is not None:floor=max(floor,b.session.ended_sequence)
+        if f.sequence<=floor:return False
+        candidates=[v for v in self._map_orphans if v.source=="map_watch" and (v.verified or v.map_exact)
+                    and v.frame.window_epoch==f.window_epoch and v.frame.sequence>floor
+                    and abs(v.frame.captured_at-f.captured_at)<=4 and 0<=now-v.frame.captured_at<=8]
+        self._map_orphans.append(o)
+        if not candidates or any(v.map_id!=o.map_id for v in candidates):return False
+        prior=min(candidates,key=lambda v:v.frame.sequence)
+        first=min((prior,o),key=lambda v:v.frame.sequence)
+        if prior.frame.sequence==f.sequence:return False
+        s=new_session(first.frame,partial=False)
+        s=replace(s,map_id=o.map_id,map_sequence=max(v.frame.sequence for v in (prior,o)))
+        if b.session:
+            self._store(replace(b.session,closed_at=first.frame.captured_at,closed_sequence=first.frame.sequence))
+        self._store(s);self._map_orphans.clear()
+        self._phase_seq=max(self._phase_seq,prior.frame.sequence,f.sequence)
+        self._pending=None;self._hits=0
+        items=[(E.MatchStarted,s.match_id),(E.MapConfirmed,s.match_id)]
+        if b.phase==P.LOBBY:items.insert(0,(E.LobbyExited,b.match_id))
+        self._publish(b,replace(b,phase=P.LOADING,session=s,phase_at=first.frame.captured_at,pending=P.UNKNOWN),
+                      "confirmed intro map",f.captured_at,items)
+        return True
 
     def observe(self,o):
         self._writer()
@@ -130,13 +162,14 @@ class GameStateEngine:
         # Historical map evidence may enrich the exact archived session but
         # can never change phase, current map or an unrelated match.
         if o.kind==Kind.MAP:
+            if self._intro_pair(o,now):return True
             if session is None and b.capture==C.RUNNING and f.window_epoch==b.window_epoch and self._verified_intro(b.session,o):
                 session=b.session
             if session is None:
                 # The intro reader can finish before the second phase frame.
                 # Retain evidence only until an exact session boundary exists.
                 if b.capture==C.RUNNING and f.window_epoch==b.window_epoch and not o.match_id:
-                    self._map_orphans.append(o)
+                    if not any(v.frame.frame_id==o.frame.frame_id for v in self._map_orphans):self._map_orphans.append(o)
                 return False
             if session.match_id==b.match_id and (f.window_epoch!=b.window_epoch or b.capture!=C.RUNNING):
                 self._note("map has no live or archived session",o);return False

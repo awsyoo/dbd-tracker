@@ -33,7 +33,7 @@ from dbd_tracker.capture.window_manager import GameWindow, select_game_window, f
 from dbd_tracker.map_stats import canonical_map_id,map_label,map_choices
 from scripts.update_app import latest_release, validate_checkout, UpdateRateLimited
 
-VERSION = "0.17.13"
+VERSION = "0.17.14"
 FROZEN = bool(getattr(sys, "frozen", False))
 # Bundled assets are in PyInstaller's _internal directory, not beside the exe.
 ROOT = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parents[1]
@@ -2846,7 +2846,7 @@ def run_gui(cfg, store, *, preview_driver=None):
         lambda:overlay.settings.game_language,
         lambda:cfg.get("auto_record_matches",True),
         lambda:cfg.get("map_tracking_enabled",True) and bridge.current() in ("unknown","menu","search","loading","lobby","match") and not bridge.map_hint(),
-        lambda map_id,at,verified:events.put(("map_evidence",map_id,at,verified)),
+        lambda map_id,at,verified,exact:events.put(("map_evidence",map_id,at,verified,exact)),
         lambda at:bridge.map_for(at) if cfg.get("map_tracking_enabled",True) else "",
         stop,captures.monitor,capture_banner=lambda:captures.watch("map_watch",lambda rect:overlay_region(rect,"map")),on_scoreboard=lambda at:events.put(("scoreboard_seen",at)),session_id=bridge.match_for,always_detect=True,
         ocr_pool=recognition.banner_ocr,title_ocr_pool=recognition.title_ocr)
@@ -4048,7 +4048,7 @@ def run_gui(cfg, store, *, preview_driver=None):
                     bridge.scoreboard(e[1])
                 elif e[0]=="map_evidence":
                     if cfg.get("map_tracking_enabled",True):
-                        bridge.map_observation(e[1],e[2],e[3],"map_watch")
+                        bridge.map_observation(e[1],e[2],e[3],"map_watch",e[4])
                 elif e[0]=="overlay_toggle":
                     overlay_manager.toggle_visibility()
                 elif e[0]=="overlay_key_error":

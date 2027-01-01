@@ -175,7 +175,7 @@ class CoreRuntime:
             lambda: cfg.get("auto_record_matches", True),
             lambda: cfg.get("map_tracking_enabled", True) and self.bridge.current() in
                 ("unknown","menu","search","loading","lobby","match") and not self.bridge.map_hint(),
-            lambda map_id, at, verified: self.events.put(("map_evidence", map_id, at, verified)),
+            lambda map_id, at, verified, exact: self.events.put(("map_evidence", map_id, at, verified, exact)),
             lambda at: self.bridge.map_for(at) if cfg.get("map_tracking_enabled", True) else "",
             self.stop, self.captures.monitor,
             capture_banner=lambda: self.captures.watch("map_watch", lambda rect: region(rect, "map")),
@@ -414,7 +414,7 @@ class CoreRuntime:
         kind, *args = event
         if kind == "map_evidence":
             if self.cfg.get("map_tracking_enabled", True):
-                self.bridge.map_observation(*args, "map_watch")
+                self.bridge.map_observation(args[0], args[1], args[2], "map_watch", args[3])
         elif kind == "scoreboard_seen":
             self.bridge.scoreboard(args[0])
         elif kind == "overlay_toggle":

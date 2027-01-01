@@ -81,6 +81,39 @@ def central_hook_shape(image):
         if np.mean(abs(_HOOK_SHAPE-feature))<=.105:hits+=1
     return hits>=2
 
+def red_skull_shape(image):
+    """Compact pale cranium, paired reddish eye hollows and lower jaw.
+
+    Only relative regional statistics are used; peripheral blood or obsession
+    brackets cannot satisfy the central head and paired-cavity tests.
+    """
+    a=np.asarray(image.convert("RGB").resize((48,48),Image.Resampling.BILINEAR),dtype=np.float32)
+    low=a.min(2);sat=a.max(2)-low
+    lo,hi=np.percentile(low[_SHAPE_CORE],[40,98])
+    if hi-lo<26:return False
+    neutral=sat<max(25.,(hi-lo)*.55)
+    hits=0
+    for f in (.52,.62,.72):
+        mask=(low>lo+f*(hi-lo))&neutral&_SHAPE_CORE
+        if not .15<=mask.sum()/_SHAPE_CORE.sum()<=.58:continue
+        y,x=np.where(mask);x0,x1=x.min(),x.max()+1;y0,y1=y.min(),y.max()+1
+        h=y1-y0;w=x1-x0
+        if h<17 or not .54<=w/h<=1.12:continue
+        if abs((x0+x1)/2-24)>7 or abs((y0+y1)/2-24)>8:continue
+        sub=a[y0:y1,x0:x1];red=(sub[:,:,0]-np.maximum(sub[:,:,1],sub[:,:,2])>max(14,(hi-lo)*.30))&(sub[:,:,0]>max(22,hi*.28))
+        if not .07<=red.mean()<=.40:continue
+        def grid(m):
+            return np.asarray(Image.fromarray((m*255).astype("uint8")).resize((6,6),Image.Resampling.BOX),dtype=np.float32)/255
+        n=grid(mask[y0:y1,x0:x1]);r=grid(red)
+        if (n[:2].mean()>=.63 and n[1].mean()>=.73 and
+                max(n[2,1],n[2,4])<=.65 and
+                (n[4:].mean()>=.14 or (n[4:].mean()>=.10 and min(r[2:4,:3].mean(),r[2:4,3:].mean())>=.30)) and
+                min(r[2:4,:3].mean(),r[2:4,3:].mean())>=.14 and
+                n[1].mean()-n[2].mean()>=.15):
+            hits+=1
+    return hits>=2
+
+
 # Directional evidence of the game's red injury slashes. The projection
 # needs a long, thin diagonal across the portrait, not simply red pixels.
 _SLASH_Y,_SLASH_X=np.indices((42,42))
@@ -120,15 +153,27 @@ def classify_state(image,obs=None,local_refs=None,*,retry_portrait=True):
     hook_score=max(scores["hooked"],score_bank(obs.vector,base_refs.get("hooked",())))
     if hook_score>=.70 and central_hook_shape(image):
         return "hooked",max(.90,min(.96,hook_score))
+    # Death has its own central glyph, independent of the outer red ring.
+    if ((obs.symbol or not obs.portrait) and red_skull_shape(image)) or (obs.symbol and ordinary_death_shape(image)):
+        return "dead",.94
+    # A pale face can satisfy the white-pixel symbol heuristic. A distinctly
+    # better portrait descriptor plus agreeing inner crops rejects such false
+    # glyphs without treating an unknown skull as healthy.
+    if retry_portrait and (obs.symbol or base is None) and best=="free" and s>=.74 and s-scores[runner]>=.065 and not injury_slash(image):
+        w,h=image.size
+        checks=[]
+        for margin in (.05,.10):
+            inner=image.crop((round(w*margin),round(h*margin),round(w*(1-margin)),round(h*(1-margin))))
+            io=observe_icon(inner)
+            face=score_bank(io.vector,refs.get("free",()))
+            other=max(score_bank(io.vector,refs.get(k,())) for k in special|{"injured"})
+            checks.append(face>=.75 and face-other>=.065)
+        if all(checks):return "free",max(.74,s)
     # Red streaks also appear behind incapacity glyphs during animations.
     # Only a real chromatic portrait may override its state with a slash.
     glyph_candidate=(best in special and s>=.77 and s-scores[runner]>=.025)
     if obs.portrait and not obs.symbol and not glyph_candidate and injury_slash(image):
         return "injured",.94
-    # Require a separate, strong shape check before overriding any portrait
-    # classification. Ordinary death is terminal but does not prove a Mori.
-    if obs.symbol and ordinary_death_shape(image):
-        return "dead",.91
     # Terminal observations cannot be undone by the recorder. Check the actual
     # silhouette when a hook or skull is the strongest reference candidate.
     if (best in ("hooked","sacrificed") and s>=.75) or base in ("hooked","sacrificed"):
@@ -136,7 +181,9 @@ def classify_state(image,obs=None,local_refs=None,*,retry_portrait=True):
         if shape and scores[shape]>=.75:
             # Hook silhouette plus reference agreement is stronger than
             # either signal alone. Do not similarly promote terminal states.
-            return shape,min(max(scores[shape],.80) if shape=="hooked" else scores[shape],.95)
+            return shape,min(max(scores[shape],.80) if shape=="hooked" else
+                             max(.90,scores[shape]) if obs.symbol and scores[shape]>=.85
+                             and scores[shape]-scores["hooked"]>=.035 else scores[shape],.95)
         # A warm/colored face is not a hook or death glyph. Ambiguous
         # silhouettes are unknown, never an irreversible terminal event.
         if obs.portrait and not obs.symbol:

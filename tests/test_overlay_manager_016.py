@@ -204,7 +204,8 @@ class ComponentsTests(unittest.TestCase):
             self.assertEqual(self.snapshot.session.map_id,"coaltower")
             self.assertEqual(c.automatic_map[0],"coaltower")
             c.library.image_path.assert_called_with("bloodlodge")
-            self.assertEqual(component.plan(Context(Snapshot(phase=P.LOADING,session=self.session),self.game,14.,False)).state,L.WAITING)
+            self.assertEqual(component.plan(Context(Snapshot(phase=P.LOADING,session=self.session),self.game,14.,False)).state,L.VISIBLE)
+            self.assertEqual(component.plan(Context(Snapshot(phase=P.LOADING),self.game,14.,False)).state,L.WAITING)
 
     def test_countdown_survives_missing_hud_and_focus(self):
         with TemporaryDirectory() as d:

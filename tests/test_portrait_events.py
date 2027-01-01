@@ -107,13 +107,33 @@ class PortraitEventTests(unittest.TestCase):
         for _ in range(4):self.sample("free")
         self.assertEqual(self.transitions()[-1].kind,"healed")
 
-    def test_weak_release_is_observed_not_a_timer(self):
+    def test_sustained_coherent_weak_release_starts_timer(self):
         self.sample("hooked");self.sample("hooked")
         for _ in range(4):self.sample("injured",.85)
-        self.assertEqual(self.transitions()[-1].kind,"observed")
+        self.assertEqual(self.transitions()[-1].kind,"unhook")
         slot=Slot()
         for t in self.transitions():slot.apply_confirmed(t,0.)
-        self.assertEqual(slot.ds_start,0.)
+        self.assertEqual(slot.ds_start,self.transitions()[-1].at)
+        self.assertEqual(slot.end_start,slot.ds_start)
+
+    def test_weak_healthy_release_survives_slot_animation_not_capture_loss(self):
+        self.sample("hooked");self.sample("hooked")
+        for _ in range(11):self.sample(None)
+        self.sample("free",.74);self.sample("free",.74);self.sample(None)
+        self.sample("free",.74)
+        self.assertEqual([t.kind for t in self.transitions()],["observed"])
+        self.sample("free",.74)
+        self.assertEqual([t.kind for t in self.transitions()],["observed","unhook"])
+        self.sample("free",.74);self.assertEqual(len(self.transitions()),2)
+        self.sample("hooked");self.sample("hooked")
+        self.sample("free",.74,frame=self.frame(delta=3.))
+        for _ in range(4):self.sample("free",.74)
+        self.assertEqual([t.kind for t in self.transitions()].count("unhook"),1)
+
+    def test_isolated_weak_reading_does_not_release_a_hook(self):
+        self.sample("hooked");self.sample("hooked")
+        for _ in range(5):self.sample("free",.74,others=None)
+        self.assertEqual([t.kind for t in self.transitions()],["observed"])
 
     def test_recorder_consumes_authoritative_transition_even_when_enabled_late(self):
         self.sample("hooked");self.sample("hooked")

@@ -32,14 +32,12 @@ class StateBridge:
                      phase=phase,verified=evidence.scoreboard)
         if evidence.map_id:self.map_observation(evidence.map_id,at,evidence.map_verified,"phase")
         if evidence.role:self.role(evidence.role,at)
-    def map_observation(self,map_id,at,verified=False,source="map"):
+    def map_observation(self,map_id,at,verified=False,source="map",exact=False):
         map_id=canonical_map_id(map_id)
         if not map_id:return False
-        # An independently verified intro is positive loading evidence.
-        # Keep the same two-distinct-frame phase confirmation and age checks.
-        if verified and source=="map_watch" and self.engine.snapshot().phase in (P.UNKNOWN,P.MENU,P.SEARCH,P.LOBBY,P.RESULTS):
-            self._submit(Kind.PHASE,at,source,phase=P.LOADING,verified=True)
-        return bool(self._submit(Kind.MAP,at,source,map_id=map_id,verified=verified))
+        # The core confirms the actual map on distinct frames before creating
+        # a loading boundary; generic phase OCR may complete out of order.
+        return bool(self._submit(Kind.MAP,at,source,map_id=map_id,verified=verified,map_exact=exact))
     def lobby_observation(self,at):
         return self._submit(Kind.PHASE,at,"lobby_controls",phase=P.LOBBY)
     def scoreboard(self,at):

@@ -2,6 +2,13 @@
 
 Recent releases and future changes. The complete historical record is available in the [Russian changelog](CHANGELOG.md). New releases require matching version sections in both files.
 
+## 0.17.14
+
+- Preserve a confirmed hook through brief HUD animation. Four sustained weak but consistent healthy/injured readings with readable neighboring slots confirm release. Endurance and Decisive Strike timers start once; capture gaps and match changes cannot manufacture a release.
+- Recognize the central red-and-white skull as death, distinguish pale healthy portraits and ignore external effects. Terminal death and sacrifice states cannot be overwritten by incidental readings.
+- Use a reduced image and a fast exact-name path for map-banner OCR. Two independent agreeing frames can confirm the map regardless of processing order. The overlay can show the confirmed map during loading and the map is carried to the match result.
+- Checked the supplied four-state screenshot, 127 frames of earlier footage and synthetic unhook/banner sequences. Live release, actual banner latency and native Windows positioning still require gameplay validation.
+
 ## 0.17.13
 
 - Determine health from the central HUD icon. White killer-power rings and adjacent yellow bars cannot manufacture an injury. Deep wound is evaluated separately only for an injured portrait.

@@ -88,6 +88,35 @@ def read_map_banner_evidence(read,image):
     return map_id,verified
 
 
+def read_live_banner(read,image):
+    """One OCR pass for a complete, high-confidence title.
+
+    A bare exact title is only a candidate: the owner requires two distinct
+    captures. A title with its matching realm retains strong verification.
+    Ambiguous or faded text still uses the full contrast recovery path.
+    """
+    raw=read(image)
+    matches=map_candidates(raw)
+    exact=map_candidates(raw,threshold=.94,fuzzy=False)
+    if len(matches)>1 or len(exact)>1:return None,False,False
+    if len(exact)==1 and exact==matches:
+        map_id=next(iter(exact));realm=normalize(BY_ID[map_id].realm)
+        known={normalize(m.realm) for m in MAPS}
+        seen={normalize(t) for t,c in raw if c>=.83 and normalize(t) in known}
+        if seen-{realm}:return None,False,False
+        realm_seen=any(c>=.83 and (normalize(t)==realm or
+             (_map_text(t,fuzzy=False)==BY_ID[map_id] and realm in normalize(t))) for t,c in raw)
+        return map_id,realm_seen,True
+    # Do not repeat the initial OCR call when contrast recovery is needed.
+    first=True
+    def replay(im):
+        nonlocal first
+        if first:first=False;return raw
+        return read(im)
+    map_id,verified=read_map_banner_evidence(replay,image)
+    return map_id,verified,False
+
+
 class MapBannerDetector:
     """Reuse exact banner OCR across the retained reader and phase recognizer."""
     def __init__(self,max_entries=64):
@@ -95,14 +124,20 @@ class MapBannerDetector:
         self.hits=0;self.calls=0
 
     def read(self,read,image,language):
-        key=(language,image.mode,image.size,blake2b(image.tobytes(),digest_size=16).digest())
+        return self._read(read,image,language,False)
+
+    def read_live(self,read,image,language):
+        return self._read(read,image,language,True)
+
+    def _read(self,read,image,language,live):
+        key=(language,live,image.mode,image.size,blake2b(image.tobytes(),digest_size=16).digest())
         with self.lock:
             if key in self.cache:
                 self.hits+=1;self.cache.move_to_end(key);return self.cache[key]
             self.calls+=1
         # OCR admission is serialized by the shared live OCR pool. Never hold
         # a cache lock across native inference or retain the original pixels.
-        result=read_map_banner_evidence(read,image)
+        result=read_live_banner(read,image) if live else read_map_banner_evidence(read,image)
         with self.lock:
             self.cache[key]=result;self.cache.move_to_end(key)
             while len(self.cache)>self.limit:self.cache.popitem(last=False)

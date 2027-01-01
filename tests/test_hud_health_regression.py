@@ -1,7 +1,7 @@
 """Regression coverage without recorded game pixels or identifying data."""
 import unittest
 from unittest.mock import patch
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageEnhance
 
 from dbd_tracker.game_state.observations import FrameStamp
 from dbd_tracker.game_state.portraits import PortraitValidator
@@ -41,6 +41,23 @@ class HudHealthRegression(unittest.TestCase):
              patch("dbd_tracker.timeline_hud.central_hook_shape",return_value=True), \
              patch("dbd_tracker.timeline_hud.injury_slash",return_value=True):
             self.assertEqual(classify_state(image,HudObservation(None,False,True))[0],"hooked")
+
+    def test_schematic_skull_with_paired_red_hollows_is_terminal_at_low_exposure(self):
+        # Generic geometric test fixture, not a game artwork or captured HUD.
+        im=Image.new("RGB",(90,90),(31,22,17));draw=ImageDraw.Draw(im)
+        draw.ellipse((22,13,68,55),fill=(225,225,225))
+        draw.rectangle((33,41,57,73),fill=(220,220,220))
+        draw.ellipse((27,34,40,46),fill=(160,24,25))
+        draw.ellipse((50,34,63,46),fill=(160,24,25))
+        draw.rectangle((43,55,47,66),fill=(80,20,20))
+        draw.rectangle((34,64,56,66),fill=(80,20,20))
+        for exposure in (.5,1.,1.3):
+            state,score=classify_state(ImageEnhance.Brightness(im).enhance(exposure))
+            self.assertEqual(state,"dead");self.assertGreaterEqual(score,.90)
+        # A pale disk without the paired cavities is not a confirmed death.
+        disk=Image.new("RGB",(90,90),(31,22,17))
+        ImageDraw.Draw(disk).ellipse((22,13,68,73),fill=(225,225,225))
+        self.assertNotEqual(classify_state(disk)[0],"dead")
 
     def test_pickup_flashes_and_duplicate_frames_do_not_log_false_transitions(self):
         v=PortraitValidator();r=Recorder(managed=True,shared_portraits=True)

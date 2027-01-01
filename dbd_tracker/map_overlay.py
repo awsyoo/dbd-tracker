@@ -162,6 +162,21 @@ class Ocr:
         result,_=self.engine(array,use_cls=False,text_score=.65)
         return [(str(text).strip(),float(conf)) for _,text,conf in result or []]
 
+    def read_banner(self,image):
+        """Bound the map-strip detector cost, without enlarging HD scenery."""
+        import cv2
+        import numpy as np
+        array=cv2.cvtColor(np.asarray(image.convert("RGB")),cv2.COLOR_RGB2BGR)
+        width=array.shape[1]
+        # Preserve the whole strip (including long localized titles). On
+        # 1440p/4K the general OCR path was scanning oversized background.
+        target=min(1050,max(700,width))
+        if target!=width:
+            array=cv2.resize(array,(target,max(1,round(array.shape[0]*target/width))),
+                             interpolation=cv2.INTER_AREA if target<width else cv2.INTER_CUBIC)
+        result,_=self.engine(array,use_cls=False,text_score=.65)
+        return [(str(text).strip(),float(conf)) for _,text,conf in result or []]
+
     def read_control(self,image):
         """Single visible button label, without general text detection."""
         import cv2

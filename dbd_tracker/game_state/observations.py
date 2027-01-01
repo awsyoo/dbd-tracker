@@ -37,6 +37,7 @@ class Observation:
     map_id: str = ""
     role: PlayerRole = PlayerRole.UNKNOWN
     verified: bool = False
+    map_exact: bool = False
 
     @property
     def captured_at(self):return self.frame.captured_at

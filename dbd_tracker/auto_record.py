@@ -230,6 +230,11 @@ class MapFrames:
     def offer(self,image,at):
         import hashlib
         score=self.quality(image)
+        # Uniform/loading-black frames cannot contain readable text. Avoid
+        # filling the retained queue and occupying the OCR lane with them.
+        if score<=0:
+            lo,hi=image.convert("L").getextrema()
+            if hi-lo<8:return
         thumb=image.convert("L").resize((128,40))
         key=hashlib.blake2b(thumb.tobytes(),digest_size=12).digest()
         stamp=getattr(at,"stamp",None)
@@ -252,7 +257,10 @@ class MapFrames:
         with self.lock:
             self.items=[v for v in self.items if 0<=now-v[1]<=20]
             if not self.items:return None
-            _,at,image,_=self.items.pop(0)
+            # Slightly prefer newer text-bearing frames, while retaining a
+            # genuinely more readable fading intro if it is already gone.
+            index=max(range(len(self.items)),key=lambda i:self.items[i][0]-.006*(now-self.items[i][1]))
+            _,at,image,_=self.items.pop(index)
             return image,at
 
 
@@ -284,7 +292,7 @@ class MatchScreenMonitor:
         if language not in engines:
             pool=self.title_ocr_pool if engines is self.engines else self.ocr_pool
             engines[language]=Ocr(self.models,language,pool)
-        return engines[language].read
+        return engines[language].read if engines is self.engines else engines[language].read_banner
 
     def start(self):
         import threading
@@ -365,7 +373,7 @@ class MatchScreenMonitor:
 
     def _maps(self):
         import time
-        from dbd_tracker.map_overlay import read_map_banner_evidence
+        from dbd_tracker.recognition.detectors.maps import read_live_banner
         engines={}
         while not self.stop.is_set():
             try:
@@ -373,6 +381,8 @@ class MatchScreenMonitor:
                 if frame is None:self.stop.wait(.12);continue
                 image,at=frame
                 if self.map_snapshot(at):continue
+                # Avoid repeated OCR on nearly blank strips. The retained
+                # queue still keeps independent readable captures.
                 started=time.monotonic()
                 language=self.language()
                 from pathlib import Path
@@ -384,9 +394,9 @@ class MatchScreenMonitor:
                 from dbd_tracker.recognition.scheduler import Priority
                 from dbd_tracker.recognition.validation import fresh
                 with (self.ocr_pool.guard(lambda:not self.stop.is_set() and fresh(at,20),priority=Priority.MEDIUM,key="map_watch") if self.ocr_pool is not None else nullcontext()):
-                    map_id,verified=self.map_detector.read(read,image,language) if self.map_detector is not None else read_map_banner_evidence(read,image)
+                    map_id,verified,exact=self.map_detector.read_live(read,image,language) if self.map_detector is not None else read_live_banner(read,image)
                 if self.monitor:self.monitor.scan("map_watch",(time.monotonic()-started)*1000)
-                if map_id and not self.stop.is_set():self.map_callback(map_id,at,verified)
+                if map_id and not self.stop.is_set():self.map_callback(map_id,at,verified,exact)
                 self.map_error=""
             except Exception as exc:
                 from dbd_tracker.capture_broker import CaptureCancelled

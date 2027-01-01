@@ -81,6 +81,43 @@ class MapPipelineTests(unittest.TestCase):
         self.assertEqual(read.call_count,4)
         self.assertEqual(detector.stats()["hits"],1)
 
+    def test_live_exact_title_uses_one_ocr_and_two_distinct_frames(self):
+        im=Image.new("RGB",(100,50))
+        detector=MapBannerDetector();read=Mock(return_value=[("Coal Tower",.98)])
+        self.assertEqual(detector.read_live(read,im,"en"),("coaltower",False,True))
+        read.assert_called_once()
+        self.phase(P.LOBBY);self.phase(P.LOBBY)
+        a,b=self.frame(),self.frame()
+        def exact(f,map_id="coaltower"):
+            return self.core.observe(Observation(Kind.MAP,f,"map_watch",self.now,.8,map_id=map_id,map_exact=True))
+        self.assertFalse(exact(b));self.assertFalse(exact(b))
+        self.assertEqual(self.core.snapshot().phase,P.LOBBY)
+        self.assertTrue(exact(a))
+        self.assertEqual(self.core.snapshot().phase,P.LOADING)
+        self.assertEqual(self.core.snapshot().session.map_id,"coaltower")
+        self.assertEqual(self.core.snapshot().session.start_sequence,a.sequence)
+
+    def test_conflicting_exact_intro_does_not_start_match(self):
+        self.phase(P.LOBBY);self.phase(P.LOBBY)
+        for map_id in ("coaltower","bloodlodge"):
+            f=self.frame()
+            self.assertFalse(self.core.observe(Observation(Kind.MAP,f,"map_watch",self.now,.8,map_id=map_id,map_exact=True)))
+        self.assertEqual(self.core.snapshot().phase,P.LOBBY)
+
+    def test_two_retained_exact_titles_can_enrich_partial_match(self):
+        self.phase(P.LOBBY);self.phase(P.LOBBY)
+        a,b=self.frame(),self.frame()
+        self.phase(P.MATCH);self.phase(P.MATCH)
+        for f,wanted in ((b,False),(a,True)):
+            self.assertEqual(self.core.observe(Observation(Kind.MAP,f,"map_watch",self.now,.8,map_id="coaltower",map_exact=True)),wanted)
+        self.assertEqual(self.core.snapshot().session.map_id,"coaltower")
+
+    def test_live_exact_title_conflicting_realm_is_rejected_without_retry(self):
+        from dbd_tracker.recognition.detectors.maps import read_live_banner
+        read=Mock(return_value=[("Coal Tower",.98),("Autohaven Wreckers",.98)])
+        self.assertEqual(read_live_banner(read,Image.new("RGB",(100,50))),(None,False,False))
+        read.assert_called_once()
+
     def test_weak_banner_is_not_a_loading_phase(self):
         from dbd_tracker.game_phase import probe
         from dbd_tracker.recognition_cache import ExactFeatures

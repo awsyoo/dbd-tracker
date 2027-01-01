@@ -144,7 +144,7 @@ class LiveRegressions(unittest.TestCase):
         self.assertEqual(e.snapshot().session.map_id,"")
 
 
-    def test_temporal_validator_accepts_weak_free_only_as_observed(self):
+    def test_temporal_validator_confirms_sustained_weak_free_after_hook(self):
         v=PortraitValidator()
         def sample(seq,state,strength):
             f=FrameStamp(str(seq),1,seq,100+seq*.2)
@@ -153,7 +153,9 @@ class LiveRegressions(unittest.TestCase):
         self.assertEqual(result.states,("free",)*4)
         for seq in range(4,6):sample(seq,"hooked",.96)
         for seq in range(6,9):result=sample(seq,"free",.74)
-        self.assertEqual({t.kind for t in result.transitions},{"observed"})
+        self.assertFalse(result.transitions)
+        result=sample(9,"free",.74)
+        self.assertEqual({t.kind for t in result.transitions},{"unhook"})
 
     def test_confirmed_hook_does_not_prevent_profile_recovery(self):
         from dbd_tracker.hook_timers import TimerController,suggested_profile
