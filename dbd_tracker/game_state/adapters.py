@@ -34,7 +34,12 @@ class StateBridge:
         if evidence.role:self.role(evidence.role,at)
     def map_observation(self,map_id,at,verified=False,source="map"):
         map_id=canonical_map_id(map_id)
-        return bool(map_id and self._submit(Kind.MAP,at,source,map_id=map_id,verified=verified))
+        if not map_id:return False
+        # An independently verified intro is positive loading evidence.
+        # Keep the same two-distinct-frame phase confirmation and age checks.
+        if verified and source=="map_watch" and self.engine.snapshot().phase in (P.UNKNOWN,P.MENU,P.SEARCH,P.LOBBY,P.RESULTS):
+            self._submit(Kind.PHASE,at,source,phase=P.LOADING,verified=True)
+        return bool(self._submit(Kind.MAP,at,source,map_id=map_id,verified=verified))
     def lobby_observation(self,at):
         return self._submit(Kind.PHASE,at,"lobby_controls",phase=P.LOBBY)
     def scoreboard(self,at):
@@ -62,7 +67,7 @@ class StateBridge:
 
     def valid_lobby(self,at):
         f=getattr(at,"stamp",None);s=self.engine.snapshot()
-        return bool(f and f.window_epoch==s.window_epoch and s.capture==C.RUNNING and s.phase==P.LOBBY and f.captured_at>=s.phase_at)
+        return bool(f and f.window_epoch==s.window_epoch and s.capture==C.RUNNING and s.phase==P.LOBBY and s.pending in (P.UNKNOWN,P.LOBBY) and f.captured_at>=s.phase_at)
 
     def timer_release(self,*payload):
         seen=payload[5]

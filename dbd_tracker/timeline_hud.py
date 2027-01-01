@@ -103,7 +103,9 @@ def classify_state(image,obs=None,local_refs=None):
     if (best in ("hooked","sacrificed") and s>=.75) or base in ("hooked","sacrificed"):
         shape=hook_skull_shape(image)
         if shape and scores[shape]>=.75:
-            return shape,min(scores[shape],.95)
+            # Hook silhouette plus reference agreement is stronger than
+            # either signal alone. Do not similarly promote terminal states.
+            return shape,min(max(scores[shape],.80) if shape=="hooked" else scores[shape],.95)
         # A warm/colored face is not a hook or death glyph. Ambiguous
         # silhouettes are unknown, never an irreversible terminal event.
         if obs.portrait and not obs.symbol:

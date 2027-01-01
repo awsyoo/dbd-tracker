@@ -33,7 +33,7 @@ from dbd_tracker.capture.window_manager import GameWindow, select_game_window, f
 from dbd_tracker.map_stats import canonical_map_id,map_label,map_choices
 from scripts.update_app import latest_release, validate_checkout, UpdateRateLimited
 
-VERSION = "0.17.8"
+VERSION = "0.17.9"
 FROZEN = bool(getattr(sys, "frozen", False))
 # Bundled assets are in PyInstaller's _internal directory, not beside the exe.
 ROOT = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parents[1]
@@ -2771,7 +2771,8 @@ def run_gui(cfg, store, *, preview_driver=None):
         return {**asdict(service.metrics()),"status":service.status.value,
                 "backend":capture_settings["backend"],"target":service.selection().target,
                 "buffer_bytes":service.buffer.bytes_retained,
-                **captures.stats(),**screen_monitor.inbox.stats(),"recognition":recognition.stats()}
+                **captures.stats(),**screen_monitor.inbox.stats(),"recognition":recognition.stats(),
+                "map_ocr_error":screen_monitor.map_error}
     from dbd_tracker.game_state.engine import GameStateEngine
     from dbd_tracker.game_state.adapters import StateBridge
     from dbd_tracker.game_state import events as state_events
@@ -2798,9 +2799,10 @@ def run_gui(cfg, store, *, preview_driver=None):
     try:
         timeline=TimelineController(root,store.path,DATA/"overlays"/"models",foreground_window,live_blocked,lambda:cfg.get("timeline_enabled",False),lambda:list(timers._profiles().values()),lambda:overlay.settings.game_language,captures,ocr_pool)
         timeline.portrait_detector=recognition.portraits
+        timeline.trusted_profile=lambda:timers._profiles().get(timers.active)
         from dbd_tracker.game_phase import PhaseController
         phases=PhaseController(root,DATA/"overlays"/"models",foreground_window,live_blocked,
-                               lambda:True,lambda:list(timers._profiles().values()),lambda:overlay.settings.game_language,captures,ocr_pool,bridge=bridge)
+                               lambda:True,lambda:list(timers._profiles().values()),lambda:overlay.settings.game_language,captures,recognition.phase_ocr,bridge=bridge)
         phases.portrait_detector=recognition.portraits
         phases.map_detector=recognition.maps
         phases.scoreboard_detector=recognition.scoreboard

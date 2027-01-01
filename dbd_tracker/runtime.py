@@ -136,9 +136,10 @@ class CoreRuntime:
             lambda: list(self.timers._profiles().values()), lambda: self.overlay.settings.game_language,
             self.captures, pool))
         self.timeline.portrait_detector = self.recognition.portraits
+        self.timeline.trusted_profile = lambda: self.timers._profiles().get(self.timers.active)
         self.phases = self._own(PhaseController(root, data/"overlays"/"models",
             self.foreground, blocked, lambda: True, lambda: list(self.timers._profiles().values()),
-            lambda: self.overlay.settings.game_language, self.captures, pool, bridge=self.bridge))
+            lambda: self.overlay.settings.game_language, self.captures, self.recognition.phase_ocr, bridge=self.bridge))
         self.phases.portrait_detector = self.recognition.portraits
         self.phases.map_detector = self.recognition.maps
         self.phases.scoreboard_detector = self.recognition.scoreboard
@@ -491,7 +492,8 @@ class CoreRuntime:
         rows = [asdict(row) for row in self.streamers.journal.rows]
         data = {"status": self.status, "revision": self.revision, "phase": self.bridge.current(),
                 "map_id": session.map_id if session else "", "capture": self.capture.status.value,
-                "capture_metrics": asdict(self.capture.metrics()), "recognition": self.recognition.stats(),
+                "capture_metrics": asdict(self.capture.metrics()), "recognition": self.recognition.stats(), "portrait_validation": self.engine.portrait_stats(),
+                "phase_error": self.phases.error, "map_ocr_error": self.monitor.map_error,
                 "overlays": self.manager.diagnostics(), "timers_status": self.timers.status,
                 "twitch_status": self.streamers.status, "twitch_rows": rows,
                 "timeline_status": self.timeline.live_status(diagnostics=False)["status"],

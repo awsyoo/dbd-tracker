@@ -514,7 +514,7 @@ class TimerController:
         try:
             if generation!=self.generation or self.blocked() or self.find_window()!=game:return
             managed=bool(getattr(self,"state_bridge",None))
-            discover=not profiles or (managed and self.auto_profile is None and self.active is None) or (self.hud_misses>=3 and not self._has_active_timer(time.monotonic()))
+            discover=not profiles or (managed and self.auto_profile is None and self.active is None) or (self.hud_misses>=3 and (managed or not self._has_active_timer(time.monotonic())))
             centres={role:p.centres(game.bbox) for role,p in profiles.items()}
             boxes={role:[core_box(c) for c in cs] for role,cs in centres.items()}
             bar_boxes={role:[bar_box(c) for c in cs] for role,cs in centres.items()} if self.settings.hook_stage else {}
@@ -638,7 +638,8 @@ class TimerController:
             # obscured, even though the calibrated four-slot HUD is coherent.
             def coherent(items):
                 readings=[v[0] if isinstance(v,tuple) else v for v in items]
-                return len(readings)==4 and sum(isinstance(v,PortraitReading) and v.state is not None and v.strength>=.80 for v in readings)>=3
+                return len(readings)==4 and sum(isinstance(v,PortraitReading) and v.state is not None
+                    and v.strength>=(.72 if v.state=="free" else .80) for v in readings)>=3
             candidates=[r for r,items in result.items() if r in profiles and coherent(items)]
             session=self.state_bridge.engine.snapshot().session
             preferred=self.settings.profile_mode if self.settings.profile_mode in ROLES else session.role.value if session else ""
@@ -700,6 +701,11 @@ class TimerController:
                 try:generation,result,error,captured_at,*discovered=self.results.get_nowait()
                 except queue.Empty:break
                 if generation!=self.generation or phase=="results":continue
+                if error:
+                    # Errors may precede capture and therefore have no stamp.
+                    # Keep confirmed states, but retry profile acquisition.
+                    self.error=error;self.hud_misses=min(3,self.hud_misses+1)
+                    continue
                 if getattr(self,"state_bridge",None) and (phase!="match" or not self.state_bridge.valid_live(captured_at)):continue
                 if phase not in ("unknown","match") and not hud_recent and not discovered:
                     self.hud_misses=max(3,self.hud_misses);continue

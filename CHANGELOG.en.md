@@ -2,6 +2,15 @@
 
 Recent releases and future changes. The complete historical record is available in the [Russian changelog](CHANGELOG.md). New releases require matching version sections in both files.
 
+## 0.17.9
+
+- Split visual phase detection from control OCR and provide an independent phase OCR admission lane. Fast HUD observations no longer wait for map or scoreboard OCR.
+- Hide Twitch badges on the first reliable lobby departure signal or expired frame lease. Late results cannot re-show the badges in gameplay.
+- Associate verified retained intro frames with the current session even when OCR finishes after HUD acquisition. Two independent verified map observations can establish loading before HUD; reject stale, unrelated and uncertain map evidence.
+- Preserve reliable individual HUD slots, stabilize confirmed hook states and recover HUD profiles after loss. Timers consume confirmed transitions and never infer a release from an unknown state.
+- Deduplicate identical score notifications; use already validated HUD frames for counter OCR, prioritize pending counter confirmation over names, improve OCR recovery and diagnostics.
+- Added regression scenarios. Live OCR latency, physical overlay placement and actual in-game recognition accuracy still require Windows validation.
+
 ## 0.17.8
 
 - Fixed the lobby OCR frame-freshness exception affecting killer and survivor lobbies using the shared recognition queue.

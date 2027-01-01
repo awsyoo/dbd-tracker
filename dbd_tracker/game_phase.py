@@ -164,6 +164,19 @@ def probe(rect,capture,read,profiles,features,read_map=True,read_control=None,ma
     return Evidence()
 
 
+def probe_managed_controls(rect,capture,control):
+    """Only the small menu controls; scoreboard and map have their own watchers."""
+    l,t,r,b=rect;w=r-l;h=b-t
+    def zone(x,y,u,v):return (round(l+w*x),round(t+h*y),round(l+w*u),round(t+h*v))
+    right=control(capture(zone(.75,.90,.89,.95)))
+    evidence=phase_from_controls(right)
+    if evidence.phase!="unknown":return evidence
+    if keys(right)&{"ready","unready","notready","готов","готово","неготов","неготово",
+                    "play","играть","поискигры","searchingformatch","найтиматч"}:
+        return phase_from_controls(right,control(capture(zone(.035,.915,.14,.98))))
+    return Evidence()
+
+
 class PhaseState:
     """Confirm twice; any contradictory/missing evidence opens the fallback."""
     def __init__(self):self.reset()
@@ -216,6 +229,7 @@ class PhaseController:
         self.enabled=enabled;self.profiles=profiles;self.language=language;self.broker=broker;self.pool=pool
         self.bridge=bridge;self.capture_interval=lambda:.85;self.state=PhaseState() if bridge is None else None;self.game=None;self.generation=0;self.timer=None;self.worker=None;self.closed=False
         self.results=queue.Queue();self.last_scan=-1e9;self.last_map=-1e9;self.features=ExactFeatures()
+        self.visual_worker=None;self.last_visual_scan=-1e9;self.visual_features=ExactFeatures()
         self.ocr=None;self.ocr_lang=None;self.ocr_cache=None;self.control_cache=None;self.error=""
         self.map_visit=MapVisit() if bridge is None else None;self.track_maps=lambda:False;self.timeline_maps=lambda:False;self.hud_hint=lambda:None;self.portrait_detector=None;self.map_detector=None;self.scoreboard_detector=None
     def current(self):return self.bridge.current() if self.bridge else self.state.current(time.monotonic())
@@ -239,6 +253,29 @@ class PhaseController:
         if self.state:self.state.reset()
         if self.timer is not None:self.root.after_cancel(self.timer);self.timer=None
         self.ocr=None
+    @measured_scan("phase_visual","broker")
+    def scan_visual(self,generation,game,profiles):
+        """OCR-free gameplay path, including the lobby-to-match transition."""
+        from dbd_tracker.timeline_capture import ScanFrame
+        def active():return not self.closed and generation==self.generation and self.enabled() and not self.blocked() and self.find_window()==game
+        def check():
+            if not active():raise CaptureCancelled("Visual phase cancelled")
+        try:
+            check()
+            frame=ScanFrame(game.bbox,None,check,check,lambda:self.broker.capture(
+                game,"phase_visual",game.bbox,active,borrow_full=True,include_timestamp=True))
+            evidence=probe_hud(game.bbox,frame.capture,profiles,self.visual_features,self.portrait_detector)
+            if evidence is None:return
+            # A final scoreboard may contain portrait-like pixels. Validate
+            # only actual HUD candidates rather than scanning rows on blanks.
+            if self.scoreboard_detector is not None and self.scoreboard_detector.inspect(
+                    frame.capture(game.bbox),frame.captured_at).strong:return
+            check()
+            self.results.put((generation,frame.captured_at,evidence,""))
+        except CaptureCancelled:return
+        except Exception as exc:
+            if active():self.results.put((generation,time.monotonic(),Evidence(),str(exc)[:120]))
+
     @measured_scan("phase","broker")
     def scan(self,generation,game,profiles,lang,read_map):
         from dbd_tracker.timeline_capture import ScanFrame,ExactOCR
@@ -270,7 +307,7 @@ class PhaseController:
             from types import SimpleNamespace
             controls=ExactOCR(lambda:SimpleNamespace(read=engine().read_control),check,self.control_cache)
             evidence=None
-            if self.bridge is not None and self.current() in ("unknown","loading","match") and self.scoreboard_detector is not None:
+            if self.bridge is not None and self.scoreboard_detector is not None and self.visual_worker is None:
                 # The retained scoreboard watcher and this structural check
                 # share the detector. A non-candidate with a coherent HUD can
                 # establish gameplay without waiting for title/banner OCR.
@@ -278,8 +315,13 @@ class PhaseController:
                 if not structural.candidate:
                     evidence=probe_hud(game.bbox,frame.capture,profiles,self.features,self.portrait_detector)
             if evidence is None:
-                with (self.pool.guard(lambda:active() and fresh(frame.captured_at,20,allow_missing=True),priority=Priority.MEDIUM,key="phase") if self.pool is not None else nullcontext()):
-                    evidence=probe(game.bbox,frame.capture,reader.read,profiles,self.features,read_map,controls.read,self.track_maps() or self.timeline_maps(),portrait_detector=self.portrait_detector,map_detector=self.map_detector,language=lang)
+                max_age=5 if self.bridge is not None else 20
+                with (self.pool.guard(lambda:active() and fresh(frame.captured_at,max_age,allow_missing=True),priority=Priority.HIGH,key="phase") if self.pool is not None else nullcontext()):
+                    if self.bridge is not None:
+                        evidence=probe_managed_controls(game.bbox,frame.capture,controls.read)
+                    else:
+                        evidence=probe(game.bbox,frame.capture,reader.read,profiles,self.features,read_map,controls.read,self.track_maps() or self.timeline_maps(),portrait_detector=self.portrait_detector,map_detector=self.map_detector,language=lang)
+                if self.bridge is not None and not fresh(frame.captured_at,max_age):return
             if evidence.scoreboard and self.scoreboard_detector is not None:
                 structural=self.scoreboard_detector.inspect(frame.capture(game.bbox),frame.captured_at)
                 if not structural.accepts(True):evidence=Evidence()
@@ -327,19 +369,25 @@ class PhaseController:
         now=time.monotonic()
         try:
             self.bridge.capture_status(self.broker.service)
-            game=self.find_window() if sys.platform=="win32" and not self.blocked() else None
+            game=self.find_window() if sys.platform=="win32" and self.enabled() and not self.blocked() else None
             if game!=self.game:
-                self.game=game;self.generation+=1;self.features=ExactFeatures();self.last_scan=-1e9
+                self.game=game;self.generation+=1;self.features=ExactFeatures();self.visual_features=ExactFeatures()
+                self.last_scan=self.last_visual_scan=-1e9
             while True:
                 try:g,at,evidence,error=self.results.get_nowait()
                 except queue.Empty:break
                 # The bridge validates actual frame identity and ordering.
                 if g==self.generation and game is not None:self.apply_evidence(at,evidence,now,error)
-            if not game or (self.worker and self.worker.is_alive()):return
+            if not game:return
+            profiles=list(self.profiles())
+            if now-self.last_visual_scan>=self.capture_interval() and not (self.visual_worker and self.visual_worker.is_alive()):
+                self.last_visual_scan=now
+                self.visual_worker=threading.Thread(target=self.scan_visual,args=(self.generation,game,profiles),daemon=True)
+                self.visual_worker.start()
+            if self.worker and self.worker.is_alive():return
             if now-self.last_scan<self.scan_interval():return
             self.last_scan=now
-            read_map=(self.track_maps() or self.timeline_maps()) and not self.bridge.map_hint()
-            self.worker=threading.Thread(target=self.scan,args=(self.generation,game,list(self.profiles()),self.language(),read_map),daemon=True)
+            self.worker=threading.Thread(target=self.scan,args=(self.generation,game,profiles,self.language(),False),daemon=True)
             self.worker.start()
         finally:self.start()
 

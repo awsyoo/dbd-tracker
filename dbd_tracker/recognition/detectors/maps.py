@@ -59,6 +59,16 @@ def read_map_banner_evidence(read,image):
     raw=read(image)
     first=map_candidates(raw)
     if len(first)>1:return None,False
+    known_realms={normalize(m.realm) for m in MAPS}
+    if len(first)==1:
+        map_id=next(iter(first));realm=normalize(BY_ID[map_id].realm)
+        raw_realms={normalize(t) for t,c in raw if c>=.83 and normalize(t) in known_realms}
+        if raw_realms-{realm}:return None,False
+        raw_realm=any(c>=.83 and (normalize(t)==realm or
+            (_map_text(t,fuzzy=False)==BY_ID[map_id] and realm in normalize(t))) for t,c in raw)
+        if raw_realm and map_candidates(raw,threshold=.90,fuzzy=False)=={map_id}:
+            # Two independent labels already agree: no second expensive OCR.
+            return map_id,True
     enhanced=read(local_text_contrast(image))
     second=map_candidates(enhanced,threshold=.82)
     matches=first|second

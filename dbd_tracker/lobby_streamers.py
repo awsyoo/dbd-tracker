@@ -795,11 +795,18 @@ class StreamerController:
 
     def lobby_visible(self,now):
         if not self.lobby or self.outside_lobby() or self.frame_wait:return False
+        if getattr(self,"state_bridge",None):
+            # A positive recent visual lease is needed even if the core still
+            # reports lobby while its text detector is busy.
+            return self.visual_misses==0 and self.last_lobby_frame is not None and 0<=now-self.last_lobby_frame<=max(3.,2.5*self.capture_interval())
         if self.phase()=="lobby" and (self.game is None or self.foreground(self.game)):return True
         return (self.last_lobby_frame is not None
                 and 0<=now-self.last_lobby_frame<=max(5.,2.5*self.capture_interval()))
 
     def badges_visible(self):
+        if getattr(self,"state_bridge",None):
+            at=self.last_lobby_frame
+            if self.visual_misses or at is None or not 0<=time.monotonic()-at<=max(3.,2.5*self.capture_interval()):return False
         return bool(self.lobby and self.positions and not self.outside_lobby())
 
     def scan_interval(self):
@@ -1042,7 +1049,8 @@ class StreamerController:
                     self.journal.attempted_at=time.time()
                     if not self.visual_reference or self.visual_reference[0]!=ref_at or not 0<=now-at<1.5 or at<=self.visual_last_at:continue
                     self.visual_last_at=at
-                    self.visual_misses=self.visual_misses+1 if evidence=="departed" else 0
+                    if evidence=="departed":self.visual_misses+=1
+                    elif evidence=="lobby":self.visual_misses=0
                     if self.visual_misses>=2:
                         self.clear("phase_wait");self.status="phase_wait";self.last_scan=-1e9
                     else:

@@ -73,10 +73,13 @@ def read_score_text(ocr,im):
         lines+=retry
     return scores,lines
 
-def text_snapshot(image,rect,profile,kind):
+def text_snapshot(image,rect,profile,kind,role=None):
     """Retain only text pixels while a potentially slow model runs."""
-    if kind=="counter":return image  # counter still needs independent HUD geometry
-    if kind.startswith("name"):
+    if kind=="counter":
+        x,y,d=profile.centres(rect)[-1]
+        roles=(role,) if role in ("killer","survivor") else ("killer","survivor")
+        boxes=tuple(counter_box(x,y,d,r) for r in roles)
+    elif kind.startswith("name"):
         boxes=(name_box(*profile.centres(rect)[int(kind[-1])]),)
     elif kind=="scores":boxes=(score_box(rect),)
     elif kind=="banner":boxes=(region(rect,"map"),)
@@ -88,7 +91,23 @@ def text_snapshot(image,rect,profile,kind):
 def read_text_snapshot(o,kind,images,ocr):
     """Use already verified HUD evidence from this exact captured frame."""
     diagnostic={}
-    if kind=="scores":
+    if kind=="counter":
+        # The fast observation already validated the HUD and generator icon
+        # on this exact frame. Re-reading portraits in an OCR worker could
+        # choose another layout and discard an otherwise valid digit.
+        if not o.valid or o.exit_ready is not False:return o,diagnostic
+        digits=set();all_lines=[]
+        for digit in images:
+            lines=ocr.read(ImageOps.autocontrast(digit.convert("L"),cutoff=2).resize((100,120)))
+            value=digit_count(lines);all_lines.extend(lines)
+            if value is None and not any(c>=.85 and re.fullmatch(r"[0-9]",t.strip()) for t,c in lines):
+                retry=ocr.read(local_text_contrast(digit).resize((100,120)))
+                all_lines.extend(retry);value=digit_count([(t,c) for t,c in retry if c>=.90])
+            if value is not None:digits.add(value)
+        n=next(iter(digits)) if len(digits)==1 else None
+        diagnostic.update(generator_ocr=all_lines,generator_source="ocr" if n is not None else None)
+        result=replace(o,generators=n)
+    elif kind=="scores":
         scores,diagnostic["score_ocr"]=read_score_text(ocr,images[0])
         result=replace(o,scores=scores)
     elif kind.startswith("name"):
@@ -346,7 +365,7 @@ class TimelineController:
         self.ocr=None;self.ocr_key=None;self.error="";self.last_names=0.;self.cooldown=0.
         self.last_observation=None;self.last_observation_at=0.;self.last_objectives=None;self.latest_session_id=None;self.diagnostic={};self.scan_count=0;self.revision=0
         self.ocr_cache=OrderedDict();self.performance=deque(maxlen=120);self.idle_misses=0;self.features=ExactFeatures();self.hud_schedule=HudSchedule()
-        self.last_game=None;self.session_window=None;self.window_alive=lambda hwnd:True;self.last_end_scan=0.;self.last_banner=0.;self.reserved=None;self.reserved_at=0.;self.active_profile=None;self.chase_history={};self.last_score_scan=0.;self.last_counter_scan=0.;self.state_reader=None;self.portrait_detector=None
+        self.last_game=None;self.session_window=None;self.window_alive=lambda hwnd:True;self.last_end_scan=0.;self.last_banner=0.;self.reserved=None;self.reserved_at=0.;self.active_profile=None;self.chase_history={};self.last_score_scan=0.;self.last_counter_scan=0.;self.state_reader=None;self.portrait_detector=None;self.trusted_profile=lambda:None
 
     def timer_release(self,game,profile,slot,kind,at,seen,state,confidence):
         # Both controllers run this callback on the Tk thread. Never join
@@ -369,9 +388,11 @@ class TimelineController:
         # real objective reading, not an unsampled None.
         if not o.valid:self.last_objectives=None
         elif o.sampled_group("objectives"):
-            self.last_objectives={"at":o.now,"generators":o.generators,"exit_ready":o.exit_ready,
-                                  "hatch_open":o.hatch_open,"collapse":o.collapse,
-                                  "source":diagnostic.get("generator_source")}
+            n=o.generators;source=diagnostic.get("generator_source")
+            if n is None and o.exit_ready is False and self.recorder.gen is not None:
+                n=self.recorder.gen;source="confirmed"
+            self.last_objectives={"at":o.now,"generators":n,"exit_ready":o.exit_ready,
+                                  "hatch_open":o.hatch_open,"collapse":o.collapse,"source":source}
 
     def live_status(self,now=None,*,diagnostics=True):
         now=time.monotonic() if now is None else now
@@ -496,14 +517,14 @@ class TimelineController:
                 "feature_hits":features.hits-old_hits,"feature_calls":features.calls-old_calls}
             if active():
                 self.results.put((generation,observation,"",profile,diagnostic))
-                self.launch_text(generation,game,language,observation,profile,frame.image,recording,read_names,read_end,read_banner,read_scores,read_counter)
+                self.launch_text(generation,game,language,observation,profile,frame.image,recording,read_names,read_end,read_banner,read_scores,read_counter,role=diagnostic.get("hud_role"))
 
         except CaptureCancelled:return
         except Exception as exc:
             if not self.closed and generation==self.generation and self.enabled():
                 self.results.put((generation,Observation(now),str(exc)[:160],None,{}))
 
-    def launch_text(self,generation,game,language,o,profile,image,recording,read_names,read_end,read_banner,read_scores,read_counter):
+    def launch_text(self,generation,game,language,o,profile,image,recording,read_names,read_end,read_banner,read_scores,read_counter,role=None):
         if self.text_worker is not None and self.text_worker.is_alive():return
         if image is None:return
         session=self.recorder
@@ -522,9 +543,14 @@ class TimelineController:
         if not due:return
         # Prioritize short-lived notifications, without starving remaining tasks.
         last_kind=max(self.text_last,key=self.text_last.get) if self.text_last else None
-        kind="scores" if "scores" in due and last_kind!="scores" else min(due,key=lambda k:self.text_last.get(k,-1e9))
+        pending=self.ocr_counter_pending
+        # Finish a two-frame counter confirmation before rotating through
+        # four long-running name jobs. Alternate with score OCR otherwise.
+        if "counter" in due and pending and pending[0]==self.text_epoch and pending[1] is session and 0<o.now-pending[3]<=8:
+            kind="counter"
+        else:kind="scores" if "scores" in due and last_kind!="scores" else min(due,key=lambda k:self.text_last.get(k,-1e9))
         self.text_last[kind]=o.now
-        self.text_worker=threading.Thread(target=self.scan_text,args=(generation,self.text_epoch,session,game,language,o,profile,text_snapshot(image,game.bbox,profile,kind),kind),daemon=True)
+        self.text_worker=threading.Thread(target=self.scan_text,args=(generation,self.text_epoch,session,game,language,o,profile,text_snapshot(image,game.bbox,profile,kind,role=role),kind),daemon=True)
         self.text_worker.start()
 
     def scan_text(self,generation,epoch,session,game,language,o,profile,image,kind):
@@ -536,6 +562,11 @@ class TimelineController:
             if not active():raise CaptureCancelled("Text recognition cancelled")
         try:
             check()
+            if language=="ru":
+                from pathlib import Path
+                from dbd_tracker.nickname_ocr import request_cyrillic_model
+                if not (Path(self.models)/"cyrillic.onnx").is_file():
+                    request_cyrillic_model(self.models);language="en"
             if self.ocr_key!=language:
                 self.ocr_cache=OrderedDict();self.ocr=None;self.ocr_key=language
             def engine():
@@ -550,13 +581,7 @@ class TimelineController:
             max_age=3 if kind in ("counter","end") else 20
             priority=Priority.MEDIUM if kind in ("counter","end","banner") else Priority.NORMAL if kind.startswith("name") else Priority.BACKGROUND
             with (self.ocr_pool.guard(lambda:active() and fresh(o.now,max_age),priority=priority,key=("timeline",kind)) if self.ocr_pool is not None else nullcontext()):
-                if kind=="counter":
-                    rect=game.bbox
-                    frame=ScanFrame(rect,None,check,check);frame.image=image
-                    result,_,diagnostic=read_observation(o.now,rect,frame.capture,reader,[profile],True,
-                        False,False,False,False,True,None,None,{"objectives"})
-                else:
-                    result,diagnostic=read_text_snapshot(o,kind,image,reader)
+                result,diagnostic=read_text_snapshot(o,kind,image,reader)
             check()
             metrics={"total_ms":(time.perf_counter()-started)*1000,"cpu_ms":(time.thread_time()-cpu)*1000,
                      "capture_ms":0.,"ocr_ms":reader.ms,"ocr_init_ms":init_ms,"ocr_calls":reader.calls,
@@ -564,6 +589,7 @@ class TimelineController:
             self.text_results.put((generation,epoch,session,kind,result,diagnostic,metrics,""))
         except CaptureCancelled:return
         except Exception as exc:
+            self.ocr=None;self.ocr_key=None;self.ocr_cache=OrderedDict()
             if active():self.text_results.put((generation,epoch,session,kind,o,{},None,str(exc)[:160]))
         finally:
             if self.closed or not self.enabled():self.ocr=None;self.ocr_key=None
@@ -689,6 +715,9 @@ class TimelineController:
                 try:g,o,error,profile,diagnostic=self.results.get_nowait()
                 except queue.Empty:break
                 if g!=self.generation:continue
+                if error:
+                    self.error=error;self.idle_misses=min(3,self.idle_misses+1)
+                    continue
                 if managed and not self.state_bridge.valid_live(o.now,self.recorder.id):continue
                 if managed:
                     if o.end:self.state_bridge.results_hint(o.now)
@@ -771,9 +800,10 @@ class TimelineController:
             recording=self.recorder.status=="recording" and not self.recorder.awaiting_hud and self.idle_misses<3
             if now-self.last_scan < self.scan_interval():return
             self.last_scan=now
-            profiles=[self.active_profile] if recording and self.active_profile else list(dict.fromkeys(self.profiles()))
+            trusted=self.trusted_profile() if managed else None
+            profiles=[trusted] if trusted is not None else [self.active_profile] if recording and self.active_profile else list(dict.fromkeys(self.profiles()))
             read_names=recording
-            read_end=True
+            read_end=not managed  # Dedicated structural scoreboard watcher owns results.
             read_banner=not managed and not self.recorder.id
             read_scores=recording
             read_counter=True

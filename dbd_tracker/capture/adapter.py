@@ -16,7 +16,7 @@ from dbd_tracker.performance_monitor import PerformanceMonitor
 from dbd_tracker.recognition.preprocessing import FrameProcessor
 
 
-_CONSUMERS = frozenset(("phase", "maps", "timers", "streamers", "streamers_visual",
+_CONSUMERS = frozenset(("phase", "phase_visual", "maps", "timers", "streamers", "streamers_visual",
                         "streamers_background", "timeline", "scoreboard_watch", "map_watch"))
 
 

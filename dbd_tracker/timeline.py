@@ -609,18 +609,22 @@ class Recorder:
     def observe_scores(self,o):
         if o.scores is not None:
             current={}
-            # Occurrence index preserves simultaneous identical messages.
             for key,raw,points,maxed,confidence in o.scores:
-                if canonical_notification(key) in IGNORED_NOTIFICATIONS:continue
-                token=(canonical_notification(key),points,maxed)
-                index=current.get(token,0);current[token]=index+1
-                identity=(*token,index)
-                if identity not in self.score_visible:
+                canonical=canonical_notification(key)
+                if canonical in IGNORED_NOTIFICATIONS:continue
+                # The OCR API has discarded coordinates. Identical text in
+                # one frame cannot prove two separate visual notifications.
+                # Remove whitespace for identity only; retain original text.
+                token=("".join(canonical.split()),points,maxed)
+                if token not in current or confidence>current[token][-1]:
+                    current[token]=(key,raw,points,maxed,confidence)
+            for token,(key,raw,points,maxed,confidence) in current.items():
+                if token not in self.score_visible:
                     self.emit("score","score",o.now,source="notification",confidence=confidence,
                               raw_text=raw,payload={**notification_details(key),"points":points,"max":maxed})
-                self.score_visible[identity]=0
+                self.score_visible[token]=0
             for identity in list(self.score_visible):
-                if identity[-1]>=current.get(identity[:-1],0):
+                if identity not in current:
                     self.score_visible[identity]+=1
                     if self.score_visible[identity]>=2:del self.score_visible[identity]
 

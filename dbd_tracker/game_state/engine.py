@@ -17,7 +17,7 @@ class GameStateEngine:
     def __init__(self,clock=time.monotonic):
         self.clock=clock;self._owner=threading.get_ident()
         self._snapshot=Snapshot();self._sessions=()
-        self._pending=None;self._hits=0;self._phase_seq=0
+        self._pending=None;self._hits=0;self._phase_seq=0;self._last_idle_frame=None
         self._seen=deque(maxlen=512);self._map_pending={}
         self._map_orphans=deque(maxlen=24)
         self._journal=deque(maxlen=100);self.bus=EventBus();self._dispatch=False
@@ -61,6 +61,7 @@ class GameStateEngine:
             self._pending=None;self._hits=0
             self._portraits.interrupt()
             self._map_orphans.clear()
+            if new_epoch!=before.window_epoch:self._last_idle_frame=None
         events=[]
         if before.capture!=C.RUNNING and health==C.RUNNING:events.append((E.CaptureRestored,before.match_id))
         elif before.capture==C.RUNNING and health!=C.RUNNING:events.append((E.CaptureUnavailable,before.match_id))
@@ -101,6 +102,16 @@ class GameStateEngine:
         accepted=next(iter(strong)) if len(strong)==1 else next(iter(candidates)) if not strong and len(candidates)==1 and len(votes)>=2 else None
         if accepted is None:return session
         return replace(session,map_id=accepted,map_sequence=max(v.frame.sequence for v in votes.values() if v.map_id==accepted))
+    def _verified_intro(self,session,o):
+        """Bind a retained intro just before the first HUD, never cross a lobby/epoch."""
+        f=o.frame;idle=self._last_idle_frame
+        return (session is not None and session.partial and session.ended_at is None
+                and o.source=="map_watch" and o.verified
+                and f.window_epoch==session.window_epoch
+                and f.sequence<session.start_sequence
+                and 0<=session.started_at-f.captured_at<=8
+                and (idle is None or (idle.window_epoch==f.window_epoch and idle.sequence<f.sequence)))
+
     def observe(self,o):
         self._writer()
         if o is None:return False
@@ -115,6 +126,8 @@ class GameStateEngine:
         # Historical map evidence may enrich the exact archived session but
         # can never change phase, current map or an unrelated match.
         if o.kind==Kind.MAP:
+            if session is None and b.capture==C.RUNNING and f.window_epoch==b.window_epoch and self._verified_intro(b.session,o):
+                session=b.session
             if session is None:
                 # The intro reader can finish before the second phase frame.
                 # Retain evidence only until an exact session boundary exists.
@@ -141,6 +154,12 @@ class GameStateEngine:
         if target is None:
             self._note(reason,o);return False
         self._phase_seq=f.sequence
+        if observed in IDLE:self._last_idle_frame=f
+        if target==b.phase:
+            # Positive evidence for the current phase cancels a tentative exit.
+            self._pending=None;self._hits=0
+            if b.pending!=P.UNKNOWN:self._snapshot=replace(b,pending=P.UNKNOWN)
+            return False
         if observed==self._pending and f.captured_at-self._pending_frame.captured_at<=8:self._hits+=1
         else:self._pending=observed;self._pending_frame=f;self._hits=1
         if not (self._hits>=2 or o.kind==Kind.SCOREBOARD and o.verified):
@@ -162,7 +181,7 @@ class GameStateEngine:
             s=new_session(boundary,partial=target!=P.LOADING);self._store(s)
             items.append((E.MatchStarted,s.match_id))
             retained=sorted((v for v in self._map_orphans if v.frame.window_epoch==s.window_epoch
-                       and contains(s,v.frame) and 0<=now-v.frame.captured_at<=20),key=lambda v:v.frame.sequence)
+                       and (contains(s,v.frame) or self._verified_intro(s,v)) and 0<=now-v.frame.captured_at<=20),key=lambda v:v.frame.sequence)
             self._map_orphans.clear()
             if len({v.map_id for v in retained})<=1:
                 for v in retained:s=self._map_vote(s,v)

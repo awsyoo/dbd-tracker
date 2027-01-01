@@ -18,6 +18,8 @@ def visibility(name, context, *, enabled, preview=False):
         return Decision(L.DISABLED, "disabled")
     if context.snapshot.phase not in PHASES[name]:
         return Decision(L.WAITING, "phase:" + context.snapshot.phase.value)
+    if name=="streamers" and context.snapshot.pending not in (P.UNKNOWN,P.LOBBY):
+        return Decision(L.HIDDEN,"lobby_departure_pending")
     if context.game is None:
         return Decision(L.HIDDEN, "no_foreground_game")
     return Decision(L.VISIBLE, "ready")

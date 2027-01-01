@@ -211,7 +211,7 @@ class MapFrames:
     def __init__(self,limit=12):
         import threading
         from collections import deque
-        self.lock=threading.Lock();self.items=[];self.limit=limit;self.seen=deque(maxlen=48)
+        self.lock=threading.Lock();self.items=[];self.limit=limit;self.seen=deque(maxlen=48);self.epoch=None
 
     @staticmethod
     def quality(image):
@@ -235,6 +235,10 @@ class MapFrames:
         stamp=getattr(at,"stamp",None)
         frame_key=(stamp.window_epoch,stamp.frame_id) if stamp is not None else float(at)
         with self.lock:
+            if stamp is not None:
+                if self.epoch is not None and stamp.window_epoch<self.epoch:return
+                if self.epoch!=stamp.window_epoch:
+                    self.items.clear();self.seen.clear();self.epoch=stamp.window_epoch
             self.items=[v for v in self.items if at-v[1]<=20]
             if frame_key in self.seen:return
             self.seen.append(frame_key)
@@ -265,7 +269,7 @@ class MatchScreenMonitor:
         self.map_detector=None
         from dbd_tracker.recognition.detectors.scoreboard import ScoreboardDetector
         self.scoreboard_detector=ScoreboardDetector()
-        self.error="";self.workers=[]
+        self.error="";self.map_error="";self.workers=[]
         self.last_title=None
         self.title_scoreboard=False
         self.last_heading=None
@@ -274,7 +278,9 @@ class MatchScreenMonitor:
     def _reader(self,language,engines):
         from dbd_tracker.map_overlay import Ocr
         from pathlib import Path
-        if language=="ru" and not (Path(self.models)/"cyrillic.onnx").is_file():language="en"
+        if language=="ru" and not (Path(self.models)/"cyrillic.onnx").is_file():
+            from dbd_tracker.nickname_ocr import request_cyrillic_model
+            request_cyrillic_model(self.models);language="en"
         if language not in engines:
             pool=self.title_ocr_pool if engines is self.engines else self.ocr_pool
             engines[language]=Ocr(self.models,language,pool)
@@ -320,14 +326,15 @@ class MatchScreenMonitor:
                             title=image.crop((0,round(h*.015),round(w*.50),round(h*.29)))
                             import hashlib
                             token=(language,hashlib.blake2b(title.tobytes(),digest_size=16).digest())
-                            if token!=self.last_title or at-last_title_check>=(.6 if self.last_heading is None else 2.25):
+                            if token!=self.last_title or (self.last_heading is None and at-last_title_check>=.6):
                                 from contextlib import nullcontext
                                 from dbd_tracker.recognition.scheduler import Priority
                                 try:
                                     read=self._reader(language,self.engines)
                                     with (self.title_ocr_pool.guard(lambda:not self.stop.is_set(),priority=Priority.CRITICAL,key="scoreboard_watch") if self.title_ocr_pool is not None else nullcontext()):
                                         self.last_heading=scoreboard_heading(image,read,wide=pass_number%3!=2,fast=evidence.strong)
-                                except Exception:self.last_heading=None
+                                except Exception:
+                                    self.last_heading=None;self.engines.clear()
                                 self.last_title=token;last_title_check=at
                             self.title_scoreboard=evidence.accepts(self.last_heading)
                         if self.monitor:self.monitor.scan("scoreboard_watch",(time.monotonic()-at)*1000)
@@ -367,7 +374,12 @@ class MatchScreenMonitor:
                 image,at=frame
                 if self.map_snapshot(at):continue
                 started=time.monotonic()
-                language=self.language();read=self._reader(language,engines)
+                language=self.language()
+                from pathlib import Path
+                if language=="ru" and not (Path(self.models)/"cyrillic.onnx").is_file():
+                    from dbd_tracker.nickname_ocr import request_cyrillic_model
+                    request_cyrillic_model(self.models);language="en"
+                read=self._reader(language,engines)
                 from contextlib import nullcontext
                 from dbd_tracker.recognition.scheduler import Priority
                 from dbd_tracker.recognition.validation import fresh
@@ -375,4 +387,12 @@ class MatchScreenMonitor:
                     map_id,verified=self.map_detector.read(read,image,language) if self.map_detector is not None else read_map_banner_evidence(read,image)
                 if self.monitor:self.monitor.scan("map_watch",(time.monotonic()-started)*1000)
                 if map_id and not self.stop.is_set():self.map_callback(map_id,at,verified)
-            except Exception:self.stop.wait(.2)
+                self.map_error=""
+            except Exception as exc:
+                from dbd_tracker.capture_broker import CaptureCancelled
+                if not isinstance(exc,CaptureCancelled):
+                    import logging
+                    error=str(exc)[:160]
+                    if error!=self.map_error:logging.getLogger("dbd_tracker.runtime").warning("Map OCR: %s",error)
+                    self.map_error=error;engines.clear()
+                self.stop.wait(.2)

@@ -110,11 +110,20 @@ class PortraitValidator:
         def normalize(r):
             if not isinstance(r,PortraitReading) or r.state not in STATES or not isfinite(r.strength):
                 return PortraitReading(None,0.)
-            minimum=.90 if r.state in TERMINAL else .80
+            # The portrait classifier deliberately returns .72 for a
+            # chromatic non-symbol portrait. Permit repeated weak healthy
+            # observations; the release threshold remains .90.
+            minimum=.90 if r.state in TERMINAL else .72 if r.state=="free" else .80
             return r if minimum<=r.strength<=1. else PortraitReading(None,0.)
         clean=tuple(normalize(r) for r in readings)
         coherent=sum(r.state is not None for r in clean)>=2
-        if not coherent:clean=(PortraitReading(None,0.),)*4
+        if not coherent:
+            # Layout was independently established. A recent anchored slot
+            # can still be observed when other portraits become unreadable.
+            # Never acquire a new slot or accept weak evidence in isolation.
+            clean=tuple(r if slot.anchored and slot.seen is not None
+                        and frame.captured_at-slot.seen<=MAX_GAP and r.strength>=.90
+                        else PortraitReading(None,0.) for slot,r in zip(self.slots,clean))
         changes=tuple(t for i,(slot,r) in enumerate(zip(self.slots,clean)) if (t:=slot.read(i,r,frame.captured_at)) is not None)
         return PortraitResult(frame,layout,clean,tuple(s.state for s in self.slots),
                               tuple(s.seen for s in self.slots),tuple(s.anchored for s in self.slots),
