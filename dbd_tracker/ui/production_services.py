@@ -30,6 +30,7 @@ class Table:
     rows: tuple
     keys: tuple = ()
     total: int = 0
+    decorations: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -68,11 +69,13 @@ UI_EN={
     "Использований":"Uses","С известным итогом":"Known outcome","Частота":"Usage",
     "Эффективность":"Effectiveness","Группа":"Group","Результат":"Result","Время":"Time",
     "Событие":"Event","Уверенность":"Confidence","Подробности":"Details",
+    "Разница":"Difference","Источник":"Source","Авто":"Auto",
 }
 
 
 class ProductionServices:
     def __init__(self, runtime, *, language=None):
+        self.version=d.VERSION
         self.runtime=runtime
         self.store=runtime.store
         self.jobs=runtime.jobs
@@ -92,8 +95,11 @@ class ProductionServices:
 
     def matches(self,role="",query="",page=0,page_size=100):
         total,rows=self.store.page_matches(role,query,page,page_size)
+        from dbd_tracker.character_artwork import CharacterArtwork
+        portraits=CharacterArtwork(self.runtime.data/"character-portraits",d.CHARACTERS,d.canonical_character)
+        decorations=tuple((i,3,_png(portraits.image(m.role,m.character))) for i,m in enumerate(rows))
         return Table(tuple(self.L(x) for x in ("Матч","Дата","Роль","Персонаж","Карта","Исход","Очки")),
-                     tuple(self._match(m) for m in rows),tuple(m.id for m in rows),total)
+                     tuple(self._match(m) for m in rows),tuple(m.id for m in rows),total,decorations)
 
     def overview(self):
         matches=self.store.list_matches()
@@ -108,11 +114,12 @@ class ProductionServices:
                 "today":sum(is_today(m) for m in matches),"review":self.jobs.stats().get("review",0),
                 "recent":self.matches(page_size=10)}
 
-    def queue(self):
-        jobs=self.jobs.list(200)
-        return Table(tuple(self.L(x) for x in ("Дата","Статус","Карта","Ошибка","Попытки")),
-                     tuple((d.local_datetime(j.captured_at),j.status,map_label(j.map_id or "",self.language),
-                            j.error or "",j.attempts) for j in jobs),tuple(j.id for j in jobs),len(jobs))
+    def queue(self,page=0):
+        jobs=self.jobs.list(100,page*100)
+        total=sum(v for k,v in self.jobs.stats().items() if not k.startswith("pending_"))
+        return Table(tuple(self.L(x) for x in ("Матч","Дата","Источник","Статус","Карта","Ошибка","Попытки")),
+                     tuple((j.match_id or j.match_uuid[:8],d.local_datetime(j.captured_at),"F9" if not j.automatic else self.L("Авто"),j.status,map_label(j.map_id or "",self.language),
+                            j.error or "",j.attempts) for j in jobs),tuple(j.id for j in jobs),total)
 
     def queue_action(self,key,action):
         if action=="retry":
@@ -121,6 +128,10 @@ class ProductionServices:
             self.jobs.discard(key)
         else:
             raise ValueError("Invalid queue action")
+        self.runtime.events.put(("storage_changed",))
+
+    def attach_capture(self,key,match_id):
+        self.jobs.attach(key,int(match_id))
         self.runtime.events.put(("storage_changed",))
 
     def _draft_choices(self):
@@ -139,13 +150,14 @@ class ProductionServices:
                         aliases.update((current,former,d.PERK_RUSSIAN.get(current,current),d.PERK_RUSSIAN.get(former,former)))
                 labels[label]=tuple(a for a in aliases if a)
             perks[role]=labels
-        return {"characters":chars,"perks":perks,"map":dict(map_choices(self.language)),
+        return {"characters":chars,"character_labels":{k:d.character_display_name(k,self.language) for k in d.CHARACTERS},"perks":perks,"map":dict(map_choices(self.language)),
                 "status":{k:self.L(v) for k,v in d.STATUS.items()},
                 "outcome":{k:self.L(v) for k,v in d.OUTCOMES.items()},
                 "unknown":self.L(d.PERK_UNKNOWN),"empty":self.L(d.PERK_EMPTY)}
 
     def _draft(self,kind,key,title,map_id,rows,image=None,expected=None):
         choices=self._draft_choices()
+        rows=[replace(row,perks=tuple(row.perks[:4])+(None,)*max(0,4-len(row.perks))) for row in rows]
         crops=[];candidates=[];warnings=[]
         for row in rows:
             if image is None:
@@ -237,10 +249,12 @@ class ProductionServices:
         if player is None:
             raise ValueError("Player not found")
         rows=tuple((e.match_id,d.local_datetime(e.date),d.character_display_name(e.character,self.language),
-                    self.L(d.RELATIONS.get(e.relation,e.relation)),self.L(d.OUTCOMES.get(e.outcome,e.outcome))) for e in player.encounters)
+                    self.L(d.RELATIONS.get(e.relation,e.relation)),self.L(d.OUTCOMES.get(e.outcome,e.outcome)),
+                    ", ".join(d.perk_display_name(p,self.language) if p else self.L(d.PERK_UNKNOWN if p is None else d.PERK_EMPTY)
+                              for p in d.decode_perks(e.perks_json,e.role))) for e in player.encounters)
         channels=self.store.player_twitch(player.nick)
         return {"title":player.label,"channels":channels,"seats":tuple((e.match_id,e.slot,e.nick,getattr(e,"identity","")) for e in player.encounters),"table":Table(
-            tuple(self.L(x) for x in ("Матч","Дата","Персонаж","Отношение","Исход")),rows,
+            tuple(self.L(x) for x in ("Матч","Дата","Персонаж","Отношение","Исход","Перки")),rows,
             tuple(e.match_id for e in player.encounters),len(rows))}
 
     def set_identity(self,match_id,slot,nickname,label):
@@ -249,16 +263,21 @@ class ProductionServices:
 
     def perks(self,role="survivor",source="self",days=None,query="",builds=False):
         a=build_analysis(self.store.perk_observations(),role=role,source=source,days=days)
-        rows=[]
-        for usage in (a.builds if builds else a.perks):
+        from dbd_tracker.perk_icons import PerkArtwork
+        artwork=PerkArtwork(self.runtime.data/"perk-icons",d.canonical_perk,d.perk_icon_name)
+        rows=[];decorations=[]
+        for usage in {"builds":a.builds,"pairs":a.pairs,"triples":a.triples,True:a.builds}.get(builds,a.perks):
             names=tuple(d.perk_display_name(p,self.language) for p in usage.perks if p)
             if query and not any(d.perk_search_choices((name,),query,role) for name in names):
                 continue
+            first=next((p for p in usage.perks if p),None)
+            if first:decorations.append((len(rows),0,_png(artwork.image(role,first))))
             rows.append((", ".join(names),usage.confirmed,usage.known,
                          _percent(usage.complete_picks,usage.complete_total),
-                         _percent(usage.result_sum,usage.known)))
-        return Table(tuple(self.L(x) for x in ("Перки","Использований","С известным итогом","Частота","Эффективность")),
-                     tuple(rows),(),len(rows))
+                         _percent(usage.result_sum,usage.known),
+                         "" if usage.difference is None else f"{100*usage.difference:+.1f} pp"))
+        return Table(tuple(self.L(x) for x in ("Перки","Использований","С известным итогом","Частота","Эффективность","Разница")),
+                     tuple(rows),(),len(rows),tuple(decorations))
 
     def statistics(self,days=None,role="",group="character"):
         matches=self.store.list_matches(role)
@@ -295,6 +314,15 @@ class ProductionServices:
                    f"{(e.get('confidence') or 0):.2f}",json.dumps(e.get("payload",{}),ensure_ascii=False))
                    for e in events),
             tuple(e["id"] for e in events),len(events))
+
+    def timeline_feedback(self,match_id,event_id,verdict,note):
+        store=TimelineStore(self.store.path)
+        if match_id is None:
+            session=self.runtime.snapshot().get("timeline_session")
+        else:
+            session=store.session_id_for_match(int(match_id))
+        if not session:raise ValueError("Timeline unavailable")
+        store.add_feedback(session,0,verdict,note,event_id=event_id)
 
     def settings(self):
         result=self.runtime.settings()
@@ -353,6 +381,65 @@ class ProductionServices:
         from PIL import Image
         self.runtime.overlay.library.import_image(map_id,source)
         return True
+
+    def full_backup(self,path):
+        from dbd_tracker.storage.backup import backup
+        return backup(self.store.path,path)
+
+    def verify_storage(self):
+        from dbd_tracker.storage.backup import validate_backup
+        validate_backup(self.store.path)
+        return True
+
+    def stage_restore(self,path):
+        from dbd_tracker.storage.backup import stage_restore
+        return stage_restore(path,self.store.path)
+
+    def export_archive(self,path,groups):
+        from dbd_tracker.data_archive import snapshot,write_archive
+        data=snapshot(self.store.path,groups,self.runtime.cfg,self.runtime.data/"overlays")
+        write_archive(path,data)
+        return tuple(data["groups"])
+
+    def import_archive(self,path):
+        from dbd_tracker.data_archive import read_archive,apply_archive
+        data=read_archive(path)
+        # Apply settings and layout on the core owner, before the next tick.
+        def apply():
+            counts,updated=apply_archive(self.store.path,data,self.runtime.cfg,
+                self.runtime.config_path,self.runtime.data/"overlays")
+            self.runtime.cfg.clear()
+            self.runtime.cfg.update(updated)
+            if "layout" in data["groups"]:
+                for controller in (self.runtime.overlay,self.runtime.timers,self.runtime.streamers):
+                    controller.settings=type(controller.settings).load(controller.path)
+                    controller.finish_match()
+            self.runtime.timeline.sync_enabled()
+            self.runtime.recognition_reset.set()
+            self.runtime.exports.request("csv")
+            self.runtime.events.put(("storage_changed",))
+            return counts,updated
+        return self.runtime.scheduler.submit(apply).result()
+
+    def import_references(self,path):
+        refs=d.PerkReferences()
+        added,unmapped=refs.import_pack(path)
+        self.store.add_references(refs)
+        self.runtime.recognition_reset.set()
+        return added,unmapped
+
+    def import_artwork(self,path):
+        from dbd_tracker.perk_icons import PerkArtwork
+        from dbd_tracker.character_artwork import CharacterArtwork
+        from dbd_tracker.artwork_import import import_local
+        return import_local(PerkArtwork(self.runtime.data/"perk-icons",d.canonical_perk,d.perk_icon_name),
+                            CharacterArtwork(self.runtime.data/"character-portraits",d.CHARACTERS,d.canonical_character),path)
+
+    def release_notes(self):
+        from dbd_tracker.changelog import load_release_notes,SeenRelease
+        notes=load_release_notes(d.ROOT,d.VERSION,self.language)
+        SeenRelease(self.runtime.data/"changelog-seen.txt").mark_seen(d.VERSION)
+        return tuple((n.version,n.body) for n in notes)
 
     def check_update(self):
         if d.FROZEN:

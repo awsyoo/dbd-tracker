@@ -44,6 +44,7 @@ Source: "..\dist\DBDTracker\*"; DestDir: "{app}"; Flags: ignoreversion recursesu
 
 [Icons]
 Name: "{autoprograms}\DBD Tracker"; Filename: "{app}\DBDTracker.exe"; WorkingDir: "{app}"
+Name: "{autoprograms}\DBD Tracker (Qt)"; Filename: "{app}\DBDTracker.exe"; Parameters: "--qt-ui"; WorkingDir: "{app}"
 Name: "{autodesktop}\DBD Tracker"; Filename: "{app}\DBDTracker.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]

@@ -26,6 +26,7 @@ class ReviewDialog(QDialog):
         index=self.map.findData(draft.map_id)
         self.map.setCurrentIndex(max(0,index))
         self.map.currentIndexChanged.connect(self._map_changed)
+        if not draft.map_id:self.map.setStyleSheet("border: 1px solid #efa464;")
         heading.addWidget(QLabel(services.L("Карта")))
         heading.addWidget(self.map)
         layout.addLayout(heading)
@@ -43,7 +44,7 @@ class ReviewDialog(QDialog):
             character=QComboBox()
             character.setEditable(True)
             character.addItems(choices["characters"][row.role])
-            character.setEditText(row.character)
+            character.setEditText(choices["character_labels"].get(row.character,row.character))
             nickname=QLineEdit(row.nickname)
             score=QLineEdit("" if row.score is None or row.score<0 else str(row.score))
             status=combo([(v,k) for k,v in choices["status"].items()])
@@ -107,6 +108,7 @@ class ReviewDialog(QDialog):
                     for name,_ in ranked:
                         if picker.findText(name)<0:
                             picker.insertItem(0,name)
+                picker.currentTextChanged.connect(lambda _,w=picker:w.setStyleSheet(""))
                 pickers.append(picker)
                 perkline.addWidget(tile,0,j*2)
                 perkline.addWidget(picker,0,j*2+1)
@@ -135,6 +137,7 @@ class ReviewDialog(QDialog):
 
     def _map_changed(self,*args):
         self.map_changed=True
+        self.map.setStyleSheet("")
 
     def commit(self):
         if self.saving:

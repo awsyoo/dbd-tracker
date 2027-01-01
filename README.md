@@ -36,6 +36,10 @@ Try **Test match** without opening the game. It uses example data and never writ
 
 **Public beta:** recognition is best-effort and may require correction. The installer is unsigned; download only from official Releases. [Installation, upgrades and migration](docs/windows-installer.md).
 
+## New Qt interface
+
+In 0.17.7, open the **DBD Tracker (Qt)** Start menu shortcut. The normal shortcut launches the legacy interface; both use the same local history and only one instance can run at once. From source: `python tracker.py --qt-ui`. [Migration and validation status](docs/ui-0.17.md).
+
 ## Personal statistics
 
 Escape rate, average kills, best streaks, map results, character performance, activity heatmap and play sessions are calculated locally. The app distinguishes unknown outcomes from losses. [User guide](docs/user-guide.md) · [Heatmap](docs/activity-heatmap.md) · [Encounter graph](docs/encounter-graph.md).

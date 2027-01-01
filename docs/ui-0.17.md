@@ -29,9 +29,9 @@ Gate before continuing:
 - Do not claim 0.17 migration complete until feature parity, actual games,
   edit protection, persistence, updates and notification integration are checked.
 
-## Production candidate (unmerged)
+## Production candidate (0.17.7)
 
-Launch the candidate using `python tracker.py --qt-ui` (or installed
+Install the official Windows installer and use the DBD Tracker (Qt) Start menu shortcut. Alternatively, launch the candidate using `python tracker.py --qt-ui` (or installed
 `DBDTracker.exe --qt-ui`). The prior Tk interface is still the default;
 `--legacy-ui` explicitly selects it. Only one instance owns the profile and
 the hotkeys. The new core scheduler is independent of Qt and sends native
@@ -47,3 +47,24 @@ A production candidate is not yet a full parity certification. Validate
 the Windows installer, native physical/DPI alignment, both DBD lobby roles,
 F9 and game-state/recovery behavior, the existing legacy advanced views,
 full real-profile migration and performance before making Qt the default.
+
+## Migration coverage and remaining acceptance checks
+
+The Qt release includes the existing personal statistics, character usage, map
+results, play sessions, killer matchups, heatmap and encounter graph through
+the same domain calculators, plus backup/restore, ZIP transfer, reference and
+artwork import, corrections, recognition queue attachment and timeline feedback.
+The old GUI remains supported as an explicit fallback. The new interface does
+not add gameplay events or new overlay types.
+
+Automated Windows verification exercises a temporary real SQLite profile, all
+nine workspaces, secondary analytical workspaces, review edits and undo, archive
+round-trip, synthetic rendering of the three overlay kinds, filtered paging over
+50,000 matches, 150% and 200% offscreen scaling, and the frozen installer.
+
+For live acceptance, run both lobby roles, a complete match in each role, F9,
+automatic capture, map confirmation, actual hook transitions and Twitch position
+tracking. Check DPI on each monitor, 100/150/200%, foreground loss and recovery,
+and long-running capture. Record recognition failures rather than masking them.
+Do not declare the migration complete or remove the old GUI based on offscreen
+tests alone.

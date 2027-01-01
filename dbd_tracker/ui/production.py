@@ -18,6 +18,8 @@ from .production_services import ProductionServices,Table
 from .review_dialog import ReviewDialog
 from .layout_editor import LayoutEditor
 from .native_overlays import QtOverlayPresenter
+from .advanced_dialog import AnalyticsDialog, ANALYSES
+from .maintenance_dialog import MaintenanceDialog
 
 PAGES=(
     ("overview","Обзор","Overview"),
@@ -203,7 +205,7 @@ class ProductionShell(QMainWindow):
         self.brand=QLabel("DBD Tracker")
         self.brand.setStyleSheet("font-size: 18px;font-weight: 600;background:transparent")
         self.nav_layout.addWidget(self.brand)
-        self.version=muted("Qt 0.17")
+        self.version=muted("Qt "+self.services.version)
         self.nav_layout.addWidget(self.version)
         self.nav={}
         for key,ru,en in PAGES:
@@ -291,10 +293,52 @@ class ProductionShell(QMainWindow):
             self.game_status.setText(self.tr("Ошибка запуска ядра","Core startup failed"))
 
     def command_menu(self):
-        names=[self.tr(ru,en) for _,ru,en in PAGES]
-        choice,ok=QInputDialog.getItem(self,"Ctrl+K",self.tr("Раздел","Page"),names,0,False)
-        if ok:
-            self.navigate(PAGES[names.index(choice)][0])
+        commands=[(self.tr(ru,en),lambda key=key:self.navigate(key)) for key,ru,en in PAGES]
+        commands.extend((self.tr(ru,en),lambda key=key:self.open_analysis(key)) for key,ru,en in ANALYSES)
+        commands.extend(((self.tr("Хранилище","Storage"),self.open_maintenance),
+                         (self.tr("История версий","Release notes"),self.show_release_notes),
+                         (self.t("demo"),lambda:self.open_draft(self.services.demo_draft)),
+                         (self.t("check"),self.check_update)))
+        # A searchable, keyboard-first command menu, not a long static combo.
+        dialog=QDialog(self);dialog.setWindowTitle("Ctrl+K");dialog.resize(500,400)
+        from PySide6.QtWidgets import QListWidget
+        box=QVBoxLayout(dialog);search=QLineEdit();search.setPlaceholderText(self.t("search"));box.addWidget(search)
+        items=QListWidget();box.addWidget(items,1)
+        def fill(query=""):
+            items.clear()
+            for title,callback in commands:
+                if query.casefold() in title.casefold():items.addItem(title)
+            if items.count():items.setCurrentRow(0)
+        def invoke():
+            selected=items.currentItem()
+            if selected:
+                title=selected.text();dialog.accept()
+                next(callback for name,callback in commands if name==title)()
+        search.textChanged.connect(fill);search.returnPressed.connect(invoke)
+        items.itemActivated.connect(lambda _:invoke())
+        def down():
+            items.setFocus();items.setCurrentRow(min(items.count()-1,items.currentRow()+1))
+        shortcut=QShortcut(QKeySequence("Down"),search);shortcut.activated.connect(down)
+        fill();search.setFocus();dialog.exec()
+
+    def open_analysis(self,key,focus=None):
+        dialog=AnalyticsDialog(self,key,focus)
+        dialog.finished.connect(lambda _:dialog.deleteLater())
+        dialog.open()
+        return dialog
+
+    def open_maintenance(self):
+        if getattr(self,"maintenance",None) is None:self.maintenance=MaintenanceDialog(self)
+        self.maintenance.open()
+
+    def show_release_notes(self):
+        def show(notes):
+            dialog=QDialog(self);dialog.setWindowTitle(self.tr("История версий","Release notes"));dialog.resize(860,650)
+            from PySide6.QtWidgets import QTextBrowser
+            layout=QVBoxLayout(dialog);browser=QTextBrowser()
+            browser.setMarkdown("\n\n".join(f"## {version}\n{body}" for version,body in notes))
+            layout.addWidget(browser);dialog.exec()
+        self.run_command(self.services.release_notes,show)
 
     def navigate(self,key):
         if key not in self.nav:
@@ -357,22 +401,26 @@ class ProductionShell(QMainWindow):
         role.currentIndexChanged.connect(change)
         page.button(self.t("edit"),lambda:self.edit_match(page))
         page.button(self.t("delete"),lambda:self.remove_match(page))
-        page.button(self.tr("Хронология","Timeline"),lambda:self.show_match_timeline(page))
-        page.button(self.tr("Исправления","Corrections"),lambda:self.show_corrections(page))
-        page.button(self.tr("Повторить","Retry"),lambda:self.queue_action(page,"retry"))
-        page.button(self.tr("Отменить","Discard"),lambda:self.queue_action(page,"discard"))
+        actions=QPushButton(self.tr("Действия","Actions"))
+        menu=QMenu(actions)
+        menu.addAction(self.tr("Хронология","Timeline"),lambda:self.show_match_timeline(page))
+        menu.addAction(self.tr("Исправления","Corrections"),lambda:self.show_corrections(page))
+        menu.addAction(self.tr("Повторить распознавание","Retry recognition"),lambda:self.queue_action(page,"retry"))
+        menu.addAction(self.tr("Отменить задание","Discard job"),lambda:self.queue_action(page,"discard"))
+        menu.addAction(self.tr("Привязать к матчу","Attach to match"),lambda:self.attach_capture(page))
+        actions.setMenu(menu);page.controls.addWidget(actions)
         previous=page.button(self.t("previous"),lambda:self.go_page(page,-1),True)
         following=page.button(self.t("next"),lambda:self.go_page(page,1),True)
         def loader():
             role_value,query,index=role.currentData(),search.text(),self.match_page
-            return self.services.queue if self.queue_mode else lambda:self.services.matches(role_value,query,index)
+            return (lambda:self.services.queue(index)) if self.queue_mode else lambda:self.services.matches(role_value,query,index)
         page.loader=loader
         def render(data):
             self.match_total=data.total
             page.show_table(data)
-            previous.setEnabled(not self.queue_mode and self.match_page>0)
-            following.setEnabled(not self.queue_mode and (self.match_page+1)*100<data.total)
-            if not self.queue_mode and data.total:
+            previous.setEnabled(self.match_page>0)
+            following.setEnabled((self.match_page+1)*100<data.total)
+            if data.total:
                 page.status.setText(f"{self.match_page*100+1}–{self.match_page*100+len(data.rows)} / {data.total}")
         page.on_result=render
         page.table.doubleClicked.connect(lambda _:self.edit_match(page))
@@ -456,6 +504,13 @@ class ProductionShell(QMainWindow):
             return
         self.run_command(lambda:self.services.queue_action(key,action),lambda _:page.refresh())
 
+    def attach_capture(self,page):
+        key=selected_key(page.table,page.model)
+        if not self.queue_mode or key is None:return
+        mid,ok=QInputDialog.getInt(self,"DBD Tracker",self.tr("Номер существующего матча","Existing match ID"),1,1)
+        if ok and QMessageBox.question(self,"DBD Tracker",self.tr("Привязать снимок к матчу?","Attach capture to match?"))==QMessageBox.StandardButton.Yes:
+            self.run_command(lambda:self.services.attach_capture(key,mid),lambda _:page.refresh())
+
     def page_players(self):
         page=DataPage(self,"players")
         search=page.search()
@@ -473,6 +528,7 @@ class ProductionShell(QMainWindow):
                 return
             self.run_command(lambda:self.services.player_details(key),self.show_player)
         page.button(self.t("details"),details)
+        page.button(self.tr("Граф знакомств","Encounter graph"),lambda:self.open_analysis("graph",selected_key(page.table,page.model)))
         page.table.doubleClicked.connect(lambda _:details())
         return page
 
@@ -518,8 +574,8 @@ class ProductionShell(QMainWindow):
         role=page.filter("role",self.role_choices(False))
         source=page.filter("source",[(self.tr("Мои","Mine"),"self"),(self.tr("Все игроки","All"),"all"),
             (self.tr("Союзники","Allies"),"ally"),(self.tr("Противники","Opponents"),"opponent")])
-        period=page.filter("period",[(self.tr("Всё время","All time"),None),("7",7),("30",30)])
-        mode=page.filter("mode",[(self.tr("Перки","Perks"),False),(self.tr("Билды","Builds"),True)])
+        period=page.filter("period",[(self.tr("Всё время","All time"),None),("7",7),("30",30),("90",90)])
+        mode=page.filter("mode",[(self.tr("Перки","Perks"),"perks"),(self.tr("Билды","Builds"),"builds"),(self.tr("Пары","Pairs"),"pairs"),(self.tr("Тройки","Triples"),"triples")])
         for widget in (role,source,period,mode):
             widget.currentIndexChanged.connect(page.schedule)
         search.textChanged.connect(page.schedule)
@@ -532,7 +588,7 @@ class ProductionShell(QMainWindow):
     def page_statistics(self):
         page=DataPage(self,"statistics")
         role=page.filter("role",self.role_choices())
-        days=page.filter("days",[(self.tr("Всё время","All time"),None),("7",7),("30",30)])
+        days=page.filter("days",[(self.tr("Всё время","All time"),None),("7",7),("30",30),("90",90)])
         group=page.filter("group",[(self.tr("Персонажи","Characters"),"character"),(self.tr("Карты","Maps"),"map"),
                                    (self.tr("Роли","Roles"),"role")])
         for item in (role,days,group):
@@ -541,6 +597,15 @@ class ProductionShell(QMainWindow):
             args=days.currentData(),role.currentData(),group.currentData()
             return lambda:self.services.statistics(*args)
         page.loader=loader
+        advanced=combo([(self.tr("Расширенная статистика","Advanced statistics"),""),
+            *((self.tr(ru,en),key) for key,ru,en in ANALYSES if key!="graph")])
+        page.controls.addWidget(advanced)
+        def open_advanced(_):
+            selected=advanced.currentData()
+            if selected:
+                advanced.blockSignals(True);advanced.setCurrentIndex(0);advanced.blockSignals(False)
+                self.open_analysis(selected)
+        advanced.currentIndexChanged.connect(open_advanced)
         bars=QWidget()
         chart=QVBoxLayout(bars)
         chart.setContentsMargins(0,0,0,0)
@@ -575,6 +640,20 @@ class ProductionShell(QMainWindow):
             claim.clear()
             page.refresh()
         page.button(self.tr("Текущий матч","Live match"),reset)
+        def feedback():
+            selected=selected_key(page.table,page.model)
+            if selected is None:return
+            options=[self.tr("Верно","Correct"),self.tr("Неверно","Incorrect")]
+            choice,ok=QInputDialog.getItem(self,"DBD Tracker",self.tr("Оценка события","Event feedback"),options,0,False)
+            if not ok:return
+            note,ok=QInputDialog.getText(self,"DBD Tracker",self.tr("Комментарий","Comment"))
+            if not ok:return
+            value=claim.text().strip()
+            try:mid=int(value) if value else self.timeline_match
+            except ValueError:return
+            verdict=("correct","incorrect")[options.index(choice)]
+            self.run_command(lambda:self.services.timeline_feedback(mid,selected,verdict,note),lambda _:page.refresh())
+        page.button(self.tr("Оценить событие","Event feedback"),feedback)
         return page
 
     def show_match_timeline(self,page):
@@ -836,12 +915,19 @@ class ProductionShell(QMainWindow):
             form.addRow(self.tr("Захват","Capture"),backend)
             form.addRow("FPS",fps)
             form.addRow(self.tr("Фоновый режим","Background capture"),background)
+            from dbd_tracker.capture_rates import RATES,normalize_rates
+            rates=normalize_rates(values.get("capture_fps"))
+            rate_fields={}
+            for key,spec in RATES.items():
+                rate_fields[key]=self.field(form,self.tr(spec.ru,spec.en),rates[key],"float",minimum=spec.minimum,maximum=spec.maximum)[1]
+            fields["chase_merge_gap"]=self.field(form,self.tr("Объединение погонь, с","Chase merge gap, s"),values.get("chase_merge_gap",5),"float",minimum=0,maximum=30)
             container.addWidget(widget)
             buttons=QHBoxLayout()
             save=QPushButton(self.t("save"))
             save.setProperty("primary",True)
             def apply():
                 changes={k:getter() for k,(_,getter) in fields.items()}
+                changes["capture_fps"]={k:getter() for k,getter in rate_fields.items()}
                 changes["capture"]={**capture,"backend":backend.currentData(),"fps":fps.value(),"background":background.isChecked()}
                 self.prefs.setValue("tray",tray.isChecked())
                 start_at_login,keep,days=startup.isChecked(),backup.value(),retention.value()
@@ -865,6 +951,10 @@ class ProductionShell(QMainWindow):
             bar=QWidget()
             bar.setLayout(buttons)
             container.addWidget(bar)
+            storage=QPushButton(self.tr("Хранилище и перенос данных","Storage and data transfer"))
+            storage.clicked.connect(self.open_maintenance);container.addWidget(storage)
+            changelog=QPushButton(self.tr("История версий","Release notes"))
+            changelog.clicked.connect(self.show_release_notes);container.addWidget(changelog)
             page.status.clear()
         page.on_result=render
         return page

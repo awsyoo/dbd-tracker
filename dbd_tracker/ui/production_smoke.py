@@ -47,6 +47,27 @@ def run_smoke():
                 window.navigate(key)
                 page=window.pages[key]
                 wait(lambda:page.loaded,key)
+            # Exercise each legacy analytical feature inside Qt, not just
+            # module imports. Tables and visual canvases load from the same DB.
+            from dbd_tracker.ui.advanced_dialog import ANALYSES
+            for key,_,_ in ANALYSES:
+                dialog=window.open_analysis(key)
+                wait(lambda:dialog.loaded,"advanced "+key)
+                if key=="heatmap":
+                    assert dialog.heat.rowCount()==7 and dialog.heat.columnCount()==24
+                else:
+                    assert dialog.report.rows, key
+                dialog.accept()
+                app.processEvents()
+            assert services.verify_storage()
+            backup=path/"full-backup.sqlite"
+            services.full_backup(backup)
+            assert backup.is_file()
+            archive=path/"transfer.zip"
+            services.export_archive(archive,{"history","timeline","players","settings","layout"})
+            assert archive.is_file()
+            services.import_archive(archive)
+            assert len(store.list_matches())==before
             window.navigate("matches")
             wait(lambda:window.pages["matches"].model.rowCount()==before,"history")
             draft=services.history_draft(store.list_matches()[0].id)

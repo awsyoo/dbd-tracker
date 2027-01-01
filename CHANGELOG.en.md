@@ -2,6 +2,13 @@
 
 Recent releases and future changes. The complete historical record is available in the [Russian changelog](CHANGELOG.md). New releases require matching version sections in both files.
 
+## 0.17.7
+
+- New PySide6 (Qt Widgets) interface: nine main workspaces, collapsible navigation, unified dark theme, Ctrl+K command search, Russian and English, system tray and Windows startup.
+- Independent core and application services: capture, OCR, storage and all three overlay controllers are independent of the visible page. Twitch follows nickname positions; map and HUD offer separate layout controls.
+- Paged history, recognition queue, original perk crops and candidates, protected corrections and undo, advanced analytics, encounter graph, activity heatmap, sessions, characters, data transfer and backups.
+- Windows installer offers a separate DBD Tracker (Qt) shortcut; the legacy UI remains the default until live-game and full feature-parity checks are complete. Offline tests do not verify physical alignment, live recognition accuracy or 60 FPS.
+
 ## 0.16.6
 
 - A shared manager owns native presentation, visibility, lifecycle, positioning and independent window recovery. F10 suspends presentation without resetting logical countdowns.
