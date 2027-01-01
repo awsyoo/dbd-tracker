@@ -109,6 +109,17 @@ def run_smoke():
                 presenter.drain()
                 app.processEvents()
                 assert mapping.presented_count==1 and not mapping.last_error, (mapping.presented_count,mapping.last_error)
+                # Paint exceptions are reported back to the overlay manager.
+                def failed_paint(_):
+                    raise RuntimeError("intentional render failure")
+                surface=presenter.windows["maps"][1].surface
+                surface.draw=failed_paint
+                surface.repaint()
+                app.processEvents()
+                assert mapping.last_error
+                mapping.show(image,rect,cfg)
+                presenter.drain();app.processEvents()
+                assert not mapping.last_error
                 timer=portal.window("timers")
                 timer.show([(80,120,50)],[(TimerFace(20,1),TimerFace(6,1),None)],100,90,rect)
                 presenter.drain()

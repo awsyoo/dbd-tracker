@@ -135,7 +135,7 @@ class AnalyticsDialog(QDialog):
         self.table.selectionModel().selectionChanged.connect(self.selection)
         self.detail_view.doubleClicked.connect(self.open_match)
         if kind=="graph":self.table.doubleClicked.connect(lambda _:self.set_focus(selected_key(self.table,self.model)))
-        self.request=LatestRequest(self);self.request.ready.connect(self.apply);self.request.failed.connect(self.note.setText)
+        self.request=LatestRequest(self,cancel_reads=True);self.request.ready.connect(self.apply);self.request.failed.connect(self.note.setText)
         self.debounce=QTimer(self);self.debounce.setSingleShot(True);self.debounce.setInterval(180)
         self.debounce.timeout.connect(self.refresh)
         self.refresh()

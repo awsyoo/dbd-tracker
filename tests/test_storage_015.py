@@ -10,7 +10,7 @@ import threading
 import unittest
 from uuid import uuid4
 
-from dbd_tracker.storage.database import read, write, integrity
+from dbd_tracker.storage.database import read, write, integrity, cancellable_reads
 from dbd_tracker.storage.migrations import migrate
 from dbd_tracker.storage.recognition_queue import RecognitionQueue
 from dbd_tracker.storage.export_queue import ExportQueue
@@ -22,6 +22,22 @@ class DurableStorageTests(unittest.TestCase):
         self.temp=tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.path=Path(self.temp.name)/"db.sqlite"
+
+    def test_cancelled_read_does_not_cancel_writes_or_later_reads(self):
+        migrate(self.path)
+        event=threading.Event()
+        with cancellable_reads(event):
+            with read(self.path) as db:
+                event.set()
+                with self.assertRaisesRegex(sqlite3.OperationalError, "interrupted"):
+                    db.execute("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<1000000) SELECT sum(i) FROM n").fetchone()
+            with self.assertRaises(InterruptedError):
+                with read(self.path):
+                    self.fail("Cancelled connection opened")
+            with write(self.path) as db:
+                self.assertEqual(db.execute("SELECT 1").fetchone(),(1,))
+        with read(self.path) as db:
+            self.assertEqual(db.execute("SELECT 1").fetchone(),(1,))
 
     def test_migration_preserves_rows_and_foreign_keys(self):
         with closing(sqlite3.connect(self.path)) as db,db:

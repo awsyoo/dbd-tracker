@@ -25,7 +25,7 @@ def _color(value, opacity=1.):
 
 
 class Surface(QWidget):
-    def __init__(self):
+    def __init__(self,on_error=lambda:None):
         flags = (Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint |
                  Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.WindowTransparentForInput |
                  Qt.WindowType.WindowDoesNotAcceptFocus)
@@ -34,10 +34,13 @@ class Surface(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.draw = None
+        self.on_error=on_error
+        self.error=False
         self.position = None
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 
     def place(self, x, y, w, h):
+        self.error=False
         pos = tuple(map(int, (x, y, w, h)))
         if min(pos[2:]) <= 0:
             self.hide()
@@ -74,23 +77,27 @@ class Surface(QWidget):
 
     def paintEvent(self, event):
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        # Clear the previous frame, including now-empty pixels.
-        p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
-        p.fillRect(self.rect(), Qt.GlobalColor.transparent)
-        p.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
-        if self.position and self.draw:
-            # Qt's paint coordinates are logical pixels, while capture and
-            # overlay coordinates are physical. Match the actual backing size.
-            p.scale(self.width()/max(1,self.position[2]), self.height()/max(1,self.position[3]))
-            self.draw(p)
-        p.end()
+        try:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
+            p.fillRect(self.rect(), Qt.GlobalColor.transparent)
+            p.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
+            if self.position and self.draw:
+                p.scale(self.width()/max(1,self.position[2]), self.height()/max(1,self.position[3]))
+                self.draw(p)
+        except Exception:
+            self.error=True
+            self.on_error()
+            # Remove the failed draw, not the logical timer or game state.
+            self.draw=None
+        finally:
+            p.end()
 
 
 class MapWindow:
-    def __init__(self):
-        self.surface = Surface()
+    def __init__(self,on_error=lambda:None):
+        self.surface = Surface(on_error)
         self.image = None
         self.key = None
 
@@ -170,8 +177,8 @@ class Canvas:
 
 
 class TimerWindow:
-    def __init__(self):
-        self.surface = Surface()
+    def __init__(self,on_error=lambda:None):
+        self.surface = Surface(on_error)
 
     def show(self, centres, values, scale, opacity, rect=None):
         bounds = []
@@ -212,7 +219,8 @@ class TimerWindow:
 
 
 class TwitchWindow:
-    def __init__(self):
+    def __init__(self,on_error=lambda:None):
+        self.on_error=on_error
         self.badges = {}
         self.last_error = False
 
@@ -244,7 +252,7 @@ class TwitchWindow:
             x=max(left,min(x,right-w))
             y=max(top,min(y-h//2,bottom-h))
             if nick not in self.badges:
-                self.badges[nick]=Surface()
+                self.badges[nick]=Surface(self.on_error)
             surface=self.badges[nick]
             def paint(p,text=text,color=color,font=font,w=w,h=h):
                 p.fillRect(QRectF(0,0,w,h),QColor(color))
@@ -298,10 +306,10 @@ class QtOverlayPresenter:
                     existing=None
                 if action=="show":
                     if not existing:
-                        existing=(epoch,self.factories[name]())
+                        existing=(epoch,self.factories[name](lambda n=name,e=epoch:self.portal.ack(n,e,0,True)))
                         self.windows[name]=existing
                     count=existing[1].show(*args)
-                    self.portal.ack(name,epoch,count,getattr(existing[1],"last_error",False))
+                    self.portal.ack(name,epoch,count,getattr(existing[1],"last_error",False) or getattr(getattr(existing[1],"surface",None),"error",False))
                 elif existing:
                     if action=="destroy":
                         existing[1].destroy()

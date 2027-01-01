@@ -2,6 +2,8 @@
 from PySide6.QtCore import (QAbstractTableModel, QModelIndex, QObject, QRunnable,
                             QThreadPool, Qt, Signal, Slot)
 from PySide6.QtGui import QColor
+from threading import Event
+from contextlib import nullcontext
 from .theme.tokens import KILLER, SURVIVOR
 
 LABELS = {
@@ -60,15 +62,18 @@ class _Signals(QObject):
     finished = Signal(int, object, object)
 
 class _Work(QRunnable):
-    def __init__(self, generation, function):
+    def __init__(self, generation, function, cancel_reads=False):
         super().__init__()
         self.generation = generation
         self.function = function
         self.signals = _Signals()
+        self.cancel = Event() if cancel_reads else None
 
     def run(self):
         try:
-            result = self.function()
+            from dbd_tracker.storage.database import cancellable_reads
+            with cancellable_reads(self.cancel) if self.cancel is not None else nullcontext():
+                result = self.function()
         except Exception as exc:
             self.signals.finished.emit(self.generation, None, str(exc))
         else:
@@ -79,8 +84,9 @@ class LatestRequest(QObject):
     ready = Signal(object)
     failed = Signal(str)
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, cancel_reads=False):
         super().__init__(parent)
+        self._cancel_reads=cancel_reads
         self._pool = QThreadPool(self)
         self._pool.setMaxThreadCount(1)
         self._generation = 0
@@ -91,7 +97,7 @@ class LatestRequest(QObject):
     def submit(self, function):
         if self._closed:
             return
-        self._generation += 1
+        self.invalidate()
         self._pending = (self._generation, function)
         self._start()
 
@@ -100,7 +106,7 @@ class LatestRequest(QObject):
             return
         generation, function = self._pending
         self._pending = None
-        self._running = _Work(generation, function)
+        self._running = _Work(generation, function,self._cancel_reads)
         self._running.signals.finished.connect(self._finished, Qt.ConnectionType.QueuedConnection)
         self._pool.start(self._running)
 
@@ -117,6 +123,8 @@ class LatestRequest(QObject):
     def invalidate(self):
         self._generation += 1
         self._pending = None
+        if self._running is not None and self._running.cancel is not None:
+            self._running.cancel.set()
 
     def close(self):
         self._closed = True

@@ -60,7 +60,7 @@ class DataPage(QWidget):
         self.status=muted("")
         self.footer.addWidget(self.status,1)
         self.layout.addLayout(self.footer)
-        self.request=LatestRequest(self)
+        self.request=LatestRequest(self,cancel_reads=True)
         self.request.ready.connect(self.apply)
         self.request.failed.connect(self.error)
         self.debounce=QTimer(self)
@@ -663,18 +663,39 @@ class ProductionShell(QMainWindow):
         if self.timeline_match is not None:
             self.navigate("timeline")
 
+    def runtime_label(self,value):
+        labels={
+            "starting":("Запуск","Starting"),"ready":("Готово","Ready"),"active":("Активен","Active"),
+            "running":("Работает","Running"),"stopped":("Остановлен","Stopped"),"unknown":("Не определено","Unknown"),
+            "menu":("Меню","Menu"),"lobby_survivor":("Лобби выживших","Survivor lobby"),
+            "lobby_killer":("Лобби убийцы","Killer lobby"),"survivor_lobby":("Лобби выживших","Survivor lobby"),
+            "killer_lobby":("Лобби убийцы","Killer lobby"),"match":("Матч","Match"),"gameplay":("Матч","In match"),
+            "scoreboard":("Итоги матча","Scoreboard"),"disabled":("Отключено","Disabled"),
+            "waiting":("Ожидание","Waiting"),"visible":("Отображается","Visible"),"error":("Ошибка","Error"),
+            "map_not_confirmed":("Карта ещё не распознана","Map not confirmed"),
+            "map_image_missing":("Схема отсутствует. Импортируйте её в разделе оверлеев.","Map image missing. Import it in Overlays."),
+            "not_foreground":("Игра не на переднем плане","Game not in foreground"),
+            "game_not_foreground":("Игра не на переднем плане","Game not in foreground"),
+            "render_error":("Ошибка отрисовки. Проверьте раздел оверлеев.","Render error. Check Overlays."),
+            "pending":("Ожидает","Pending"),"processing":("Распознавание","Recognizing"),
+            "review":("На проверке","Needs review"),"saved":("Сохранено","Saved"),
+            "discarded":("Отменено","Discarded"),
+        }
+        pair=labels.get(str(value))
+        return self.tr(*pair) if pair else str(value)
+
     def page_diagnostics(self):
         page=DataPage(self,"diagnostics")
         def fetch():
             snapshot=self.runtime.snapshot()
-            rows=[(self.tr("Захват","Capture"),snapshot.get("capture","starting"),""),
-                  (self.tr("Состояние игры","Game state"),snapshot.get("phase","unknown"),""),
+            rows=[(self.tr("Захват","Capture"),self.runtime_label(snapshot.get("capture","starting")),""),
+                  (self.tr("Состояние игры","Game state"),self.runtime_label(snapshot.get("phase","unknown")),""),
                   (self.tr("Хронология","Timeline"),snapshot.get("timeline_status","unknown"),""),
                   (self.tr("Последняя ошибка","Last error"),snapshot.get("error",""),""),
                   (self.tr("Каталог","Catalog"),snapshot.get("catalog","idle"),""),
                   (self.tr("База данных","Database"),"OK",str(self.runtime.store.path))]
             for key,val in snapshot.get("overlays",{}).items():
-                rows.append((key,val.get("state",""),val.get("reason","") or val.get("error","")))
+                rows.append((key,self.runtime_label(val.get("state","")),self.runtime_label(val.get("reason","") or val.get("error",""))))
             for key,val in snapshot.get("capture_metrics",{}).items():
                 rows.append(("Capture · "+key,str(val),""))
             for key,val in snapshot.get("recognition",{}).items():
@@ -965,6 +986,7 @@ class ProductionShell(QMainWindow):
         self.services.set_language(self.language)
         self.message.setText(self.t("save"))
         if previous!=self.language:
+            self.twitch_model=None
             for page in self.pages.values():
                 page.close_request()
                 self.stack.removeWidget(page)
@@ -1005,7 +1027,7 @@ class ProductionShell(QMainWindow):
 
     def poll(self):
         snapshot=self.runtime.snapshot()
-        self.game_status.setText(snapshot.get("capture","starting")+" · "+snapshot.get("phase","unknown"))
+        self.game_status.setText(self.runtime_label(snapshot.get("capture","starting"))+" · "+self.runtime_label(snapshot.get("phase","unknown")))
         self.notify_btn.setText("! "+str(snapshot.get("notifications",0)))
         self.notify_btn.setToolTip(self.tr("Уведомления","Notifications"))
         if snapshot.get("error"):

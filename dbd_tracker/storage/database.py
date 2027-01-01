@@ -7,6 +7,24 @@ from .write_queue import WriteQueue
 
 _locks = {}
 _guard = threading.Lock()
+_read_context = threading.local()
+
+
+@contextmanager
+def cancellable_reads(event):
+    """Only read transactions use this thread-local UI cancellation token."""
+    previous=getattr(_read_context,"event",None)
+    _read_context.event=event
+    try:
+        yield
+    finally:
+        _read_context.event=previous
+
+
+def check_read_cancelled():
+    event=getattr(_read_context,"event",None)
+    if event is not None and event.is_set():
+        raise InterruptedError("Read cancelled")
 
 
 def lock_for(path):
@@ -26,7 +44,11 @@ def connect(path):
 
 @contextmanager
 def read(path):
+    check_read_cancelled()
     with closing(connect(path)) as db:
+        event=getattr(_read_context,"event",None)
+        if event is not None:
+            db.set_progress_handler(lambda:int(event.is_set()),1000)
         db.execute("BEGIN")
         yield db
 
