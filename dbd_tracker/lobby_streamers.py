@@ -238,6 +238,17 @@ def label_blank(image,box):
     return int(strokes.sum())<max(3,round(strokes.size*.003))
 
 
+def slot_vacant(image,observation):
+    """Positive absence across the movement envelope of both text lines."""
+    if image is None or not observation.box:return False
+    boxes=[observation.box]
+    if observation.header_box:boxes.append(observation.header_box)
+    l=min(b[0] for b in boxes);t=min(b[1] for b in boxes)
+    r=max(b[2] for b in boxes);b=max(b[3] for b in boxes)
+    # A missed match or blank at the *old pixel coordinates* is not absence.
+    return label_blank(image,(max(0,l-.02),max(0,t-.03),min(1,r+.02),min(1,b+.03)))
+
+
 CONTROL_BOXES=((.75,.90,.89,.95),(.045,.928,.115,.965))
 
 def lobby_visual_evidence(previous,current,rows,tracked=None):
@@ -247,7 +258,7 @@ def lobby_visual_evidence(previous,current,rows,tracked=None):
     labels=len(tracked) if tracked is not None else len(track_rows(previous,current,rows))
     if not labels:labels=sum(label_unchanged(previous,current,box) for box in boxes)
     ready,back=(label_unchanged(previous,current,box) for box in CONTROL_BOXES)
-    if labels and ready:return "lobby"
+    if labels and (ready or back):return "lobby"
     if labels or ready:return "unknown"
     # Back also stays on the main menu, so it cannot independently prove a
     # lobby. With one label, require both controls gone or positive blanks.
@@ -255,13 +266,13 @@ def lobby_visual_evidence(previous,current,rows,tracked=None):
         return "departed"
     return "unknown"
 
-def track_slot(previous,current,observation,*,strict=False):
+def track_slot(previous,current,observation,*,strict=False,nickname_only=False):
     """Relocate two matching text lines; never infer identity from body motion.
 
-    Search is bounded around the last OCR location, with a shared displacement
-    for header and nickname. Both matching glyph patterns are mandatory.
+    Normally both text lines must move together. Strict nickname-only
+    matching provides independent identity evidence if the character changes.
     """
-    if previous.size!=current.size or not observation.box or not observation.header_box:
+    if previous.size!=current.size or not observation.box or (not nickname_only and not observation.header_box):
         return None
     if observation.state in ("unreadable","ambiguous_ocr"):return None
     import cv2
@@ -286,9 +297,9 @@ def track_slot(previous,current,observation,*,strict=False):
         # small gray usernames. Smooth the strokes before integer alignment.
         smooth=lambda a:cv2.GaussianBlur(a,(0,0),.85)
         return cv2.matchTemplate(smooth(search),smooth(template),cv2.TM_CCORR_NORMED),template,search
-    nick=scores(observation.box);header=scores(observation.header_box)
-    if nick is None or header is None:return None
-    combined=np.minimum(nick[0],header[0])
+    nick=scores(observation.box);header=scores(observation.header_box) if not nickname_only else None
+    if nick is None or (not nickname_only and header is None):return None
+    combined=nick[0] if nickname_only else np.minimum(nick[0],header[0])
     _,score,_,(x,y)=cv2.minMaxLoc(combined)
     if score<.88:return None
     # Similar-looking text elsewhere is not proof. Reject a competing peak.
@@ -312,7 +323,7 @@ def track_slot(previous,current,observation,*,strict=False):
             if np.linalg.norm(a)>60 and similarity(a,b)<.78:return None
     u=(x-dx)/w;v=(y-dy)/h
     def moved(box):return (box[0]+u,box[1]+v,box[2]+u,box[3]+v)
-    return replace(observation,box=moved(observation.box),header_box=moved(observation.header_box))
+    return replace(observation,box=moved(observation.box),header_box=moved(observation.header_box) if observation.header_box else ())
 
 
 def track_rows(previous,current,rows,*,strict=False):
@@ -656,54 +667,117 @@ class LobbyOCR:
 
 
 
+def nickname_distance(a,b):
+    """Levenshtein distance, case-insensitive; never a Twitch search variant."""
+    a,b=a.casefold(),b.casefold()
+    row=list(range(len(b)+1))
+    for i,x in enumerate(a,1):
+        nxt=[i]
+        for j,y in enumerate(b,1):
+            nxt.append(min(nxt[-1]+1,row[j]+1,row[j-1]+(x!=y)))
+        row=nxt
+    return row[-1]
+
+
 class LobbyRoster:
-    """Hold label positions through OCR misses, not through confirmed replacement."""
-    def __init__(self):self.rows={};self.misses={};self.missing_since={};self.replacements={}
-    def clear(self):self.rows.clear();self.misses.clear();self.missing_since.clear();self.replacements.clear()
+    """Roster survives partial observations; only confirmed absence/replacement removes a visit."""
+    def __init__(self):self.rows={};self.misses={};self.missing_since={};self.replacements={};self.promoted=set()
+    def clear(self):self.rows.clear();self.misses.clear();self.missing_since.clear();self.replacements.clear();self.promoted.clear()
+    def remove(self,names):
+        for n in names:
+            self.rows.pop(n,None);self.misses.pop(n,None);self.missing_since.pop(n,None);self.replacements.pop(n,None)
     @staticmethod
     def close(a,b):
         return abs((a.box[0]+a.box[2]-b.box[0]-b.box[2])/2)<.035 and abs(a.box[1]-b.box[1])<.045
-    def update(self,audit,players,now=None,vacant=()):
+    def normalize(self,rows):
+        # Case-only OCR variations represent the same Twitch login. Do not
+        # use character/skin names to determine membership.
+        existing={n.casefold():n for n in self.rows}
+        return [replace(o,nickname=existing.get(o.nickname.casefold(),o.nickname)) for o in rows]
+    def update(self,audit,players,now=None,vacant=(),*,locked=(),tolerance=1,matched=(),changed=(),vote=True):
         now=time.monotonic() if now is None else now
-        current={o.nickname:o for o in audit if o.box}
+        self.promoted=set()
+        current={o.nickname:o for o in self.normalize(audit) if o.box}
         for name,old in list(self.rows.items()):
-            if name in current:self.misses[name]=0;self.missing_since.pop(name,None);self.replacements.pop(name,None);continue
+            if name in current:
+                self.misses[name]=0;self.missing_since.pop(name,None)
+                if vote:self.replacements.pop(name,None)
+                continue
             replacements=[o for o in current.values() if self.close(old,o)]
             if old.state=="unreadable" and any(o.state!="unreadable" for o in replacements):
-                self.rows.pop(name);self.misses.pop(name,None);self.missing_since.pop(name,None);self.replacements.pop(name,None)
-                continue
-            # OCR changing one or two glyphs in the same label is more likely
-            # a missed read; require repeated alternatives before replacement.
-            if name in vacant:
+                self.remove((name,));continue
+            if name in vacant and vote:
                 self.misses[name]=self.misses.get(name,0)+1
                 first=self.missing_since.setdefault(name,now)
             else:
-                self.misses[name]=0;self.missing_since.pop(name,None);first=now
-            different=next((o for o in replacements if o.state!="unreadable" and o.confidence>=.88 and (o.character!=old.character or SequenceMatcher(None,key(name),key(o.nickname)).ratio()<.65)),None)
-            old_replacement=self.replacements.get(name)
-            if different:
-                hits=1+old_replacement[1] if old_replacement and old_replacement[0]==different.nickname else 1
-                self.replacements[name]=(different.nickname,hits)
-            else:hits=0;self.replacements.pop(name,None)
-            if hits>=2 or (self.misses[name]>=3 and now-first>=5):
-                self.rows.pop(name);self.misses.pop(name,None);self.missing_since.pop(name,None);self.replacements.pop(name,None)
+                if vote:self.misses[name]=0;self.missing_since.pop(name,None)
+                first=self.missing_since.get(name,now)
+            different=next((o for o in replacements if o.state not in ("unreadable","ambiguous_ocr") and o.confidence>=.88),None)
+            hits=0;needed=2
+            if different and name not in matched:
+                # A small edit is plausible OCR noise, particularly when the
+                # old text still matches visually. Never fuzzy-match a login
+                # for a network request; only delay a possible replacement.
+                limit=min(tolerance,max(0,(min(len(name),len(different.nickname))-1)//3))
+                near=nickname_distance(name,different.nickname)<=limit
+                if name in locked and near:
+                    # Positive matching pixels always win; if visual proof is
+                    # unavailable, require an additional high-confidence OCR.
+                    needed=3 if name in changed else 4
+                    if name not in changed and different.confidence<.95:different=None
+                if different and vote:
+                    prior=self.replacements.get(name)
+                    hits=1+prior[1] if prior and prior[0].casefold()==different.nickname.casefold() else 1
+                    self.replacements[name]=(different.nickname,hits)
+                elif vote:self.replacements.pop(name,None)
+            elif vote:self.replacements.pop(name,None)
+            if hits>=needed or (vote and self.misses.get(name,0)>=3 and now-first>=5):
+                if hits>=needed and different and different.state=="candidate":self.promoted.add(different.nickname)
+                self.remove((name,))
             elif replacements:
-                for o in replacements:
-                    current.pop(o.nickname,None)
+                for o in replacements:current.pop(o.nickname,None)
         for name,o in current.items():
             if name in self.rows or len(self.rows)<4:self.rows[name]=o
         return list(self.rows.values())
 
 
 class Presence:
-    """High-confidence labels are eligible immediately; ambiguous ones require two reads."""
+    """Distinct OCR frames confirm names; visual tracking never grants identity."""
     def __init__(self):
         self.previous={}
         self.visible={}
-
-    def update(self, lobby, players, confirmed=()):
+        self.votes={}
+        self.last_frame=None
+    def drop(self,names):
+        for n in names:
+            self.visible.pop(n,None);self.votes.pop(n,None);self.previous.pop(n,None)
+    def observe(self,roster,observations,frame=None,proven=()):
+        current={o.nickname:Player(o.character,o.nickname,o.box) for o in roster if o.state=="candidate"}
+        self.drop((set(self.visible)|set(self.votes))-set(current))
+        self.visible={n:current[n] for n in self.visible if n in current}
+        if frame is None or (self.last_frame is not None and frame<=self.last_frame):return self.visible
+        self.last_frame=frame
+        rows={o.nickname:o for o in roster if o.state=="candidate"}
+        observed_names={o.nickname for o in observations if o.state=="candidate"}
+        for n in tuple(self.votes):
+            if n not in self.visible and n not in observed_names and n in rows and any(
+                    o.state=="candidate" and LobbyRoster.close(rows[n],o) for o in observations):
+                self.votes.pop(n,None)
+        seen=set()
+        for o in observations:
+            n=o.nickname
+            if n in seen:continue
+            seen.add(n)
+            if o.state!="candidate" or o.confidence<.80 or n not in current or n in self.visible:continue
+            previous=self.votes.get(n)
+            hits=previous[1]+1 if previous and 0<frame-previous[0]<=12 else 1
+            self.votes[n]=(frame,hits)
+            if hits>=2 or n in proven:self.visible[n]=current[n]
+        return self.visible
+    def update(self,lobby,players,confirmed=()):
+        # Compatibility helper for direct callers: consecutive exact names.
         current={p.nickname:p for p in players} if lobby else {}
-        self.visible={n:p for n,p in current.items() if n in confirmed or (n in self.previous and self.previous[n].character==p.character)}
+        self.visible={n:p for n,p in current.items() if n in self.previous}
         self.previous=current
         return self.visible
 
@@ -719,6 +793,7 @@ class Settings:
     badge_y: float=0.0
     badge_scale: int=100
     background_capture: bool=False
+    nickname_tolerance: int=1
 
     @classmethod
     def load(cls,path):
@@ -735,7 +810,7 @@ class Settings:
                 v=raw.get(key)
                 return v if type(v) in (int,float) and low<=v<=high else default
             return cls(enabled,client,raw.get("show_offline") is not False,
-                       raw.get("language") if raw.get("language") in ("en","ru") else "en",provider,bounded("badge_x",-.15,.15,0.),bounded("badge_y",-.15,.15,0.),int(bounded("badge_scale",70,150,100)),raw.get("background_capture") is True)
+                       raw.get("language") if raw.get("language") in ("en","ru") else "en",provider,bounded("badge_x",-.15,.15,0.),bounded("badge_y",-.15,.15,0.),int(bounded("badge_scale",70,150,100)),raw.get("background_capture") is True,raw["nickname_tolerance"] if type(raw.get("nickname_tolerance")) is int and 0<=raw["nickname_tolerance"]<=3 else 1)
         except (OSError,ValueError,TypeError,KeyError,AttributeError):
             return cls()
 
@@ -771,6 +846,7 @@ class StreamerController:
         self.ocr=None
         self.ocr_language=None
         self.scan_worker=None
+        self.visual_anchors={};self.position_at={};self.visual_vacancies={};self.retired_at={}
         self.visual_worker=None;self.last_visual=-1e9;self.visual_reference=None;self.visual_misses=0;self.visual_last_at=-1e9;self.latest_visual=None;self.last_full_ocr=-1e9
         self.network_worker=None
         self.network_workers={}
@@ -822,6 +898,7 @@ class StreamerController:
     def clear(self,reason="paused",preserve=False):
         self.journal.freeze(reason)
         self.positions={}
+        self.visual_anchors.clear();self.position_at.clear();self.visual_vacancies.clear();self.retired_at.clear()
         self.generation+=1
         self.presence=Presence()
         if preserve:self.members.interrupt()
@@ -984,9 +1061,19 @@ class StreamerController:
             if not valid():return
             self.latest_visual=(generation,game,at,image)
             ref_at,ref_image,rows=reference
-            tracked=track_rows(ref_image,image,rows)
+            anchors=dict(self.visual_anchors) or {o.nickname:(ref_at,ref_image,o) for o in rows}
+            tracked=[];vacant=set();verified=set()
+            for name,(_,previous,o) in anchors.items():
+                moved=track_slot(previous,image,o,strict=True)
+                if moved is None and o.state=="candidate":moved=track_slot(previous,image,o,strict=True,nickname_only=True)
+                if moved is not None:
+                    tracked.append(moved);verified.add(name)
+                else:
+                    moved=track_slot(previous,image,o)
+                    if moved is not None:tracked.append(moved)
+                    elif slot_vacant(image,o):vacant.add(name)
             evidence=lobby_visual_evidence(ref_image,image,rows,tracked)
-            if valid():self.messages.put(("visual",generation,at,ref_at,evidence,tracked))
+            if valid():self.messages.put(("visual",generation,at,ref_at,evidence,tracked,vacant,image,verified))
         except (CaptureCancelled,OSError,RuntimeError):return
 
     @measured_scan("streamers","capture_broker")
@@ -1017,20 +1104,20 @@ class StreamerController:
             reference=self.visual_reference
             reuse=(reference and self.lobby and time.monotonic()-self.last_full_ocr<3
                     and len(reference[2])==4 and all(o.state not in {"unreadable","ambiguous_ocr"} for o in reference[2])
-                    and all(o.state!="candidate" or o.confidence>=.95 or o.nickname in self.members.visits for o in reference[2]))
+                    and all(o.state!="candidate" or o.nickname in self.members.visits for o in reference[2]))
             moved=track_rows(reference[1],image,reference[2],strict=True) if reuse else []
             if reuse and (len(moved)==4 and all(label_unchanged(reference[1],image,b) for b in CONTROL_BOXES)
                     or all(not o.header_box for o in reference[2]) and lobby_labels_unchanged(reference[1],image,reference[2])):
                 audit=moved if len(moved)==4 else list(reference[2])
                 players=[Player(o.character,o.nickname,o.box) for o in audit if o.state=="candidate"]
-                if active():self.messages.put(("scan",generation,True,players,audit,"lobby",captured_at,captured_at,set(),image,self.journal.role))
+                if active():self.messages.put(("scan",generation,True,players,audit,"lobby",captured_at,captured_at,set(),image,self.journal.role,False))
                 return
             self.ocr.slot_reference=(reference[1],reference[2]) if reuse else None
             audit=[]
             self.ocr.confirmed_lobby=self.phase()=="lobby" or self.lobby
             self.ocr.known_survivor=self.lobby and (self.journal.role=="survivor" or any(o.state=="self" for o in self.roster.rows.values()))
             self.ocr.known_self_name=next((o.nickname for o in self.roster.rows.values() if o.state=="self"),"")
-            self.ocr.known_peer_names={o.nickname for o in self.roster.rows.values() if o.state=="candidate"}
+            self.ocr.known_peer_names=set(self.members.visits)
             def fresh_frame():
                 latest=self.latest_visual
                 if latest and latest[0]==generation and latest[1]==game and 0<=time.monotonic()-latest[2]<.4:
@@ -1042,6 +1129,7 @@ class StreamerController:
                 verified=[]
                 for o in rows:
                     moved=track_slot(image,fresh,o,strict=True)
+                    if moved is None and o.state=="candidate":moved=track_slot(image,fresh,o,strict=True,nickname_only=True)
                     if moved is not None:verified.append(moved)
                     elif not o.header_box and slot_text_unchanged(image,fresh,o):verified.append(o)
                 if (verified and any(label_unchanged(image,fresh,box) for box in CONTROL_BOXES)
@@ -1051,11 +1139,11 @@ class StreamerController:
             def preview(rows):
                 if not rows or not active():return
                 if time.monotonic()-captured_at<1.5:
-                    self.messages.put(("preview",generation,captured_at,rows,image,getattr(self.ocr,"lobby_role","")))
+                    self.messages.put(("preview",generation,captured_at,rows,image,getattr(self.ocr,"lobby_role",""),captured_at))
                 else:
                     fresh,at=fresh_frame()
                     verified=verified_rows(rows,fresh)
-                    if verified and active():self.messages.put(("preview",generation,at,verified,fresh,getattr(self.ocr,"lobby_role","")))
+                    if verified and active():self.messages.put(("preview",generation,at,verified,fresh,getattr(self.ocr,"lobby_role",""),captured_at))
             self.ocr.preview=preview
             self.ocr.on_controls=lambda:self.messages.put(("lobby_controls",generation,captured_at)) if active() else None
             with (self.ocr_pool.guard(lambda:active() and frame_is_fresh(captured_at,20),priority=Priority.NORMAL,key="lobby") if self.ocr_pool is not None else nullcontext()):
@@ -1075,8 +1163,16 @@ class StreamerController:
                     # This is an expired observation, not a new roster.
                     if active():self.messages.put(("stale",generation,original_at))
                     return
-            missing={n for n,old in tuple(self.roster.rows.items()) if n not in {o.nickname for o in audit} and label_blank(vacancy_image,old.box)}
-            if active():self.messages.put(("scan",generation,lobby,players,audit,self.ocr.gate_reason,captured_at,original_at,missing,vacancy_image,getattr(self.ocr,"lobby_role","")))
+            names={o.nickname.casefold() for o in audit}
+            missing={n for n,old in tuple(self.roster.rows.items()) if n.casefold() not in names and slot_vacant(vacancy_image,old)}
+            matched=set();changed=set()
+            # Distinguish a transcription error from a real new nickname in
+            # the same slot, independently of the character's outfit.
+            for n,(at,previous,old) in tuple(self.visual_anchors.items()):
+                if n.casefold() in names or at>captured_at or not any(self.roster.close(old,o) for o in audit):continue
+                if track_slot(previous,vacancy_image,old,strict=True,nickname_only=True) is not None:matched.add(n)
+                else:changed.add(n)
+            if active():self.messages.put(("scan",generation,lobby,players,audit,self.ocr.gate_reason,captured_at,original_at,missing,vacancy_image,getattr(self.ocr,"lobby_role",""),True,matched,changed))
         except CaptureCancelled:return
         except FrameUnavailable:self.messages.put(("frame_wait",generation))
         except Exception as exc:
@@ -1089,10 +1185,11 @@ class StreamerController:
 
     def _lookup(self,generation,batch,resolver):
         names=tuple(batch)
+        def current(name):return self.members.visits.get(name)==batch[name] and self.members.inflight.get(name)==batch[name]
         try:
             from dbd_tracker.public_twitch import PublicResolver
             args={"cancelled":lambda:self.closed or generation!=self.generation or self.blocked() or self.outside_lobby()} if isinstance(resolver,PublicResolver) else {}
-            if self.closed or generation!=self.generation or not self.lobby_visible(time.monotonic()) or self.blocked() or self.find_window()!=self.game:
+            if self.closed or generation!=self.generation or not self.lobby_visible(time.monotonic()) or self.blocked() or self.find_window()!=self.game or not all(current(n) for n in names):
                 self.messages.put(("aborted",generation,batch));return
             if isinstance(resolver,PublicResolver):
                 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -1100,7 +1197,7 @@ class StreamerController:
                     # Each player has independent result/cache state; public
                     # API rate limiting is shared by all workers.
                     single=PublicResolver(resolver.provider,get=resolver.get,budget=resolver.budget)
-                    result=single.check((name,),time.monotonic(),**args)
+                    result=single.check((name,),time.monotonic(),cancelled=lambda:args["cancelled"]() or not current(name))
                     return result,single.status,dict(single.diagnostics)
                 if len(names)==1:
                     name=names[0]
@@ -1140,17 +1237,109 @@ class StreamerController:
             try:
                 resolver=self._selected_resolver()
                 worker=threading.Thread(target=self._lookup,args=(self.generation,one,resolver),daemon=True)
-                self.network_workers[(self.generation,name)]=worker
+                self.network_workers[(self.generation,name,token)]=worker
                 worker.start()
             except AuthRequired:
                 self.status="client_id";self.retry_at=now+30
                 self.members.finished(one,{name:("error","")},retry_seconds=30)
                 self.members.apply(self.journal)
             except Exception:
-                self.network_workers.pop((self.generation,name),None)
+                self.network_workers.pop((self.generation,name,token),None)
                 self.members.finished(one,{name:("error","")},retry_seconds=20)
                 self.members.apply(self.journal)
             self.notify()
+
+    def _retire(self,names,at):
+        """Owner-thread removal, atomically invalidating all state for a visit."""
+        names=set(names)
+        if not names:return
+        self.roster.remove(names);self.presence.drop(names);self.members.departed(names)
+        for n in names:
+            self.positions.pop(n,None);self.position_at.pop(n,None)
+            self.visual_anchors.pop(n,None);self.visual_vacancies.pop(n,None)
+            if not n.startswith("@unreadable:"):self.retired_at[n.casefold()]=at
+        # A delayed OCR result must not revive a confirmed departure.
+        self.retired_at={n:t for n,t in self.retired_at.items() if at-t<=30}
+        self.journal.rows=tuple(r for r in self.journal.rows if r.nickname not in names)
+        if self.visual_reference:
+            t,image,rows=self.visual_reference
+            remaining=tuple(o for o in rows if o.nickname not in names)
+            self.visual_reference=(t,image,remaining) if remaining else None
+
+    def _eligible_rows(self,rows,origin,at):
+        result=[]
+        last_retired=max(self.retired_at.values(),default=-1e9)
+        for o in self.roster.normalize(rows):
+            if origin<=self.retired_at.get(o.nickname.casefold(),-1e9):continue
+            if origin<=last_retired and o.nickname not in self.roster.rows:continue
+            # The identity may be useful even if a newer visual frame has
+            # already moved its badge; do not rewind its coordinates.
+            old=self.roster.rows.get(o.nickname)
+            if old and at<self.position_at.get(o.nickname,-1e9):
+                o=replace(o,box=old.box,header_box=old.header_box)
+            result.append(o)
+        return result
+
+    def _record_positions(self,rows,at,image=None,*,verified=None):
+        """Merge observations for existing identities, never replace the roster."""
+        for o in rows:
+            n=o.nickname
+            if not o.box or n not in self.roster.rows or at<self.position_at.get(n,-1e9):continue
+            self.positions[n]=Player(o.character,n,o.box)
+            self.position_at[n]=at
+            self.roster.rows[n]=o
+            self.visual_vacancies.pop(n,None)
+            if image is not None and (verified is None or n in verified):
+                self.visual_anchors[n]=(at,image,o)
+        # Rows retained after an incomplete OCR pass still own a badge.
+        for n,o in self.roster.rows.items():
+            if o.box and n not in self.positions:
+                self.positions[n]=Player(o.character,n,o.box)
+
+    def _visual_update(self,at,tracking):
+        moved=tracking[0] if tracking else []
+        vacant=tracking[1] if len(tracking)>1 else set()
+        image=tracking[2] if len(tracking)>2 else None
+        verified=tracking[3] if len(tracking)>3 else None
+        moving={o.nickname for o in moved}
+        moved=[replace(self.roster.rows[o.nickname],box=o.box,header_box=o.header_box)
+               for o in moved if o.nickname in self.roster.rows]
+        self._record_positions(moved,at,image,verified=verified)
+        departed=[]
+        for n in tuple(self.roster.rows):
+            if n in moving or n not in vacant:
+                self.visual_vacancies.pop(n,None);continue
+            if at<=self.position_at.get(n,-1e9):continue
+            first,count,last=self.visual_vacancies.get(n,(at,0,-1e9))
+            if at<=last:continue
+            # Do not accumulate absences across disconnected frame sequences.
+            if at-last>1.5:first,count=at,0
+            count+=1;self.visual_vacancies[n]=(first,count,at)
+            if count>=3 and at-first>=.7:departed.append(n)
+        if departed:
+            self._retire(departed,at);self.last_scan=-1e9
+            self.notify()
+
+    def _publish_roster(self,observed,at,image,role,*,identity_frame=None,proven=()):
+        actual={o.nickname:o for o in observed}
+        # Only accepted, actually observed rows may advance their visual
+        # template. Retained rows keep the previous image and last position.
+        accepted=[o for n,o in actual.items() if n in self.roster.rows and self.roster.rows[n].state==o.state]
+        ref_rows=[o for o in accepted if at>=self.position_at.get(o.nickname,-1e9)]
+        self._record_positions(accepted,at,image)
+        audit=list(self.roster.rows.values())
+        self.presence.observe(audit,observed,identity_frame,proven)
+        self.members.update((o.nickname for o in audit if o.state=="candidate"),self.presence.visible)
+        self.journal.scan(audit,self.presence.visible,role=role)
+        count_names={o.nickname for o in audit if o.state in ("candidate","unsupported") and o.nickname not in self.members.meetings}
+        if count_names:
+            try:self.members.meetings.update(self.encounter_counts(count_names))
+            except Exception:pass
+        self.members.apply(self.journal)
+        # The shared reference is for controls and fast full-frame reuse;
+        # it may be partial. Per-player references above remain independent.
+        if image is not None and ref_rows and (not self.visual_reference or at>self.visual_reference[0]) and (not self.visual_misses or at>=self.visual_last_at):
+            self.visual_reference=(at,image,tuple(ref_rows));self.visual_misses=0
 
     def tick(self):
         self.timer=None
@@ -1205,11 +1394,10 @@ class StreamerController:
                         # labels while a slow OCR job is still running.
                         if evidence=="lobby" and self.last_lobby_frame is not None:
                             self.last_lobby_frame=max(self.last_lobby_frame,at)
-                            if tracking:
-                                # Only update position of already confirmed
-                                # roster identities. No new lookups from motion.
-                                self.positions={o.nickname:Player(o.character,o.nickname,o.box)
-                                                for o in tracking[0] if o.nickname in self.roster.rows}
+                        # If every other player leaves, the remaining Ready
+                        # control may be the only evidence. Positive per-slot
+                        # vacancy is useful even without a new lobby lease.
+                        if evidence in ("lobby","unknown") and tracking:self._visual_update(at,tracking)
                         continue
                 elif kind=="stale":
                     _,at=args
@@ -1224,30 +1412,19 @@ class StreamerController:
                     if self.outside_lobby() or not rows or not 0<=now-at<4:continue
                     if self.last_scan_capture is not None and at<=self.last_scan_capture:continue
                     if self.visual_misses and at<=self.visual_last_at:continue
-                    # Partial observations can add reliable rows but cannot
-                    # remove a player or count as a second independent frame.
+                    origin=frames[2] if len(frames)>2 else at
+                    rows=self._eligible_rows(rows,origin,at)
+                    # Preview draws neutral placeholders but never grants a
+                    # network identity or counts as a second OCR frame.
                     for o in rows:
                         if o.state!="unreadable":
                             for name,old in tuple(self.roster.rows.items()):
                                 if old.state=="unreadable" and self.roster.close(old,o):
-                                    self.roster.rows.pop(name,None)
+                                    self._retire((name,),at)
                         if o.nickname not in self.roster.rows and (len(self.roster.rows)>=4 or any(self.roster.close(old,o) for old in self.roster.rows.values())):continue
                         self.roster.rows[o.nickname]=o
-                        if o.state=="candidate" and o.confidence>=.95:
-                            self.presence.visible[o.nickname]=Player(o.character,o.nickname,o.box)
-                    self.lobby=True;self.gate_misses=0;self.exit_misses=0;self.last_lobby_frame=at
-                    audit=list(self.roster.rows.values())
-                    self.members.update((o.nickname for o in audit if o.state=="candidate"),self.presence.visible)
-                    self.journal.scan(audit,self.presence.visible,role=frames[1] if len(frames)>1 else None)
-                    count_names={o.nickname for o in audit if o.state in ("candidate","unsupported") and o.nickname not in self.members.meetings}
-                    if count_names:
-                        try:self.members.meetings.update(self.encounter_counts(count_names))
-                        except Exception:pass
-                    self.members.apply(self.journal)
-                    self.positions={o.nickname:(self.positions[o.nickname] if at<self.visual_last_at and o.nickname in self.positions
-                                                       else Player(o.character,o.nickname,o.box)) for o in audit if o.box}
-                    if frames and (not self.visual_reference or at>self.visual_reference[0]) and (not self.visual_misses or at>=self.visual_last_at):
-                        self.visual_reference=(at,frames[0],tuple(rows));self.visual_misses=0
+                    self.lobby=True;self.gate_misses=0;self.exit_misses=0;self.last_lobby_frame=max(at,self.last_lobby_frame or at)
+                    self._publish_roster(rows,at,frames[0] if frames else None,frames[1] if len(frames)>1 else None)
                     self.status="lobby"
                 elif kind=="scan":
                     _,lobby,players,audit,reason,captured_at,*original=args
@@ -1277,31 +1454,32 @@ class StreamerController:
                     if lobby:
                         self.lobby=True
                         self.last_lobby_frame=max(captured_at,self.last_lobby_frame or captured_at)
-                        if len(original)>2 and audit and (not self.visual_reference or captured_at>self.visual_reference[0]) and (not self.visual_misses or captured_at>=self.visual_last_at):
-                            self.visual_reference=(captured_at,original[2],tuple(audit));self.visual_misses=0
-                        self.presence.update(True,players,{o.nickname for o in audit if o.state=="candidate" and o.confidence>=.95})
+                        origin=original[0] if original else captured_at
+                        audit=self._eligible_rows(audit,origin,captured_at)
                         before=set(self.roster.rows)
-                        audit=self.roster.update(audit,players,now,vacant=original[1] if len(original)>1 else ())
-                        self.members.departed(before-set(self.roster.rows))
-                        players=[Player(o.character,o.nickname,o.box) for o in audit if o.state=="candidate"]
-                        self.presence.visible.update({p.nickname:p for p in players if p.nickname in self.members.visits})
+                        real=original[4] if len(original)>4 else True
+                        vote=real and (self.presence.last_frame is None or origin>self.presence.last_frame)
+                        self.roster.update(audit,players,now,vacant=original[1] if len(original)>1 else (),
+                                           locked=set(self.members.visits),tolerance=self.settings.nickname_tolerance,
+                                           matched=original[5] if len(original)>5 else (),
+                                           changed=original[6] if len(original)>6 else (),vote=vote)
+                        self._retire(before-set(self.roster.rows),captured_at)
                         self.gate_misses=0;self.exit_misses=0
-                        self.members.update((p.nickname for p in players),self.presence.visible)
-                        self.journal.scan(audit,self.presence.visible,role=original[3] if len(original)>3 else None)
-                        count_names={o.nickname for o in audit if o.state in ("candidate","unsupported")
-                                     and o.nickname not in self.members.meetings}
-                        if count_names:
-                            try:self.members.meetings.update(self.encounter_counts(count_names))
-                            except Exception:pass
-                        self.members.apply(self.journal)
-                        self.positions={o.nickname:(self.positions[o.nickname] if captured_at<self.visual_last_at and o.nickname in self.positions
-                                                           else Player(o.character,o.nickname,o.box)) for o in audit if o.box}
-                        # High-confidence labels are checked immediately; other labels need a repeat.
+                        self._publish_roster(audit,captured_at,original[2] if len(original)>2 else None,
+                                             original[3] if len(original)>3 else None,
+                                             identity_frame=origin if vote else None,proven=self.roster.promoted)
                         if self.status in ("waiting","scanning","phase_wait","main_menu","ocr_error","disabled","frame_wait"):self.status="lobby"
                     else:
                         if reason=="survivor_identity":
                             # Lobby controls are still present; only the identity is unreadable.
-                            if self.lobby:self.last_lobby_frame=captured_at
+                            if self.lobby:
+                                self.last_lobby_frame=captured_at
+                                origin=original[0] if original else captured_at
+                                if self.presence.last_frame is None or origin>self.presence.last_frame:
+                                    before=set(self.roster.rows)
+                                    self.roster.update([],[],now,vacant=original[1] if len(original)>1 else ())
+                                    self._retire(before-set(self.roster.rows),captured_at)
+                                    self.presence.observe(list(self.roster.rows.values()),[],origin)
                             self.gate_misses=0
                         else:self.gate_misses+=1
                         if not self.lobby:

@@ -40,6 +40,7 @@ def open_streamers(parent,controller,language):
     background=tk.BooleanVar(master=page,value=settings.background_capture)
     client_id=tk.StringVar(master=page,value=settings.client_id)
     lang=tk.StringVar(master=page,value=settings.language)
+    tolerance=tk.StringVar(master=page,value=str(settings.nickname_tolerance))
     providers={"decapi":tr("DecAPI · без авторизации","DecAPI · no sign-in"),
                "heatsync":tr("Heatsync + DecAPI · эксперимент","Heatsync + DecAPI · experimental"),
                "official":tr("Официальный Twitch API","Official Twitch API")}
@@ -52,11 +53,11 @@ def open_streamers(parent,controller,language):
             messagebox.showerror("Twitch",tr("Некорректный Client ID.","Invalid Client ID."),parent=page)
             return False
         cfg=controller.settings
-        before=(cfg.enabled,cfg.show_offline,cfg.client_id,cfg.language,cfg.provider,cfg.background_capture)
+        before=(cfg.enabled,cfg.show_offline,cfg.client_id,cfg.language,cfg.provider,cfg.background_capture,cfg.nickname_tolerance)
         cfg.enabled=enabled.get();cfg.show_offline=offline.get();cfg.background_capture=background.get()
         if not value or CLIENT.fullmatch(value):cfg.client_id=value
-        cfg.language=lang.get();cfg.provider=mode()
-        after=(cfg.enabled,cfg.show_offline,cfg.client_id,cfg.language,cfg.provider,cfg.background_capture)
+        cfg.language=lang.get();cfg.provider=mode();cfg.nickname_tolerance=int(tolerance.get())
+        after=(cfg.enabled,cfg.show_offline,cfg.client_id,cfg.language,cfg.provider,cfg.background_capture,cfg.nickname_tolerance)
         if any(before[i]!=after[i] for i in (0,2,3,4)):
             controller.changed()
         elif before!=after:
@@ -72,6 +73,12 @@ def open_streamers(parent,controller,language):
     ttk.Label(row,text=tr("Язык игры","Game language")).pack(side="left",padx=(0,12))
     selector=ttk.Combobox(row,textvariable=lang,state="readonly",values=("en","ru"),width=8);selector.pack(side="left")
     selector.bind("<<ComboboxSelected>>",lambda _:save())
+    row=ttk.Frame(settings_panel);row.pack(fill="x",pady=(0,4))
+    ttk.Label(row,text=tr("Допустимые различия в нике","Max nickname edit distance")).pack(side="left",padx=(0,12))
+    chooser=ttk.Combobox(row,textvariable=tolerance,state="readonly",values=("0","1","2","3"),width=4);chooser.pack(side="left")
+    chooser.bind("<<ComboboxSelected>>",lambda _:save())
+    hint=ttk.Label(settings_panel,text=tr("Только для подтверждённого ника. Короткие ники проверяются строже.","Confirmed names only. Short names are checked more strictly."),style="Muted.TLabel",wraplength=320)
+    hint.pack(anchor="w",pady=(0,8));wraps.append(hint)
     ttk.Label(settings_panel,text=tr("Источник данных","Data source"),style="Section.TLabel").pack(anchor="w",pady=(10,4))
     select=ttk.Combobox(settings_panel,textvariable=provider,state="readonly",values=tuple(providers.values()),width=18)
     select.pack(fill="x")

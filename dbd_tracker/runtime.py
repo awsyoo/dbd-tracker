@@ -537,7 +537,7 @@ class CoreRuntime:
             allowed = {
                 "maps": {"enabled","automatic","opacity","size","x","y","monitor","selected","game_language"},
                 "timers": {"ds","endurance","revive_endurance","hook_stage","delay","scale","opacity","profile_mode"},
-                "streamers": {"enabled","show_offline","language","provider","badge_scale","background_capture","client_id"},
+                "streamers": {"enabled","show_offline","language","provider","badge_scale","background_capture","client_id","nickname_tolerance"},
             }[name]
             if not set(values) <= allowed:
                 raise ValueError("Invalid overlay setting")
@@ -550,8 +550,8 @@ class CoreRuntime:
             elif name == "timers":
                 if not 70 <= proposed.scale <= 130 or not 30 <= proposed.opacity <= 100 or not -2 <= proposed.delay <= 4:
                     raise ValueError("Invalid timer layout")
-            elif not 70 <= proposed.badge_scale <= 150:
-                raise ValueError("Invalid badge scale")
+            elif not 70 <= proposed.badge_scale <= 150 or type(proposed.nickname_tolerance) is not int or not 0<=proposed.nickname_tolerance<=3:
+                raise ValueError("Invalid streamer setting")
             controller.settings = proposed
             try:
                 if name == "maps":
@@ -559,7 +559,10 @@ class CoreRuntime:
                 elif name == "timers":
                     controller.save(reset=True)
                 else:
-                    controller.changed()
+                    if any(getattr(proposed,k)!=getattr(old,k) for k in ("enabled","client_id","language","provider")):
+                        controller.changed()
+                    else:
+                        controller.settings.save(controller.path);controller.notify()
             except Exception:
                 controller.settings = old
                 raise

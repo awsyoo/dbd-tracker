@@ -831,6 +831,8 @@ class ProductionShell(QMainWindow):
                     add("show_offline","Офлайн-каналы","Offline channels","bool")
                     add("background_capture","Фоновый захват","Background capture","bool")
                     add("badge_scale","Размер значка","Badge size","int",minimum=70,maximum=150)
+                    add("nickname_tolerance","Допустимые различия в нике","Max nickname edit distance","int",minimum=0,maximum=3)
+                    vertical.addWidget(muted(self.tr("Допуск только для уже подтверждённого ника; короткие ники проверяются строже. Не влияет на поиск канала.","Tolerance applies only to confirmed names; short names are checked more strictly. Never used for channel search.")))
                     add("language","Язык игры","Game language","enum",[("Русский","ru"),("English","en")])
                     add("provider","Провайдер","Provider","enum",[("DecAPI","decapi"),("HeatSync","heatsync"),("Twitch","official")])
                     add("client_id","Client ID","Client ID","text")

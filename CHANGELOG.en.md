@@ -2,6 +2,13 @@
 
 Recent releases and future changes. The complete historical record is available in the [Russian changelog](CHANGELOG.md). New releases require matching version sections in both files.
 
+## 0.17.12
+
+- Fix Twitch badge flicker: partial visual tracking updates only successfully located labels, preserving the other windows and independent per-player visual anchors.
+- Confirm a nickname over at least two independent OCR frames. Visual reuse and previews cannot authorize a lookup. Cache the Twitch result for the player's entire visit; retry only failed or inconclusive requests.
+- Add configurable nickname edit tolerance (0–3, default 1) in Twitch settings, applied only to established names and more strictly to short names. Never use fuzzy names to search for channels; character changes do not change player identity.
+- Confirmed slot vacancy or repeated evidence of a new nickname ends the old visit; late responses cannot affect a replacement. Add regression tests. Native rendering and live roster changes still require in-game validation.
+
 ## 0.17.11
 
 - Tighten READY/UNREADY and BACK OCR regions, with broader fallbacks for other languages and scales. CANCEL alone does not confirm a lobby; menu, search and loading evidence do not count as lobby.

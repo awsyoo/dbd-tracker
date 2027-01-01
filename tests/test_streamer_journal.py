@@ -196,7 +196,7 @@ class JournalTests(unittest.TestCase):
 
 
 class MembershipTests(unittest.TestCase):
-    def test_only_new_players_or_expired_status_are_rechecked(self):
+    def test_only_new_players_or_failed_status_are_rechecked(self):
         m=LobbyMembership()
         m.update(["one"],["one"])
         batch=m.pending(["one"],now=1);m.started(batch);m.finished(batch,{"one":("offline","one")},1)
@@ -207,7 +207,7 @@ class MembershipTests(unittest.TestCase):
         self.assertEqual(set(m.pending(["one","two"],now=40)),{"two"})
         m.interrupt()
         self.assertEqual(set(m.pending(["one","two"],now=40)),{"two"})
-        self.assertEqual(set(m.pending(["one","two"],now=122)),{"one","two"})
+        self.assertEqual(set(m.pending(["one","two"],now=122)),{"two"})
 
     def test_departure_and_rejoin_rejects_late_result(self):
         m=LobbyMembership();m.update(["one"],["one"])
@@ -446,12 +446,12 @@ class LobbyExitTests(unittest.TestCase):
             self.assertEqual(worker.call_args.kwargs["target"],c._scan)
             self.scan(101.1,True,"lobby")
             self.tick(101.2)
-            self.assertEqual(c.journal.rows[0].state,"checking")
-            c._selected_resolver.assert_called_once()
-            # The same captured frame cannot trigger a duplicate request.
+            self.assertEqual(c.journal.rows[0].state,"recognizing")
+            c._selected_resolver.assert_not_called()
+            # The same captured frame cannot confirm an identity twice.
             self.scan(101.1,True,"lobby")
             self.tick(101.3)
-            c._selected_resolver.assert_called_once()
+            c._selected_resolver.assert_not_called()
             self.scan(102.1,True,"lobby")
             self.tick(102.2)
             c._selected_resolver.assert_called_once()
@@ -468,7 +468,7 @@ class LobbyExitTests(unittest.TestCase):
         self.assertEqual(worker.call_args.kwargs["target"],c._scan)
         self.assertEqual(c.journal.reason,"scanning")
 
-    def test_preview_starts_lookup_without_full_scan(self):
+    def test_preview_draws_badge_without_authorizing_lookup(self):
         c=self.controller
         c.clear()
         c.network_worker.is_alive.return_value=False
@@ -476,9 +476,10 @@ class LobbyExitTests(unittest.TestCase):
         c.messages.put(("preview",c.generation,101.,[self.observation]))
         with patch("dbd_tracker.lobby_streamers.threading.Thread"):
             self.tick(101.2)
-        self.assertEqual(c.journal.rows[0].state,"checking")
+        self.assertEqual(c.journal.rows[0].state,"recognizing")
         self.assertEqual(c.journal.processed_count,0)
         c.window.show.assert_called()
+        c._selected_resolver.assert_not_called()
         self.assertEqual(c.members.pending(c.presence.visible),{})
 
     def test_background_hides_badges_without_resetting_lobby(self):
@@ -586,6 +587,7 @@ class LobbyExitTests(unittest.TestCase):
         image=Image.new("RGB",(1920,1080))
         c.ocr=Mock();c.ocr_language="en";c.last_full_ocr=100.
         c.visual_reference=(100.,image,tuple(rows))
+        c.members.update([o.nickname for o in rows],[o.nickname for o in rows])
         c.latest_visual=(c.generation,c.game,101.,image)
         with patch("dbd_tracker.lobby_streamers.time.monotonic",return_value=101.1),patch("dbd_tracker.lobby_streamers.lobby_labels_unchanged",return_value=True):
             c._scan(c.generation,c.game,"en")

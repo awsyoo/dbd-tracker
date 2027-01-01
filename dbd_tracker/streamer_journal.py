@@ -100,7 +100,7 @@ class LobbyJournal:
 
 
 class LobbyMembership:
-    """One active lookup per stable visit; refresh expired statuses only."""
+    """One active lookup per stable visit; retry only inconclusive failures."""
     def __init__(self):
         self.sequence=0
         self.visits={}
@@ -140,8 +140,7 @@ class LobbyMembership:
             result=self.results.get(name)
             if result is None:return True
             state,_,checked=result
-            ttl=20 if state in ("error","unknown") else 600 if state=="no_channel" else 120
-            return now-checked>=ttl
+            return state in ("error","unknown") and now-checked>=20
         return {n:self.visits[n] for n in confirmed if n in self.visits and n not in self.inflight and now>=self.retry_until.get(n,0.) and expired(n)}
 
     def started(self,batch):
