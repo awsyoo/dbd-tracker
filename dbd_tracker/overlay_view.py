@@ -265,7 +265,7 @@ def open_overlay(parent, controller, language):
     def change_lang(_):
         cfg.game_language="ru" if lang_combo.current()==1 else "en";save(True)
     lang_combo.bind("<<ComboboxSelected>>",change_lang)
-    ttk.Button(right,text=tr("Области распознавания карты","Map recognition areas"),command=lambda:open_map_regions(page,controller,language)).pack(fill="x",pady=(8,0))
+    ttk.Button(right,text=tr("Области распознавания карты","Map recognition areas"),command=getattr(controller,"open_calibration_page",lambda:open_map_regions(page,controller,language))).pack(fill="x",pady=(8,0))
     ttk.Label(right,text=tr("Для русского OCR нужны локальные файлы модели и словаря. Ручной выбор доступен всегда.","Russian OCR needs local model and dictionary files. Manual selection always works."),style="Muted.TLabel",wraplength=340).pack(anchor="w",pady=(4,6))
     def test_overlay():
         if not library.available(cfg.selected):

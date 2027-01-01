@@ -125,6 +125,7 @@ def open_timers(parent,controller,language):
     left=ttk.Frame(left_canvas);left_id=left_canvas.create_window((0,0),window=left,anchor="nw")
     left.bind("<Configure>",lambda _:left_canvas.configure(scrollregion=left_canvas.bbox("all")))
     left_canvas.bind("<Configure>",lambda e:left_canvas.itemconfigure(left_id,width=e.width))
+    template_mode=getattr(getattr(controller,"calibration",None),"svg_templates",False)
     ttk.Label(left,text=tr("Калибровка HUD","HUD calibration"),style="Section.TLabel").pack(anchor="w")
     role_names=[tr("Убийца","Killer"),tr("Выживший","Survivor")]
     role=tk.StringVar(master=page,value=role_names[0])
@@ -181,6 +182,12 @@ def open_timers(parent,controller,language):
     def mode(_):
         cfg.profile_mode=("auto",*ROLES)[profile_combo.current()];save(True)
     profile_combo.bind("<<ComboboxSelected>>",mode)
+    if template_mode:
+        # All geometry belongs to the independent SVG page; keep only
+        # presentation settings here, not a second calibration editor.
+        for child in left.winfo_children()[1:]:child.pack_forget()
+        ttk.Button(left,text=tr("Открыть калибровку","Open calibration"),
+                   command=controller.open_calibration_page).pack(fill="x",pady=(6,10))
     placement_sliders={}
     for label,prop,lo,hi in ((tr("Поправка времени (с)","Timing offset (s)"),"delay",-2,4),
                              (tr("Размер (%)","Size (%)"),"scale",70,130),(tr("Непрозрачность (%)","Opacity (%)"),"opacity",30,100)):

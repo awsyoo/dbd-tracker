@@ -33,7 +33,7 @@ from dbd_tracker.capture.window_manager import GameWindow, select_game_window, f
 from dbd_tracker.map_stats import canonical_map_id,map_label,map_choices
 from scripts.update_app import latest_release, validate_checkout, UpdateRateLimited
 
-VERSION = "0.18.0"
+VERSION = "0.18.1"
 FROZEN = bool(getattr(sys, "frozen", False))
 # Bundled assets are in PyInstaller's _internal directory, not beside the exe.
 ROOT = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parents[1]
@@ -1908,11 +1908,17 @@ class Reader:
             crop=bgr(im)
             boxes=self._attempt(lambda:self.boxes(crop,engine),[],"heading crop")
             return [(box[2],box[3]) for box in boxes]
-        heading=scoreboard_heading(image,read_heading,wide=False,box=regions.title)
+        if regions.title is None:
+            from dbd_tracker.recognition.detectors.scoreboard import inspect_calibrated
+            heading=inspect_calibrated(image,regions).pairs>=3
+        else:
+            heading=scoreboard_heading(image,read_heading,wide=False,box=regions.title)
         if heading is None:
             alternate=self._attempt(self.cyrillic,None,"alternate model")
             if alternate is not None:
                 heading=scoreboard_heading(image,lambda im:read_heading(im,alternate),wide=False,box=regions.title)
+        if heading is not True and regions.title is None:
+            raise ValueError("В откалиброванных строках не найдены результаты / No scoreboard rows found in the calibration")
         if heading is not True:
             raise ValueError("Заголовок итоговой таблицы не найден в выбранной области / Scoreboard title not found in the calibrated area")
         self.layout_verified=True
@@ -1942,12 +1948,17 @@ class Reader:
             elif score_uncertain:reasons.append("проверь очки")
             outcome=self._attempt(lambda:detect_outcome(image.crop(region.outcome)),"unknown","outcome crop") if region.outcome is not None else "unknown"
             if role=="survivor" and outcome=="unknown":reasons.append("проверь исход")
-            crops=[image.crop(box) for box in region.perks]
+            crops=([calibration.crop(f"scoreboard.perk.{idx}.{j}",image) for j in range(1,5)]
+                   if getattr(calibration,"svg_templates",False) else [image.crop(box) for box in region.perks])
             matches=[self._attempt(lambda c=c:(None,[]) if non_perk_shape(c) else self.references.suggest(c,role),(None,[]),"perk crop") for c in crops]
             perks=tuple(value for value,_ in matches)
             ranked=tuple(tuple(candidates[:6]) for _,candidates in matches)
             rows.append(Row(idx,name,nick,role,score,status,conf,bool(reasons),"; ".join(reasons),outcome,
                             normalize_perks(perks,role),ranked,region.perks,region.fragment))
+        if regions.title is None:
+            # Without a title, independently verify parsed scores and identities
+            # before permitting automatic commitment of a result.
+            self.layout_verified=sum(r.score is not None and r.character in CHARACTERS for r in rows)>=4
         if sum(r.status=="self" for r in rows)!=1:
             target=next((r for r in rows if r.status=="self"),rows[0]);target.uncertain=True
             target.notes=(target.notes+"; " if target.notes else "")+"не удалось однозначно найти свой ник"
@@ -2837,6 +2848,8 @@ def run_gui(cfg, store, *, preview_driver=None):
     manager=WindowManager(allow_background=background_allowed)
     service=CaptureService(manager,lambda:backend_type(fps=capture_settings["fps"]),fps=capture_settings["fps"])
     recognition=RecognitionPipeline()
+    from dbd_tracker.template_calibration import TemplateCalibration
+    calibration=TemplateCalibration(DATA/"template-calibration.json")
     captures=CaptureAdapter(service,processor=recognition.frames)
     def capture_status():
         return {**asdict(service.metrics()),"status":service.status.value,
@@ -2862,7 +2875,7 @@ def run_gui(cfg, store, *, preview_driver=None):
     overlay=OverlayController(root,DATA,foreground_window,live_blocked,captures,ocr_pool)
     timers=TimerController(root,DATA,foreground_window,live_blocked,captures)
     timers.portrait_detector=recognition.portraits
-    recognition.portraits.set_references(timers.settings.references)
+    recognition.portraits.set_references({})
     from dbd_tracker.lobby_streamers import StreamerController
     from dbd_tracker.streamer_view import open_streamers
     streamers=StreamerController(root,DATA,lambda:captures.find_window(require_foreground=False),live_blocked,CHARACTERS,lambda:cfg.get("my_nickname",""),store.encounter_counts,store.remember_twitch,captures,ocr_pool=ocr_pool,window_capture=captures.background_capture,foreground=captures.is_foreground)
@@ -2877,6 +2890,10 @@ def run_gui(cfg, store, *, preview_driver=None):
         phases.portrait_detector=recognition.portraits
         phases.map_detector=recognition.maps
         phases.scoreboard_detector=recognition.scoreboard
+        for controller in (overlay,timers,timeline,streamers,phases):
+            controller.calibration=calibration
+        recognition.scoreboard.calibration=calibration
+        streamers.template_lobby_after_hud=lambda:time.monotonic()-getattr(phases,"last_template_hud",-1e9)>6
         for controller in (overlay,timers,timeline,streamers):
             controller.state_bridge=bridge
             controller.phase=bridge.current
@@ -2913,18 +2930,34 @@ def run_gui(cfg, store, *, preview_driver=None):
         raise
     from dbd_tracker.map_overlay import region as overlay_region, TabRetry, DEFAULT_TAB_REGION
     tab_retry=TabRetry()
+    def tab_active():
+        return tab_retry.active(time.monotonic(),foreground_window() is not None)
+    def map_needed():
+        target=foreground_window()
+        if not cfg.get("map_tracking_enabled",True) or not target or bridge.map_hint():return False
+        if tab_active():return calibration.absolute("map.tab",target.bbox) is not None
+        phase=bridge.current();snap=state_engine.snapshot()
+        if phase=="match" and snap.session and time.monotonic()-snap.session.started_at>15:return False
+        return calibration.absolute("map.intro",target.bbox) is not None
+    def map_capture(key):
+        from dbd_tracker.capture_broker import CaptureCancelled
+        def region(rect):
+            box=calibration.absolute(key,rect)
+            if box is None:raise CaptureCancelled("Map area not calibrated")
+            return box
+        return captures.watch("map_watch",region)
     screen_monitor=MatchScreenMonitor(
         lambda:captures.watch("scoreboard_watch"),DATA/"overlays"/"models",
         lambda:overlay.settings.game_language,
         lambda:cfg.get("auto_record_matches",True),
-        lambda:cfg.get("map_tracking_enabled",True) and bridge.current() in ("unknown","menu","search","loading","lobby","match") and not bridge.map_hint(),
+        map_needed,
         lambda map_id,at,verified,exact:events.put(("map_evidence",map_id,at,verified,exact)),
         lambda at:bridge.map_for(at) if cfg.get("map_tracking_enabled",True) else "",
-        stop,captures.monitor,capture_banner=lambda:captures.watch("map_watch",lambda rect:overlay_region(rect,"map",overlay.settings)),on_scoreboard=lambda at:events.put(("scoreboard_seen",at)),session_id=bridge.match_for,always_detect=True,
+        stop,captures.monitor,capture_banner=lambda:map_capture("map.intro"),on_scoreboard=lambda at:events.put(("scoreboard_seen",at)),session_id=bridge.match_for,always_detect=True,
         ocr_pool=recognition.banner_ocr,title_ocr_pool=recognition.title_ocr,
-        capture_tab=lambda:captures.watch("map_watch",lambda rect:overlay_region(rect,"tab",overlay.settings)),
-        tab_active=lambda:tab_retry.active(time.monotonic(),bridge.current()=="match" and captures.find_window(require_foreground=True) is not None),
-        tab_wide=lambda:overlay.settings.tab_region==DEFAULT_TAB_REGION,
+        capture_tab=lambda:map_capture("map.tab"),
+        tab_active=tab_active,
+        tab_wide=lambda:False,
         tab_callback=lambda map_id,at,verified,exact:events.put(("map_evidence",map_id,at,verified,exact,"map_tab")))
     def session_evidence(at):
         session=state_engine.at_capture(at)
@@ -2936,6 +2969,38 @@ def run_gui(cfg, store, *, preview_driver=None):
     screen_monitor.inbox=PersistentInbox(jobs,lambda snapshot:bool((e:=session_evidence(snapshot.at)) and e[0]==snapshot.match_id and e[2]))
     screen_monitor.map_detector=recognition.maps
     screen_monitor.scoreboard_detector=recognition.scoreboard
+    screen_monitor.calibration=calibration
+    screen_monitor.map_interval=lambda:capture_interval(cfg,"maps")
+    screen_monitor.scoreboard_phase=lambda:"unknown" # independently calibrated; no phase prerequisite
+    screen_monitor.map_already_known=lambda at:bool(bridge.map_hint())
+    def scoreboard_ready():
+        game=foreground_window()
+        if game is None:return False
+        l,t,r,b=game.bbox
+        return calibration.configured("scoreboard",(r-l,b-t))
+    screen_monitor.scoreboard_ready=scoreboard_ready
+
+    calibration_page=None
+    def calibration_changed():
+        for controller in (phases,timeline):controller.generation+=1
+        timers.finish_match()
+        streamers.clear("calibration_required")
+        timeline.text_epoch+=1
+        state_engine._portraits.interrupt()
+        for frames in (screen_monitor.frames,screen_monitor.tab_frames):
+            with frames.lock:frames.items.clear();frames.seen.clear()
+        screen_monitor.last_title=None;screen_monitor.last_heading=None
+        recognition_reset.set()
+    def open_calibration_page():
+        nonlocal calibration_page
+        if calibration_page is None or not calibration_page.winfo_exists():
+            from dbd_tracker.template_calibration_view import CalibrationPage
+            calibration_page=CalibrationPage(workspace.content,calibration,
+                lambda:captures.calibration_image(foreground_window()),calibration_changed,language_of(cfg),
+                DATA/"overlays"/"models",lambda:overlay.settings.game_language)
+        else:calibration_page.refresh()
+        workspace.show("calibration",calibration_page)
+    overlay.open_calibration_page=timers.open_calibration_page=open_calibration_page
     live_timeline_window=None
     timeline_page=None
     def toggle_timeline(enabled):
@@ -3969,6 +4034,7 @@ def run_gui(cfg, store, *, preview_driver=None):
     workspace.add_tool("storage","Хранилище",open_storage,("storage","backup","копии"))
     workspace.add_tool("demo","Тестовый матч",open_demo,("demo","test"))
     workspace.add_tool("diagnostics","Диагностика",open_diagnostics,("performance","cpu","производительность","diagnostics"))
+    workspace.add_tool("calibration","Калибровка",open_calibration_page,("calibration","svg","области"))
     workspace.add_tool("settings","Настройки",edit_settings,("settings","preferences"))
     workspace.add_tool("csv","Открыть CSV",lambda:os.startfile(str(DATA)),("export","csv"),visible=False)
     workspace.add_tool("references","Эталоны перков",reference_import,("references","import"),visible=False)
@@ -3989,9 +4055,12 @@ def run_gui(cfg, store, *, preview_driver=None):
                 started=time.perf_counter()
                 if worker_reader is None or recognition_reset.is_set():
                     recognition_reset.clear();worker_reader=Reader(dict(cfg))
+                worker_reader.calibration=calibration.frozen()
                 store.load_references(worker_reader.references)
                 image=decode_image(jobs.image(job.id))
                 rows=recognition.run_retained(lambda:worker_reader.read(image))
+                if worker_reader.calibration.revision!=calibration.revision:
+                    raise ValueError("Калибровка изменилась. Повторите распознавание. / Calibration changed. Retry recognition.")
                 preview=encode_image(worker_reader.review_image) if worker_reader.review_image is not None else None
                 worker_reader.review_image=None
                 payload=json.dumps([asdict(r) for r in rows],ensure_ascii=False,default=lambda v:v.item())
@@ -4073,6 +4142,8 @@ def run_gui(cfg, store, *, preview_driver=None):
             frame=captures.key_frame(request)
             at=FrameTime(FrameStamp.from_frame(frame))
             image=frame.image()
+            if not calibration.configured("scoreboard",image.size):
+                raise ValueError("Калибровка итоговой таблицы не настроена для этого разрешения / Scoreboard calibration is required")
             captures.monitor.capture("scoreboard",False,(time.perf_counter()-started)*1000)
             map_id=bridge.map_for(at) if cfg.get("map_tracking_enabled",True) else ""
             if not screen_monitor.inbox.offer_manual(ScoreboardSnapshot(image,at,map_id,bridge.match_for(at))):
@@ -4315,7 +4386,7 @@ def main():
     p.add_argument("--import-outcomes",type=Path,help="Import labelled local outcome icon crops")
     p.add_argument("--self-test",action="store_true",help="Initialize the OCR engine without using game data")
     p.add_argument("--qt-ui",action="store_true",help="Launch the experimental production Qt interface")
-    p.add_argument("--legacy-ui",action="store_true",help="Compatibility alias for the calibrated Qt interface")
+    p.add_argument("--legacy-ui",action="store_true",help="Launch the calibrated Tkinter interface (default)")
     args=p.parse_args()
     if args.import_outcomes:
         from dbd_tracker.recognition.detectors.outcomes import OutcomeClassifier
@@ -4350,7 +4421,9 @@ def main():
         cfg=config(require_nick=True)
     if args.image:
         from dbd_tracker.calibration import CalibrationStore
-        rows=Reader(cfg,calibration=CalibrationStore(DATA/"calibration.json")).read(Image.open(args.image))
+        from dbd_tracker.template_calibration import TemplateCalibration
+        calibration=CalibrationStore(DATA/"calibration.json") if args.qt_ui else TemplateCalibration(DATA/"template-calibration.json")
+        rows=Reader(cfg,calibration=calibration).read(Image.open(args.image))
         print(json.dumps([asdict(r) for r in rows],ensure_ascii=False,indent=2))
         return
     if args.sync:
@@ -4380,10 +4453,11 @@ def main():
         cfg=config(require_nick=False)
         store=store_for_gui(DATA/"dbd.sqlite",language_of(cfg))
         if store is None:return
-        # One supported UI and one calibration-aware CoreRuntime. The old
-        # launcher flag cannot bypass strict recognition in 0.18.
-        from dbd_tracker.ui.production import run_production
-        update_tag=run_production(cfg,store)
+        if args.qt_ui and not args.legacy_ui:
+            from dbd_tracker.ui.production import run_production
+            update_tag=run_production(cfg,store)
+        else:
+            update_tag=run_gui(cfg,store)
     finally:
         if installed_mutex:kernel.CloseHandle(installed_mutex)
         kernel.CloseHandle(mutex)

@@ -26,9 +26,13 @@ def open_layout(parent,maps,timers,streamers,language):
     ttk.Label(page,text=tr("Перетаскивай элементы. У карты и HUD можно менять размер за углы.",
                           "Drag elements. Resize the map and HUD using their corner handles."),style="Muted.TLabel").pack(anchor="w",pady=(4,8))
     toolbar=ttk.Frame(page);toolbar.pack(fill="x")
-    modes=[tr("Карта","Map"),tr("HUD убийцы","Killer HUD"),tr("HUD выжившего","Survivor HUD")]
+    template_mode=getattr(getattr(timers,"calibration",None),"svg_templates",False)
+    modes=[tr("Карта","Map")] if template_mode else [tr("Карта","Map"),tr("HUD убийцы","Killer HUD"),tr("HUD выжившего","Survivor HUD")]
     mode=tk.StringVar(master=page,value=modes[0])
     select=ttk.Combobox(toolbar,textvariable=mode,values=modes,state="readonly",width=22);select.pack(side="left")
+    if template_mode:
+        ttk.Button(toolbar,text=tr("Калибровка HUD","HUD calibration"),
+                   command=timers.open_calibration_page).pack(side="left",padx=8)
     status=tk.StringVar(master=page)
     ttk.Label(toolbar,textvariable=status,style="Muted.TLabel").pack(side="left",padx=8)
     canvas=tk.Canvas(page,bg="#101115",highlightthickness=1,highlightbackground=theme.LINE,height=300)
@@ -174,7 +178,8 @@ def open_layout(parent,maps,timers,streamers,language):
             m=maps.settings; m.x=draft["x"];m.y=draft["y"];m.size=draft["map_size"];m.opacity=draft["map_opacity"];maps.save();maps.notify()
             if select.current() in (1,2) and state["shot"] is not None:
                 draft["profiles"].setdefault(role(),suggested_profile())
-            t=timers.settings;changed=t.profiles!=draft["profiles"];t.profiles=dict(draft["profiles"]);t.scale=draft["timer_size"];t.opacity=draft["timer_opacity"];timers.save(changed)
+            if not template_mode:
+                t=timers.settings;changed=t.profiles!=draft["profiles"];t.profiles=dict(draft["profiles"]);t.scale=draft["timer_size"];t.opacity=draft["timer_opacity"];timers.save(changed)
             status.set(tr("Сохранено","Saved"))
         except OSError as exc:messagebox.showerror("DBD Tracker",str(exc),parent=page)
     ttk.Button(footer,text=tr("Загрузить снимок","Open screenshot"),command=choose_file).pack(side="left")

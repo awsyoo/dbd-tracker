@@ -462,6 +462,14 @@ def calibrated_objectives(store,rect,capture,profile,*,features=None,read_digit=
     """
     if store is None or profile is None:return None,None,None
     l,t,r,b=rect;size=(r-l,b-t)
+    if getattr(store,"svg_templates",False):
+        # Both roles share this exact digit rectangle. The approved SVG has
+        # no objective icon; do not infer a role or fabricate an icon crop.
+        approved=store.absolute("hud.generators",rect)
+        if approved is None:return None,None,None
+        im=capture(approved)
+        digit=features.read(recognize_counter_robust,im) if features is not None else recognize_counter_robust(im)
+        return ("generator",digit,role_hint) if digit is not None else (None,None,None)
     x,y,d=profile.centres(rect)[-1]
     candidates=[]
     for role in ("killer","survivor"):

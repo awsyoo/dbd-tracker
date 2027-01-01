@@ -46,12 +46,13 @@ class CalibratedRow:
 @dataclass(frozen=True,slots=True)
 class CalibratedScoreboard:
     """Exact user-approved screenshot coordinates. No search or extrapolation."""
-    title: tuple
+    title: tuple|None
     rows: tuple[CalibratedRow,...]
 
     @classmethod
     def from_store(cls,calibration,size):
-        keys=["scoreboard.title"]
+        template_mode=getattr(calibration,"svg_templates",False)
+        keys=[] if template_mode else ["scoreboard.title"]
         for i in range(1,6):
             keys.extend((f"scoreboard.identity.{i}",f"scoreboard.score.{i}"))
             if i<5:keys.append(f"scoreboard.outcome.{i}")
@@ -71,7 +72,7 @@ class CalibratedScoreboard:
             perks=tuple(tuple(values[f"scoreboard.perk.{i}.{j}"]) for j in range(1,5))
             fragment=calibration.box(f"scoreboard.row.{i}",size)
             rows.append(CalibratedRow(identity,score,outcome,perks,tuple(fragment) if valid(fragment) else identity))
-        return cls(tuple(values["scoreboard.title"]),tuple(rows))
+        return cls(tuple(values["scoreboard.title"]) if not template_mode else None,tuple(rows))
 
 
 def calibrated_text_ink(image):
@@ -94,6 +95,20 @@ def inspect_calibrated(image,regions):
         s=calibrated_text_ink(image.crop(row.score))
         names+=n;scores+=s;pairs+=n and s
     return ScoreboardEvidence(ScoreboardLayout(verified=True),names,scores,pairs,calibrated=True)
+
+
+def template_scoreboard_confirmed(image, regions, read):
+    """The approved SVG has no title. Require row structure and four distinct
+    numeric score cells, not additional heading pixels or a geometry search."""
+    import re
+    evidence=inspect_calibrated(image,regions)
+    if evidence.pairs<4:return False
+    confirmed=0
+    for row in regions.rows:
+        lines=read(image.crop(row.score))
+        if any(conf>=.80 and re.fullmatch(r"[0-9]{1,6}",re.sub(r"[ ,.]","",str(text))) for text,conf in lines):
+            confirmed+=1
+    return confirmed>=4
 
 
 def _integral(source):

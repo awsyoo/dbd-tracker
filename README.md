@@ -38,7 +38,7 @@ Try **Test match** without opening the game. It uses example data and never writ
 
 ## Calibration (0.18)
 
-The Qt interface is the default. Open **Calibration** and capture a full-size game-window frame with Ctrl+Alt+C, the delayed capture button, or a local screenshot. Draw and confirm the required regions for your resolution. Unconfigured regions are not searched; changing resolution requires a matching profile. The scoreboard editor can repeat the first row after the first and fifth row anchors are confirmed. Review all generated rectangles before committing them. F9 remains match capture. Existing match history is preserved.
+Tkinter is the default interface. Open **Calibration**, load or capture the relevant game screenshot and align each of the six SVG templates. F9 still captures matches. Qt remains available through `--qt-ui` with its own existing calibration system. Match history is shared.
 
 ## Personal statistics
 

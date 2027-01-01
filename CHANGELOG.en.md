@@ -2,6 +2,13 @@
 
 Recent releases and future changes. The complete historical record is available in the [Russian changelog](CHANGELOG.md). New releases require matching version sections in both files.
 
+## 0.18.1
+
+- Restores the legacy Tk interface as the default; Qt remains available with `--qt-ui` and its interface is unchanged.
+- Six approved v1 SVGs in a dedicated Calibration page: independent translation and uniform scaling over screenshots, local crop previews, including all 39 scoreboard fields.
+- Saves exact capture-size placements in `data/template-calibration.json`. Changed resolutions require recalibration; missing templates disable their recognition without legacy geometry guesses.
+- Recognition is restricted to approved regions. The scoreboard and lobby SVGs omit headings/controls, so their confirmation relies on rows and nicknames; live game validation is still required. Fixed normalized notifications and collapse areas need no separate setup.
+
 ## 0.18.0
 
 - One exact-resolution calibration profile supplies user-approved recognition regions. No automatic scale or location search in the production runtime; unconfigured features stay inactive.

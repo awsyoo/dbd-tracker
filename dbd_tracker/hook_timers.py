@@ -81,6 +81,12 @@ def calibrated_hud_profile(store,rect):
     """One exact, user-approved group for both roles, never a hypothesis."""
     if store is None or rect is None:return None
     l,t,r,b=rect
+    if getattr(store,"svg_templates",False):
+        size=(r-l,b-t)
+        first=store.shape("hud.portrait.1",size);second=store.shape("hud.portrait.2",size)
+        if first is None or second is None:return None
+        x,y,radius=first.coords
+        return HudProfile(x/size[0],y/size[1],2*radius/size[1],(second.coords[1]-y)/size[1])
     bounds=store.box("hud.portraits",(r-l,b-t))
     if bounds is None:return None
     try:return HudProfile.from_box(bounds,r-l,b-t)

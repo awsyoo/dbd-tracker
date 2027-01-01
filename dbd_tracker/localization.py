@@ -235,6 +235,7 @@ EN = {
     "Открыть CSV": "Open CSV",
     "Настройки сохранены. Можно продолжать играть.": "Settings saved. You can continue playing.",
     "Настройки": "Settings",
+    "Калибровка": "Calibration",
     "Эталонов перков: {count}; добавлено вариантов: {added}. Не сопоставлено файлов: {unmapped}.": "Perk references: {count}; new variants: {added}. Unmatched files: {unmapped}.",
     "Перки: {count} эталонов.": "Perks: {count} references.",
     "Синхронизировать": "Sync",

@@ -210,6 +210,10 @@ def probe_calibrated_hud(rect,capture,calibration,features,portrait_detector=Non
     centres=profile.centres(rect)
     states=[o.state for o in portrait_detector.read_slots(local,centres)] if portrait_detector is not None else [features.read(classify_state,local(core_box(c)))[0] for c in centres]
     if sum(s is not None for s in states)<3 or not any(s in ("free","injured","hooked","downed","carried") for s in states):return None
+    if getattr(calibration,"svg_templates",False):
+        # Three coherent calibrated portraits are the phase evidence.
+        # The digit is handled by the timeline rather than re-read here.
+        return Evidence("match")
     objective,_,role=calibrated_objectives(calibration,rect,capture,profile,features=features,read_digit=False)
     # The user explicitly owns portrait positions. If objective regions were
     # not calibrated, three coherent active portraits still establish HUD.
@@ -309,6 +313,7 @@ class PhaseController:
             evidence=(probe_calibrated_hud(game.bbox,frame.capture,calibration,self.visual_features,self.portrait_detector)
                       if calibration is not None else probe_hud(game.bbox,frame.capture,profiles,self.visual_features,self.portrait_detector))
             if evidence is None:return
+            if getattr(calibration,"svg_templates",False):self.last_template_hud=frame.captured_at
             # A final scoreboard may contain portrait-like pixels. Validate
             # only actual HUD candidates rather than scanning rows on blanks.
             if calibration is None and self.scoreboard_detector is not None and self.scoreboard_detector.inspect(

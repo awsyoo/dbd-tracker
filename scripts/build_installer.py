@@ -85,6 +85,7 @@ def build():
         asset_args.extend(("--add-data", f"{ROOT / name}:."))
     for name in ASSETS:
         asset_args.extend(("--add-data", f"{ROOT / 'assets' / name}:assets"))
+    asset_args.extend(("--add-data", f"{ROOT / 'assets' / 'calibration'}:assets/calibration"))
     subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean",
                     "--onedir", "--windowed", "--name", "DBDTracker",
                     "--icon", str(ROOT / "assets/logo.ico"), *asset_args,

@@ -77,7 +77,10 @@ def text_snapshot(image,rect,profile,kind,role=None,calibration=None):
     if calibration is not None:
         if profile is None:return ()
         l,t,r,b=rect;size=(r-l,b-t)
-        if kind=="counter":
+        if kind=="counter" and getattr(calibration,"svg_templates",False):
+            approved=calibration.box("hud.generators",size)
+            boxes=[approved] if approved is not None else []
+        elif kind=="counter":
             x,y,d=profile.centres(rect)[-1]
             boxes=[]
             for layout in ((role,) if role in ("killer","survivor") else ("killer","survivor")):
@@ -106,14 +109,14 @@ def text_snapshot(image,rect,profile,kind,role=None,calibration=None):
     l,t,_,_=rect
     return tuple(image.crop((x-l,y-t,r-l,b-t)) for x,y,r,b in (bounded(rect,box) for box in boxes))
 
-def read_text_snapshot(o,kind,images,ocr):
+def read_text_snapshot(o,kind,images,ocr,*,template_counter=False):
     """Use already verified HUD evidence from this exact captured frame."""
     diagnostic={}
     if kind=="counter":
         # The fast observation already validated the HUD and generator icon
         # on this exact frame. Re-reading portraits in an OCR worker could
         # choose another layout and discard an otherwise valid digit.
-        if not o.valid or o.exit_ready is not False:return o,diagnostic
+        if not o.valid or (o.exit_ready is not False and not template_counter):return o,diagnostic
         digits=set();all_lines=[]
         for digit in images:
             lines=ocr.read(ImageOps.autocontrast(digit.convert("L"),cutoff=2).resize((100,120)))
@@ -342,7 +345,8 @@ def read_calibrated_observation(now,rect,capture,ocr,calibration,*,recording=Fal
             if gen is not None:diagnostic["generator_source"]="shape"
             approved=box("hud.collapse")
             if approved is not None:
-                if ready is False:collapse=False
+                if getattr(calibration,"svg_templates",False):collapse=feature(collapse_bar,capture(approved))
+                elif ready is False:collapse=False
                 elif recording or ready is True:collapse=feature(collapse_bar,capture(approved))
         if "chase" in groups:
             for i,(state,_) in enumerate(states):
@@ -642,10 +646,11 @@ class TimelineController:
         # At most one inference job, no queue of stale screenshots. Rotate due
         # tasks by their last attempt so names cannot monopolize notifications.
         due=[]
+        template_mode=getattr(getattr(self,"calibration",None),"svg_templates",False)
         intervals={"scores":.7,"counter":1.,"end":2.,"banner":2.,**{f"name{i}":12. for i in range(4)}}
         for kind,wanted in (("scores",read_scores and o.valid and recording),
                             *((f"name{i}",read_names and o.valid and recording) for i in range(4)),
-                            ("counter",read_counter and o.valid and o.generators is None and o.exit_ready is False),
+                            ("counter",read_counter and o.valid and o.generators is None and (o.exit_ready is False or template_mode)),
                             ("end",read_end and session.status=="recording" and (not o.valid or all(x in ("dead","escaped","sacrificed") for x in o.states))),
                             ("banner",read_banner and not recording)):
             if wanted and o.now-self.text_last.get(kind,-1e9)>=intervals[kind]:due.append(kind)
@@ -696,7 +701,7 @@ class TimelineController:
             max_age=3 if kind in ("counter","end") else 20
             priority=Priority.MEDIUM if kind in ("counter","end","banner") else Priority.NORMAL if kind.startswith("name") else Priority.BACKGROUND
             with (self.ocr_pool.guard(lambda:active() and fresh(o.now,max_age),priority=priority,key=("timeline",kind)) if self.ocr_pool is not None else nullcontext()):
-                result,diagnostic=read_text_snapshot(o,kind,image,reader)
+                result,diagnostic=read_text_snapshot(o,kind,image,reader,template_counter=getattr(getattr(self,"calibration",None),"svg_templates",False))
             check()
             metrics={"total_ms":(time.perf_counter()-started)*1000,"cpu_ms":(time.thread_time()-cpu)*1000,
                      "capture_ms":0.,"ocr_ms":reader.ms,"ocr_init_ms":init_ms,"ocr_calls":reader.calls,

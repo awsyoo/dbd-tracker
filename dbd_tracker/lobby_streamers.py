@@ -257,6 +257,12 @@ CALIBRATED_ROLES=("killer","survivor")
 
 def calibrated_lobby_regions(calibration,size):
     """Return only completed user-approved lobby profiles at this exact size."""
+    if getattr(calibration,"svg_templates",False):
+        roles={}
+        for role in CALIBRATED_ROLES:
+            slots=calibration.boxes(tuple(f"lobby.{role}.nick.{n}" for n in range(1,5)),size)
+            if slots:roles[role]=slots
+        return None,roles
     controls=calibration.boxes(CALIBRATED_CONTROLS,size)
     roles={}
     if controls:
@@ -638,6 +644,47 @@ class LobbyOCR:
         return [replace(o,state="unreadable",nickname=f"@unreadable:{key(o.character)}:{round((o.box[0]+o.box[2])*12.5)}")
                 if o.state=="candidate" and o.nickname not in known else o for o in rows]
 
+    def _template_scan(self,image,catalog,my_nick,audit):
+        """Only the four approved labels per configured role. The SVG does
+        not include Ready/Back or a role caption, so never inspect them."""
+        from dbd_tracker.recognition.detectors.scoreboard import calibrated_text_ink
+        import hashlib
+        self.partial_scan=False;self.lobby_role="";self.gate_reason="calibration_required"
+        _,roles=calibrated_lobby_regions(self.calibration,image.size)
+        if not roles:return False,[]
+        own=my_nick.strip()
+        cache=getattr(self,"calibrated_cache",{});next_cache={};eligible=[]
+        all_cached=True
+        for role,slots in roles.items():
+            rows=[]
+            for i,box in enumerate(slots,1):
+                region=_normalized_box(box,image.size)
+                crop=image.crop(box)
+                if not calibrated_text_ink(crop):continue
+                token=(image.size,role,i,box,getattr(self,"language","en"),hashlib.blake2b(crop.tobytes(),digest_size=16).digest())
+                if token in cache:lines=cache[token]
+                else:
+                    lines=self.read_zone(image,region,mask="local",scale=2)
+                    all_cached=False
+                next_cache[token]=lines
+                row=calibrated_slot_observation(lines,catalog,own,region)
+                if row:rows.append(row)
+            rows=[replace(o,state="ambiguous_ocr") if sum(q.nickname.casefold()==o.nickname.casefold() for q in rows)>1 else o for o in rows]
+            strong=[o for o in rows if o.confidence>=.80 and o.state in ("candidate","anonymous","self")]
+            self_seen=any(o.state=="self" for o in strong)
+            # A survivor lobby needs the configured own nickname. A killer
+            # lobby needs several independent readable peer labels.
+            if (role=="survivor" and self_seen and len(strong)>=2) or (
+                    role=="killer" and not self_seen and len(strong)>=3):
+                eligible.append((role,rows))
+        self.calibrated_cache=next_cache;self.partial_scan=all_cached
+        if len(eligible)!=1:
+            self.gate_reason="lobby_role";return False,[]
+        self.lobby_role,rows=eligible[0];self.gate_reason="lobby"
+        getattr(self,"on_controls",lambda:None)()
+        if audit is not None:audit.extend(rows)
+        return True,[Player(o.character,o.nickname,o.box) for o in rows if o.state=="candidate"]
+
     def _calibrated_scan(self,image,catalog,my_nick,audit):
         """No guessed roles, moving rectangles, or fallback whole-scene reads."""
         self.partial_scan=False;self.lobby_role="";self.gate_reason="calibration_required"
@@ -701,6 +748,7 @@ class LobbyOCR:
 
     def scan(self, image, catalog, my_nick, audit=None):
         if getattr(self,"calibration",None) is not None:
+            if getattr(self.calibration,"svg_templates",False):return self._template_scan(image,catalog,my_nick,audit)
             return self._calibrated_scan(image,catalog,my_nick,audit)
         self.partial_scan=False;self.lobby_role=""
         self.gate_reason="killer_emblem"
@@ -1153,7 +1201,10 @@ class StreamerController:
     def can_scan_lobby(self):
         # Observe lobby controls independently of an often delayed phase OCR.
         # Rendering and network requests still require authoritative LOBBY.
-        if getattr(self,"state_bridge",None):return self.phase() in ("unknown","menu","search","lobby")
+        if getattr(self,"state_bridge",None):
+            if getattr(getattr(self,"calibration",None),"svg_templates",False):
+                return self.phase() in ("unknown","menu","search","lobby","results") or getattr(self,"template_lobby_after_hud",lambda:False)()
+            return self.phase() in ("unknown","menu","search","lobby")
         return not self.outside_lobby()
 
     def calibration_ready(self,game):
@@ -1239,6 +1290,8 @@ class StreamerController:
                     elif self._slot_vacant(image,o,role):vacant.add(name)
             calibration=getattr(self,"calibration",None)
             if calibration is None:evidence=lobby_visual_evidence(ref_image,image,rows,tracked)
+            elif getattr(calibration,"svg_templates",False):
+                evidence="lobby" if len(tracked)>=2 else "departed" if not tracked and vacant else "unknown"
             else:
                 ready,back,marker=calibrated_controls_unchanged(calibration,role,ref_image,image)
                 if tracked and marker and (ready or back):evidence="lobby"
@@ -1307,6 +1360,7 @@ class StreamerController:
                     if moved is not None:verified.append(moved)
                     elif calibration is None and not o.header_box and slot_text_unchanged(image,fresh,o):verified.append(o)
                 if calibration is None:controls_ok=any(label_unchanged(image,fresh,box) for box in CONTROL_BOXES)
+                elif getattr(calibration,"svg_templates",False):controls_ok=len(verified)>=2
                 else:
                     ready,back,marker=calibrated_controls_unchanged(calibration,role,image,fresh)
                     controls_ok=marker and (ready or back)
@@ -1464,7 +1518,7 @@ class StreamerController:
         for o in rows:
             n=o.nickname
             if not o.box or n not in self.roster.rows or at<self.position_at.get(n,-1e9):continue
-            self.positions[n]=Player(o.character,n,o.box)
+            self.positions[n]=Player(o.character,n,self._display_box(o,image))
             self.position_at[n]=at
             self.roster.rows[n]=o
             self.visual_vacancies.pop(n,None)
@@ -1473,7 +1527,7 @@ class StreamerController:
         # Rows retained after an incomplete OCR pass still own a badge.
         for n,o in self.roster.rows.items():
             if o.box and n not in self.positions:
-                self.positions[n]=Player(o.character,n,o.box)
+                self.positions[n]=Player(o.character,n,self._display_box(o,image))
 
     def _visual_update(self,at,tracking):
         moved=tracking[0] if tracking else []
@@ -1498,6 +1552,13 @@ class StreamerController:
         if departed:
             self._retire(departed,at);self.last_scan=-1e9
             self.notify()
+
+    def _display_box(self,o,image):
+        cal=getattr(self,"calibration",None)
+        if image is not None and getattr(cal,"svg_templates",False):
+            matches=[box for role in CALIBRATED_ROLES if (box:=_calibrated_slot_box(cal,image.size,role,o))]
+            if len(matches)==1:return _normalized_box(matches[0],image.size)
+        return o.box
 
     def _publish_roster(self,observed,at,image,role,*,identity_frame=None,proven=()):
         actual={o.nickname:o for o in observed}

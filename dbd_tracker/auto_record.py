@@ -204,6 +204,9 @@ def detect_scoreboard(image,read,*,wide=True,calibration=None):
     if calibration is not None:
         regions=CalibratedScoreboard.from_store(calibration,image.size)
         if regions is None:return False
+        if regions.title is None:
+            from dbd_tracker.recognition.detectors.scoreboard import template_scoreboard_confirmed
+            return template_scoreboard_confirmed(image,regions,read)
         if scoreboard_heading(image,read,wide=False,box=regions.title) is not True:return False
         return inspect_calibrated(image,regions).accepts(True)
     evidence=inspect_scoreboard(image)
@@ -350,7 +353,24 @@ class MatchScreenMonitor:
                         revision=getattr(calibration,"revision",None)
                         regions=CalibratedScoreboard.from_store(calibration,image.size)
                         self.title_scoreboard=False
-                        if regions is not None:
+                        if regions is not None and regions.title is None:
+                            from dbd_tracker.recognition.detectors.scoreboard import template_scoreboard_confirmed
+                            import hashlib
+                            evidence=inspect_calibrated(image,regions)
+                            if evidence.pairs>=4:
+                                # Signature of the exact score fields; no OCR on
+                                # unrelated frames or unchanged results.
+                                token=(revision,self.language(),tuple(hashlib.blake2b(image.crop(row.score).tobytes(),digest_size=12).digest() for row in regions.rows))
+                                if (token!=self.last_title or self.last_heading is not True) and at-last_title_check>=1.5:
+                                    from contextlib import nullcontext
+                                    from dbd_tracker.recognition.scheduler import Priority
+                                    read=self._reader(self.language(),self.engines)
+                                    with (self.title_ocr_pool.guard(lambda:not self.stop.is_set(),priority=Priority.CRITICAL,key="scoreboard_watch") if self.title_ocr_pool is not None else nullcontext()):
+                                        self.last_heading=template_scoreboard_confirmed(image,regions,read)
+                                    self.last_title=token;last_title_check=at
+                                self.title_scoreboard=self.last_title==token and self.last_heading is True
+                            else:self.last_title=None;self.last_heading=None
+                        elif regions is not None:
                             title=image.crop(regions.title)
                             if calibrated_text_ink(title):
                                 import hashlib
@@ -451,7 +471,7 @@ class MatchScreenMonitor:
                 if frame is None:frame=self.frames.take(time.monotonic())
                 if frame is None:self.stop.wait(.12);continue
                 image,at=frame
-                if self.map_snapshot(at):continue
+                if getattr(self,"map_already_known",self.map_snapshot)(at):continue
                 # Avoid repeated OCR on nearly blank strips. The retained
                 # queue still keeps independent readable captures.
                 started=time.monotonic()
