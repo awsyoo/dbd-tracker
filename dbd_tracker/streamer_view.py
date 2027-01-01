@@ -116,7 +116,13 @@ def open_streamers(parent,controller,language):
         "public_partial":tr("Частичный ответ или временный лимит.","Partial response or temporary limit."),
     }
     def render():
-        status.set(statuses.get(controller.status,controller.status))
+        from dbd_tracker.streamer_journal import lobby_status_text
+        reason=controller.journal.reason if controller.status=="phase_wait" and controller.journal.reason in ("waiting","scanning","main_menu","frame_wait","background_paused") else controller.status
+        state=statuses.get(reason,reason)
+        if controller.journal.active and controller.journal.role:
+            role=lobby_status_text(controller.journal.role,tr)
+            state=role if controller.status=="lobby" else role+" · "+state
+        status.set(state)
         journal.render(controller.journal)
     def render_mode():
         if mode()=="official":

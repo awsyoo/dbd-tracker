@@ -50,7 +50,7 @@ class LobbyMotionTests(unittest.TestCase):
 
     def test_gray_custom_lobby_ignores_sidebar_like_labels(self):
         ocr=LobbyOCR.__new__(LobbyOCR)
-        ocr.read_control=Mock(side_effect=["READY","","BACK"])
+        ocr.read_control=Mock(side_effect=["READY","","BACK",""])
         ocr.read_zone=Mock(side_effect=[pair("MEG THOMAS","Other",.86,.18),
             pair("JEFF JOHANSEN","JeffJohansen_01",.48,.39)+
             pair("JANE ROMERO","JaneRomero_03",.39,.40)])

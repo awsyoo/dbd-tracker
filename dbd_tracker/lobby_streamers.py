@@ -20,6 +20,8 @@ import unicodedata
 
 from dbd_tracker.map_overlay import atomic_bytes
 from dbd_tracker.streamer_journal import LobbyJournal, Observation, LobbyMembership
+from dbd_tracker.lobby_controls import (READY_BOX,READY_WIDE,BACK_BOX,BACK_WIDE,PROFILE_NICK_BOX,
+    READY_WORDS,BACK_WORDS,MENU_WORDS,SEARCH_WORDS,LOADING_WORDS,CONTROL_WORDS)
 from dbd_tracker.twitch_api import DEFAULT_CLIENT_ID, TwitchClient, Resolver, AuthRequired, TwitchError, CLIENT, candidates
 
 
@@ -160,11 +162,9 @@ def with_unreadable_labels(lines,observations,catalog,survivor=False):
 
 
 def lobby_controls(lines):
-    keys = {key(s) for s in lines}
-    if keys & {"play","играть","поискигры","searchingformatch"}:return False
-    ready = any(x in {"ready","unready","cancel","notready","готов","готово","неготов","неготово","отмена","отменить"} for x in keys)
-    back = any(x in {"back","backesc","назад","назадesc","esc"} for x in keys)
-    return ready and back
+    words={key(s) for s in lines}
+    # Cancel belongs to matchmaking as well; it is not a Ready button.
+    return not words&(MENU_WORDS|SEARCH_WORDS|LOADING_WORDS) and bool(words&READY_WORDS and words&BACK_WORDS)
 
 
 def killer_button(image):
@@ -504,6 +504,7 @@ class LobbyOCR:
         self.gate_reason="lobby"
         partial=self._scan_known_slots(image,catalog,my_nick)
         if partial is not None and (not require_identity or len(partial)>=2 and not any(o.state=="self" for o in partial)):
+            self.lobby_role="killer"
             if audit is not None:audit.extend(partial)
             return True,[Player(o.character,o.nickname,o.box) for o in partial if o.state=="candidate"]
         compact=(.29,.34,.56,.55)
@@ -522,6 +523,7 @@ class LobbyOCR:
         if require_identity and (sum(o.confidence>=.80 for o in observed)<2 or any(o.state=="self" for o in observed)):
             self.gate_reason="survivor_identity"
             return False,[]
+        self.lobby_role="killer"
         getattr(self,"preview",lambda rows:None)(with_unreadable_labels(lines,observed,catalog))
         if not recovered:lines=self._recover_lower_line(image,lines,catalog,my_nick,zone)
         rows=[]
@@ -533,13 +535,20 @@ class LobbyOCR:
             self.label_pass=0
         return True,players
 
+    def _safe_survivor_rows(self,rows):
+        if any(o.state=="self" for o in rows):return rows
+        known=getattr(self,"known_peer_names",set())
+        return [replace(o,state="unreadable",nickname=f"@unreadable:{key(o.character)}:{round((o.box[0]+o.box[2])*12.5)}")
+                if o.state=="candidate" and o.nickname not in known else o for o in rows]
+
     def scan(self, image, catalog, my_nick, audit=None):
-        self.partial_scan=False
+        self.partial_scan=False;self.lobby_role=""
         self.gate_reason="killer_emblem"
-        ready=self.read_control(image,(.75,.90,.89,.95))
-        if key(ready) in {"play","играть","поискигры","searchingformatch"}:
+        ready=self.read_control(image,READY_BOX)
+        if key(ready) not in CONTROL_WORDS:ready=self.read_control(image,READY_WIDE)
+        if key(ready) in MENU_WORDS|SEARCH_WORDS|LOADING_WORDS:
             self.label_pass=0;self.gate_reason="main_menu";return False,[]
-        red_emblem=killer_button(image);killer=red_emblem
+        red_emblem=killer_button(image);killer=red_emblem;role_caption=False
         if getattr(self,"known_survivor",False):
             killer=False
         elif not killer or my_nick:
@@ -547,33 +556,38 @@ class LobbyOCR:
             # active. The visible killer name under Ready is an independent,
             # stronger role signal than the colour of the emblem.
             role=self.read_control(image,(.75,.95,.865,.99))
-            killer=key(role) in catalog.killers
+            role_caption=key(role) in catalog.killers; killer=role_caption
         # Controls are independently sampled. No search outside an identified lobby.
-        quick=[self.read_control(image,(.045,.928,.115,.965)),ready]
-        if any(key(x) in {"play","играть","поискигры","searchingformatch"} for x in quick):
+        back=self.read_control(image,BACK_BOX)
+        if key(back) not in BACK_WORDS:back=self.read_control(image,BACK_WIDE)
+        quick=[back,ready]
+        if any(key(x) in MENU_WORDS|SEARCH_WORDS|LOADING_WORDS for x in quick):
             self.label_pass=0;self.gate_reason="main_menu";return False,[]
         # An independent fresh phase confirmation can replace a missed Back
         # label, but never a missing Ready label or a positive Play label.
-        ready_words={"ready","unready","notready","готов","готово","неготов","неготово"}
+        ready_words=READY_WORDS
         strict_ready=key(ready) in ready_words
         phase_ready=getattr(self,"confirmed_lobby",False) and strict_ready
-        if not lobby_controls(quick) and not phase_ready:
+        controls_confirmed=lobby_controls(quick)
+        if not controls_confirmed and not phase_ready:
             controls=self.read_zone(image,(.0,.90,.17,.99),scale=1.5)+self.read_zone(image,(.74,.88,.91,.97),scale=1.5)
             control_text=[line.text for line in controls if line.confidence>=.65]
             strict_ready=strict_ready or any(key(text) in ready_words for text in control_text)
-            if any(key(x) in {"play","играть","поискигры","searchingformatch"} for x in control_text):
+            if any(key(x) in MENU_WORDS|SEARCH_WORDS|LOADING_WORDS for x in control_text):
                 self.label_pass=0;self.gate_reason="main_menu";return False,[]
-            if not lobby_controls(control_text):
+            controls_confirmed=lobby_controls(control_text)
+            if not controls_confirmed:
                 self.gate_reason="lobby_controls"
                 return False,[]
-        if strict_ready:getattr(self,"on_controls",lambda:None)()
+        if controls_confirmed and strict_ready:getattr(self,"on_controls",lambda:None)()
         distant_attempted=False
-        if not killer and red_emblem and image is not None and not getattr(self,"known_survivor",False):
+        if not role_caption and red_emblem and image is not None and not getattr(self,"known_survivor",False):
             # Custom killer lobbies may not show the killer caption under
             # Ready. Prove the distinct floating campsite geometry first.
             distant_attempted=True
             proved,players=self._killer_labels(image,catalog,my_nick,audit,require_identity=True)
             if proved:return True,players
+            killer=False
         if not killer:
             # Survivor names are above the characters, not in the killer's
             # distant campsite. Require our own visible name before sending
@@ -584,9 +598,20 @@ class LobbyOCR:
             self.survivor_pass=mode+1
             lines=self.read_zone(image,(.29,.09,.94,.32),mask=True if mode%2==0 else "local",scale=1.4)
             initial=[]
-            pair_labels(lines,catalog,my_nick,initial,survivor=True)
-            if my_nick and (any(o.state=="self" for o in initial) or getattr(self,"known_survivor",False)):
-                getattr(self,"preview",lambda rows:None)(with_unreadable_labels(lines,initial,catalog,True))
+            known_self=getattr(self,"known_self_name","")
+            effective=my_nick or known_self
+            pair_labels(lines,catalog,effective,initial,survivor=True)
+            if image is not None and initial and not any(o.state=="self" for o in initial) and not getattr(self,"known_survivor",False):
+                # The profile caption is a local, independent self identity,
+                # useful when the configured nickname is blank or outdated.
+                profile=self.read_control(image,PROFILE_NICK_BOX)
+                matches=[o for o in initial if profile and o.nickname.casefold()==profile.strip().casefold()]
+                if len(matches)==1:
+                    effective=matches[0].nickname
+                    initial=[];pair_labels(lines,catalog,effective,initial,survivor=True)
+            if effective and (any(o.state=="self" for o in initial) or getattr(self,"known_survivor",False)):
+                self.lobby_role="survivor"
+                getattr(self,"preview",lambda rows:None)(with_unreadable_labels(lines,self._safe_survivor_rows(initial),catalog,True))
             if image is not None and len(initial)<4 and mode%2==1:
                 # Recover a missed nickname directly beneath a recognized header.
                 for head in tuple(lines):
@@ -598,8 +623,15 @@ class LobbyOCR:
                         if not any(abs(line.center-old.center)<.008 and abs(line.box[1]-old.box[1])<.006 for old in lines):lines.append(line)
                     break
             observed=[]
-            players=pair_labels(self.refine(image,lines,catalog,my_nick),catalog,my_nick,observed,survivor=True)
-            if my_nick and (any(o.state=="self" for o in observed) or (observed and getattr(self,"known_survivor",False))):
+            players=pair_labels(self.refine(image,lines,catalog,effective),catalog,effective,observed,survivor=True)
+            if effective and (any(o.state=="self" for o in observed) or (observed and getattr(self,"known_survivor",False))):
+                self.lobby_role="survivor"
+                if not any(o.state=="self" for o in observed):
+                    # Previously proven role, but self is presently unreadable;
+                    # do not send newly encountered names while identity is uncertain.
+                    observed=self._safe_survivor_rows(observed)
+                    confirmed={o.nickname for o in observed if o.state=="candidate"}
+                    players=[p for p in players if p.nickname in confirmed]
                 if audit is not None:audit.extend(with_unreadable_labels(lines,observed,catalog,True))
                 self.gate_reason="lobby"
                 return True,players
@@ -991,12 +1023,14 @@ class StreamerController:
                     or all(not o.header_box for o in reference[2]) and lobby_labels_unchanged(reference[1],image,reference[2])):
                 audit=moved if len(moved)==4 else list(reference[2])
                 players=[Player(o.character,o.nickname,o.box) for o in audit if o.state=="candidate"]
-                if active():self.messages.put(("scan",generation,True,players,audit,"lobby",captured_at,captured_at,set(),image))
+                if active():self.messages.put(("scan",generation,True,players,audit,"lobby",captured_at,captured_at,set(),image,self.journal.role))
                 return
             self.ocr.slot_reference=(reference[1],reference[2]) if reuse else None
             audit=[]
             self.ocr.confirmed_lobby=self.phase()=="lobby" or self.lobby
-            self.ocr.known_survivor=self.lobby and any(o.state=="self" for o in self.roster.rows.values())
+            self.ocr.known_survivor=self.lobby and (self.journal.role=="survivor" or any(o.state=="self" for o in self.roster.rows.values()))
+            self.ocr.known_self_name=next((o.nickname for o in self.roster.rows.values() if o.state=="self"),"")
+            self.ocr.known_peer_names={o.nickname for o in self.roster.rows.values() if o.state=="candidate"}
             def fresh_frame():
                 latest=self.latest_visual
                 if latest and latest[0]==generation and latest[1]==game and 0<=time.monotonic()-latest[2]<.4:
@@ -1017,11 +1051,11 @@ class StreamerController:
             def preview(rows):
                 if not rows or not active():return
                 if time.monotonic()-captured_at<1.5:
-                    self.messages.put(("preview",generation,captured_at,rows,image))
+                    self.messages.put(("preview",generation,captured_at,rows,image,getattr(self.ocr,"lobby_role","")))
                 else:
                     fresh,at=fresh_frame()
                     verified=verified_rows(rows,fresh)
-                    if verified and active():self.messages.put(("preview",generation,at,verified,fresh))
+                    if verified and active():self.messages.put(("preview",generation,at,verified,fresh,getattr(self.ocr,"lobby_role","")))
             self.ocr.preview=preview
             self.ocr.on_controls=lambda:self.messages.put(("lobby_controls",generation,captured_at)) if active() else None
             with (self.ocr_pool.guard(lambda:active() and frame_is_fresh(captured_at,20),priority=Priority.NORMAL,key="lobby") if self.ocr_pool is not None else nullcontext()):
@@ -1042,7 +1076,7 @@ class StreamerController:
                     if active():self.messages.put(("stale",generation,original_at))
                     return
             missing={n for n,old in tuple(self.roster.rows.items()) if n not in {o.nickname for o in audit} and label_blank(vacancy_image,old.box)}
-            if active():self.messages.put(("scan",generation,lobby,players,audit,self.ocr.gate_reason,captured_at,original_at,missing,vacancy_image))
+            if active():self.messages.put(("scan",generation,lobby,players,audit,self.ocr.gate_reason,captured_at,original_at,missing,vacancy_image,getattr(self.ocr,"lobby_role","")))
         except CaptureCancelled:return
         except FrameUnavailable:self.messages.put(("frame_wait",generation))
         except Exception as exc:
@@ -1149,7 +1183,7 @@ class StreamerController:
                     continue
                 if args[0]!=self.generation:continue
                 if kind=="lobby_controls":
-                    if getattr(self,"state_bridge",None) and self.can_scan_lobby() and self.outside_lobby():
+                    if getattr(self,"state_bridge",None) and self.can_scan_lobby():
                         self.state_bridge.lobby_observation(args[1])
                     continue
                 if kind=="captured":
@@ -1204,7 +1238,7 @@ class StreamerController:
                     self.lobby=True;self.gate_misses=0;self.exit_misses=0;self.last_lobby_frame=at
                     audit=list(self.roster.rows.values())
                     self.members.update((o.nickname for o in audit if o.state=="candidate"),self.presence.visible)
-                    self.journal.scan(audit,self.presence.visible)
+                    self.journal.scan(audit,self.presence.visible,role=frames[1] if len(frames)>1 else None)
                     count_names={o.nickname for o in audit if o.state in ("candidate","unsupported") and o.nickname not in self.members.meetings}
                     if count_names:
                         try:self.members.meetings.update(self.encounter_counts(count_names))
@@ -1253,7 +1287,7 @@ class StreamerController:
                         self.presence.visible.update({p.nickname:p for p in players if p.nickname in self.members.visits})
                         self.gate_misses=0;self.exit_misses=0
                         self.members.update((p.nickname for p in players),self.presence.visible)
-                        self.journal.scan(audit,self.presence.visible)
+                        self.journal.scan(audit,self.presence.visible,role=original[3] if len(original)>3 else None)
                         count_names={o.nickname for o in audit if o.state in ("candidate","unsupported")
                                      and o.nickname not in self.members.meetings}
                         if count_names:
@@ -1325,7 +1359,7 @@ class StreamerController:
                 self.game=game
                 self.notify()
             if not game:
-                reason=("disabled" if not self.settings.enabled else "phase_wait" if self.outside_lobby()
+                reason=("disabled" if not self.settings.enabled else "phase_wait" if not self.can_scan_lobby()
                         else "paused" if self.suspended or self.blocked() else "waiting")
                 if self.journal.reason!=reason:
                     if self.lobby and active:self.journal.reason=reason

@@ -16,6 +16,8 @@ from dbd_tracker.map_overlay import Ocr,detect_end,read_map_banner,read_map_bann
 from dbd_tracker.timeline_hud import classify_state,hud_objectives,fractional_crop
 from dbd_tracker.recognition_cache import ExactFeatures
 from dbd_tracker.map_stats import MapVisit
+from dbd_tracker.lobby_controls import (READY_BOX,READY_WIDE,BACK_BOX,BACK_WIDE,BACK_LEGACY,
+    READY_WORDS,BACK_WORDS,MENU_WORDS,SEARCH_WORDS,LOADING_WORDS,CONTROL_WORDS)
 
 UNKNOWN="unknown"
 PHASES={"menu","search","lobby","loading","match","results"}
@@ -59,13 +61,13 @@ def phase_from_controls(right,left=(),heading=()):
     if in_match_overlay_heading(heading):return Evidence()
     if exact_scoreboard_heading(heading) or (detect_end(right) and scoreboard_heading(heading)):
         return Evidence("results",scoreboard=exact_scoreboard_heading(heading),scoreboard_controls=detect_end(right))
-    if r & {"поискигры","searchingformatch"} and l & {"back","backesc","назад","назадesc","esc"}:
+    if r & SEARCH_WORDS and l & BACK_WORDS:
         return Evidence("search")
-    if r & {"play","играть","найтиматч"} and l & {"back","backesc","назад","назадesc","esc"}:
+    if r & MENU_WORDS and l & BACK_WORDS:
         return Evidence("menu")
-    if r & {"ready","unready","notready","готов","готово","неготов","неготово"} and l & {"back","backesc","назад","назадesc","esc"}:
+    if r & READY_WORDS and l & BACK_WORDS and not r & (MENU_WORDS|SEARCH_WORDS|LOADING_WORDS):
         return Evidence("lobby")
-    if r & {"loading","loadingmatch","загрузка","загрузкаматча"}:
+    if r & LOADING_WORDS:
         return Evidence("loading")
     return Evidence()
 
@@ -165,15 +167,21 @@ def probe(rect,capture,read,profiles,features,read_map=True,read_control=None,ma
 
 
 def probe_managed_controls(rect,capture,control):
-    """Only the small menu controls; scoreboard and map have their own watchers."""
+    """Read the button text, not the animated button background or ESC hint."""
     l,t,r,b=rect;w=r-l;h=b-t
-    def zone(x,y,u,v):return (round(l+w*x),round(t+h*y),round(l+w*u),round(t+h*v))
-    right=control(capture(zone(.75,.90,.89,.95)))
+    def read(box):
+        x,y,u,v=box
+        return control(capture((round(l+w*x),round(t+h*y),round(l+w*u),round(t+h*v))))
+    # The narrow crops eliminate Ready animation and the adjacent [ESC]
+    # caption. Wider crops preserve other locales/scales and longer buttons.
+    right=read(READY_BOX)
+    if not keys(right)&CONTROL_WORDS:right=read(READY_WIDE)
     evidence=phase_from_controls(right)
     if evidence.phase!="unknown":return evidence
-    if keys(right)&{"ready","unready","notready","готов","готово","неготов","неготово",
-                    "play","играть","поискигры","searchingformatch","найтиматч"}:
-        return phase_from_controls(right,control(capture(zone(.035,.915,.14,.98))))
+    if keys(right)&(READY_WORDS|MENU_WORDS|SEARCH_WORDS):
+        for box in (BACK_BOX,BACK_WIDE,BACK_LEGACY):
+            left=read(box)
+            if keys(left)&BACK_WORDS:return phase_from_controls(right,left)
     return Evidence()
 
 

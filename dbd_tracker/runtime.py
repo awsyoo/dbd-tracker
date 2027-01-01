@@ -496,6 +496,8 @@ class CoreRuntime:
                 "phase_error": self.phases.error, "map_ocr_error": self.monitor.map_error,
                 "overlays": self.manager.diagnostics(), "timers_status": self.timers.status,
                 "twitch_status": self.streamers.status, "twitch_rows": rows,
+                "twitch_lobby_role": self.streamers.journal.role if self.streamers.journal.active and snap.phase.value=="lobby" and snap.pending.value in ("unknown","lobby") and self.streamers.lobby_epoch==snap.lobby_epoch else "",
+                "twitch_lobby_reason": self.streamers.journal.reason,
                 "timeline_status": self.timeline.live_status(diagnostics=False)["status"],
                 "timeline_session": self.timeline.live_status(diagnostics=False)["session_id"],
                 "error": self.last_error, "catalog":self.catalog_status, "notifications": self.notices.unread}

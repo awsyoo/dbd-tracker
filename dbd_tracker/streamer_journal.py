@@ -25,11 +25,18 @@ class JournalRow:
     meetings: int | None=None
 
 
+def lobby_status_text(role,tr):
+    return {"survivor":tr("Обнаружено лобби за выжившего","Survivor lobby detected"),
+            "killer":tr("Обнаружено лобби за убийцу","Killer lobby detected")}.get(
+                role,tr("Лобби обнаружено · роль уточняется","Lobby detected · identifying role"))
+
+
 class LobbyJournal:
     def __init__(self):
         self.rows=()
         self.active=False
         self.reason="waiting"
+        self.role=""
         self.captured_at=0
         self.scan_count=0
         self.capture_count=0
@@ -41,7 +48,7 @@ class LobbyJournal:
         self.overlay_error=False
         self.overlay_count=0
 
-    def scan(self,observations,confirmed,now=None):
+    def scan(self,observations,confirmed,now=None,*,role=None):
         now=time.time() if now is None else now
         # Retain completed checks only during the same live snapshot sequence.
         old={(row.nickname,row.character):row for row in self.rows} if self.active else {}
@@ -59,6 +66,8 @@ class LobbyJournal:
                     row=JournalRow(item.nickname,item.character,"queued",item.confidence)
             rows.append(row)
         self.rows=tuple(rows)
+        if role in ("survivor","killer"):self.role=role
+        elif not self.active:self.role=""
         self.active=True
         self.reason="lobby" if rows else "empty"
         self.captured_at=now
@@ -85,6 +94,7 @@ class LobbyJournal:
         self.rows=tuple(replace(row,state="interrupted",refreshing=False) if row.state in ("queued","checking","recognizing")
                         else replace(row,refreshing=False) for row in self.rows)
         self.active=False
+        self.role=""
         self.overlay_count=0
         self.reason=reason
 

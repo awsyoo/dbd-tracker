@@ -154,10 +154,11 @@ class JournalPanel(ttk.Frame):
 
     def render(self,journal):
         tr=self.tr
-        signature=(journal.rows,journal.active,journal.reason,journal.captured_at,journal.attempted_at,journal.scan_count,journal.capture_count,journal.processed_count,journal.stale_count,journal.scan_ms,journal.request_count,journal.overlay_error,journal.overlay_count)
+        signature=(journal.rows,journal.active,journal.reason,journal.role,journal.captured_at,journal.attempted_at,journal.scan_count,journal.capture_count,journal.processed_count,journal.stale_count,journal.scan_ms,journal.request_count,journal.overlay_error,journal.overlay_count)
         if signature==self.signature:return
         self.signature=signature
         self.count.set(f"{len(journal.rows)}/4")
+        from dbd_tracker.streamer_journal import lobby_status_text
         reasons={
             "background_paused":tr("Фоновый захват выключен · вернись в DBD","Background capture off · return to DBD"),
             "frame_wait":tr("Нет свежего кадра DBD · повторяем захват","No fresh DBD frame · retrying capture"),
@@ -170,8 +171,8 @@ class JournalPanel(ttk.Frame):
             "killer_emblem":tr("Не распознан признак лобби","Lobby marker not recognized"),
             "survivor_identity":tr("Не найден свой ник в лобби выживших","Own name not found in survivor lobby"),
             "lobby_controls":tr("Не распознаны кнопки лобби","Lobby controls not recognized"),
-            "lobby":tr("Лобби обнаружено","Lobby detected"),
-            "empty":tr("Лобби есть, подписи пока не распознаны","Lobby found, no labels recognized yet"),
+            "lobby":lobby_status_text(journal.role,tr),
+            "empty":lobby_status_text(journal.role,tr)+" · "+tr("подписи пока не распознаны","no labels recognized yet"),
             "ocr_error":tr("Ошибка распознавания","OCR error"),
             "stale":tr("Снимок устарел · повторяем распознавание","Capture stale · scanning again"),
         }

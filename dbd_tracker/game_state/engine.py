@@ -117,6 +117,10 @@ class GameStateEngine:
         if o is None:return False
         now=self.clock();error=validate(o,now)
         if error:self._note(error,o);return False
+        # A detector that found no positive phase is not the owner of the
+        # frame. Independent lobby evidence on the same capture may succeed.
+        if o.kind==Kind.PHASE and o.phase==P.UNKNOWN:
+            self._note("no positive evidence",o);return False
         key=(o.kind,o.frame_id)
         if key in self._seen:return False
         self._seen.append(key)

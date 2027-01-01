@@ -667,7 +667,7 @@ class ProductionShell(QMainWindow):
         labels={
             "starting":("Запуск","Starting"),"ready":("Готово","Ready"),"active":("Активен","Active"),
             "running":("Работает","Running"),"stopped":("Остановлен","Stopped"),"unknown":("Не определено","Unknown"),
-            "menu":("Меню","Menu"),"lobby_survivor":("Лобби выживших","Survivor lobby"),
+            "menu":("Меню","Menu"),"lobby":("Лобби","Lobby"),"search":("Поиск матча","Searching"),"loading":("Загрузка","Loading"),"results":("Итоги матча","Match results"),"lobby_survivor":("Лобби выживших","Survivor lobby"),
             "lobby_killer":("Лобби убийцы","Killer lobby"),"survivor_lobby":("Лобби выживших","Survivor lobby"),
             "killer_lobby":("Лобби убийцы","Killer lobby"),"match":("Матч","Match"),"gameplay":("Матч","In match"),
             "scoreboard":("Итоги матча","Scoreboard"),"disabled":("Отключено","Disabled"),
@@ -838,6 +838,8 @@ class ProductionShell(QMainWindow):
                                                     "Badges follow names in both lobbies. Position cannot be edited.")))
                     journal=GridModel(panel)
                     snapshot=self.runtime.snapshot()
+                    self.twitch_status_label=muted(self.twitch_lobby_status(snapshot))
+                    vertical.addWidget(self.twitch_status_label)
                     rows=snapshot.get("twitch_rows",[])
                     journal.replace(self.twitch_table(rows))
                     view=grid(journal)
@@ -986,7 +988,7 @@ class ProductionShell(QMainWindow):
         self.services.set_language(self.language)
         self.message.setText(self.t("save"))
         if previous!=self.language:
-            self.twitch_model=None
+            self.twitch_model=None;self.twitch_status_label=None
             for page in self.pages.values():
                 page.close_request()
                 self.stack.removeWidget(page)
@@ -1025,15 +1027,30 @@ class ProductionShell(QMainWindow):
             tuple((r["nickname"],r["channel"],r["state"],r["meetings"]) for r in rows),
             tuple(r["nickname"] for r in rows),len(rows))
 
+    def twitch_lobby_status(self,snapshot):
+        from dbd_tracker.streamer_journal import lobby_status_text
+        role=snapshot.get("twitch_lobby_role","")
+        phase=snapshot.get("phase","unknown")
+        reason=snapshot.get("twitch_lobby_reason",snapshot.get("twitch_status","waiting"))
+        if phase=="lobby" and role:return lobby_status_text(role,self.tr)
+        if reason=="disabled":return self.tr("Распознавание отключено","Detection disabled")
+        if phase=="lobby":return lobby_status_text("",self.tr)
+        if phase in ("match","loading","results"):return self.tr("Вне лобби","Outside lobby")
+        return self.tr("Ожидание или распознавание лобби","Waiting for or detecting lobby")
+
     def poll(self):
         snapshot=self.runtime.snapshot()
-        self.game_status.setText(self.runtime_label(snapshot.get("capture","starting"))+" · "+self.runtime_label(snapshot.get("phase","unknown")))
+        phase=snapshot.get("phase","unknown")
+        role=snapshot.get("twitch_lobby_role","")
+        phase_label=self.runtime_label("lobby_"+role if phase=="lobby" and role in ("killer","survivor") else phase)
+        self.game_status.setText(self.runtime_label(snapshot.get("capture","starting"))+" · "+phase_label)
         self.notify_btn.setText("! "+str(snapshot.get("notifications",0)))
         self.notify_btn.setToolTip(self.tr("Уведомления","Notifications"))
         if snapshot.get("error"):
             self.message.setText(snapshot["error"])
         if self.isVisible() and self.current=="overlays" and getattr(self,"twitch_model",None) is not None:
             self.twitch_model.replace(self.twitch_table(snapshot.get("twitch_rows",[])))
+            if getattr(self,"twitch_status_label",None) is not None:self.twitch_status_label.setText(self.twitch_lobby_status(snapshot))
         revision=snapshot.get("revision")
         if self.ready and self.isVisible() and revision!=self.last_revision:
             self.last_revision=revision

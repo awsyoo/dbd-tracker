@@ -2,6 +2,13 @@
 
 Recent releases and future changes. The complete historical record is available in the [Russian changelog](CHANGELOG.md). New releases require matching version sections in both files.
 
+## 0.17.11
+
+- Tighten READY/UNREADY and BACK OCR regions, with broader fallbacks for other languages and scales. CANCEL alone does not confirm a lobby; menu, search and loading evidence do not count as lobby.
+- Independent lobby confirmation is no longer dropped when the phase detector reports unknown on the same frame.
+- Identify roles using paired labels: the player's own name (configured or exact profile match) in survivor lobbies, the killer caption or at least two distant label pairs in killer lobbies. Emblem color alone is not proof of role. Do not send new uncertain names to Twitch if self identity is temporarily unreadable.
+- Display the confirmed lobby role in both interfaces, and distinguish unknown phase from a confirmed non-lobby phase. Add regression tests.
+
 ## 0.17.10
 
 - Fix killer lobby detection when the role caption is absent (custom games and countdowns), using independent floating-label evidence. Survivor lobbies still require reliable self-identity confirmation.
