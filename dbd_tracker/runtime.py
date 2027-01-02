@@ -1,7 +1,7 @@
 """Own the existing capture, state, recognition, storage and overlay pipeline.
 
-The Qt frontend supplies only a presentation boundary and consumes serializable
-snapshots. No page, dialog, Qt object or Tk interpreter owns these workers.
+The presentation frontend supplies only a presentation boundary and consumes serializable
+snapshots. No page, dialog or Tk interpreter owns these workers.
 """
 from dataclasses import asdict, replace
 from datetime import datetime
@@ -400,13 +400,13 @@ class CoreRuntime:
     def _hotkeys(self):
         from ctypes import wintypes
         u = ctypes.windll.user32
-        from dbd_tracker.hotkeys import registered_hotkeys, CAPTURE_ID, OVERLAYS_ID, MAP_ID, CALIBRATION_ID
+        from dbd_tracker.hotkeys import registered_hotkeys, active_map_shortcut, CAPTURE_ID, OVERLAYS_ID, MAP_ID, MAP_FALLBACK_ID, CALIBRATION_ID
         with registered_hotkeys(u,calibration=True) as registered:
             if CAPTURE_ID not in registered:
                 self.events.put(("error", "F9 unavailable"))
             if OVERLAYS_ID not in registered:
                 self.events.put(("error", "F10 unavailable"))
-            self.events.put(("map_hotkeys", MAP_ID in registered, OVERLAYS_ID in registered))
+            self.events.put(("map_hotkeys", active_map_shortcut(registered), OVERLAYS_ID in registered))
             for msg in domain.hotkey_messages(u, self.stop, wintypes.MSG()):
                 if msg.message != 0x0312 or msg.wParam not in registered:
                     continue
@@ -424,7 +424,7 @@ class CoreRuntime:
                         self.events.put(("error", str(exc)))
                 elif msg.wParam == OVERLAYS_ID:
                     self.events.put(("overlay_toggle",))
-                elif msg.wParam == MAP_ID:
+                elif msg.wParam in (MAP_ID, MAP_FALLBACK_ID):
                     self.events.put(("map_toggle",))
                 elif msg.wParam == CALIBRATION_ID:
                     try:

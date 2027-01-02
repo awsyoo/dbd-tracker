@@ -131,8 +131,8 @@ def open_overlay(parent, controller, language):
     cfg=controller.settings;library=controller.library
     ttk.Label(page,text=tr("Карты координации","Clock maps"),style="Heading.TLabel").pack(anchor="w")
     ttk.Label(page,text=tr("Часы для координации по карте · Hens Classic","Clock callouts · Hens Classic"),style="Muted.TLabel").pack(anchor="w",pady=(2,12))
-    from dbd_tracker.hotkeys import MAP_SHORTCUT
-    ttk.Label(page,text=tr(f"{MAP_SHORTCUT} · Скрыть / показать карту",f"{MAP_SHORTCUT} · Show / hide map"),style="Muted.TLabel").pack(anchor="w",pady=(0,8))
+    from dbd_tracker.hotkeys import MAP_SHORTCUT, MAP_FALLBACK_SHORTCUT
+    ttk.Label(page,text=tr(f"{MAP_SHORTCUT} ({MAP_FALLBACK_SHORTCUT}, если занято) · Только карта",f"{MAP_SHORTCUT} ({MAP_FALLBACK_SHORTCUT} if busy) · Map only"),style="Muted.TLabel").pack(anchor="w",pady=(0,8))
     header=ttk.Frame(page);header.pack(fill="x",pady=(0,12))
     enabled=tk.BooleanVar(master=page,value=cfg.enabled);auto=tk.BooleanVar(master=page,value=cfg.automatic)
     def change_mode():

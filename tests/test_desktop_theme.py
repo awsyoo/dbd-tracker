@@ -87,6 +87,46 @@ class ThemeTests(unittest.TestCase):
         finally:
             root.destroy()
 
+    @unittest.skipUnless(sys.platform=="win32" or os.environ.get("DISPLAY"),"Requires a desktop display")
+    def test_input_colors_all_widget_states_and_dialogs(self):
+        import tkinter as tk
+        from tkinter import ttk
+        root=tk.Tk()
+        try:
+            style=theme.apply_theme(root)
+            dialog=tk.Toplevel(root)
+            for parent in (root,dialog):
+                for kind in (ttk.Entry,ttk.Spinbox,ttk.Combobox):
+                    widget=kind(parent)
+                    widget.pack()
+                    widget.insert(0,"123")
+                    for states,field,text in (
+                        ((),theme.FIELD,theme.TEXT),
+                        (("focus",),theme.FIELD,theme.TEXT),
+                        (("readonly","focus"),theme.FIELD,theme.TEXT),
+                        (("disabled",),theme.SURFACE,theme.MUTED),
+                    ):
+                        with self.subTest(kind=kind.__name__,states=states):
+                            self.assertEqual(style.lookup(widget.winfo_class(),"fieldbackground",states),field)
+                            self.assertEqual(style.lookup(widget.winfo_class(),"foreground",states),text)
+                            self.assertGreaterEqual(contrast(text,field),4.5)
+                    self.assertEqual(widget.get(),"123")
+                    self.assertEqual(style.lookup(widget.winfo_class(),"selectforeground",("focus",)),theme.TEXT)
+                    self.assertEqual(style.lookup(widget.winfo_class(),"selectbackground",("focus",)),theme.SELECTION)
+                for kind in (tk.Entry,tk.Spinbox,tk.Text,tk.Listbox):
+                    widget=kind(parent)
+                    self.assertEqual(widget.cget("background"),theme.FIELD)
+                    self.assertEqual(widget.cget("foreground"),theme.TEXT)
+                    self.assertEqual(widget.cget("selectforeground"),theme.TEXT)
+                combo=ttk.Combobox(parent,values=("Choice",))
+                popdown=root.tk.call("ttk::combobox::PopdownWindow",str(combo))
+                listbox=popdown+".f.l"
+                self.assertEqual(root.tk.call(listbox,"cget","-background"),theme.FIELD)
+                self.assertEqual(root.tk.call(listbox,"cget","-foreground"),theme.TEXT)
+            root.update_idletasks()
+        finally:
+            root.destroy()
+
     def test_important_text_contrast(self):
         pairs=[(theme.TEXT,theme.BG),(theme.MUTED,theme.BG),
                (theme.TEXT,theme.FIELD),(theme.MUTED,theme.SURFACE),

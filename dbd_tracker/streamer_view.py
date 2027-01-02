@@ -42,7 +42,7 @@ def open_streamers(parent,controller,language):
     lang=tk.StringVar(master=page,value=settings.language)
     tolerance=tk.StringVar(master=page,value=str(settings.nickname_tolerance))
     providers={"decapi":tr("DecAPI · без авторизации","DecAPI · no sign-in"),
-               "heatsync":tr("Heatsync + DecAPI · эксперимент","Heatsync + DecAPI · experimental"),
+               "heatsync":tr("Heatsync + DecAPI","Heatsync + DecAPI"),
                "official":tr("Официальный Twitch API","Official Twitch API")}
     provider=tk.StringVar(master=page,value=providers[settings.provider])
     def mode():
@@ -66,7 +66,7 @@ def open_streamers(parent,controller,language):
     ttk.Label(settings_panel,text=tr("Настройки","Settings"),style="Section.TLabel").pack(anchor="w")
     ttk.Checkbutton(settings_panel,text=tr("Включить определение стримеров","Enable streamer detection"),variable=enabled,command=save).pack(anchor="w",pady=(4,2))
     ttk.Checkbutton(settings_panel,text=tr("Показывать TV для каналов вне эфира","Show TV for offline channels"),variable=offline,command=save).pack(anchor="w",pady=(2,12))
-    ttk.Checkbutton(settings_panel,text=tr("Фоновый захват окна (эксперимент)","Background window capture (experimental)"),variable=background,command=save).pack(anchor="w",pady=(0,2))
+    ttk.Checkbutton(settings_panel,text=tr("Фоновый захват окна","Background window capture"),variable=background,command=save).pack(anchor="w",pady=(0,2))
     warning=ttk.Label(settings_panel,text=tr("Windows может показывать жёлтую рамку. При выключении захват работает в активном окне DBD.","Windows may display a yellow border. When disabled, capture runs in the active DBD window."),style="Muted.TLabel",wraplength=320)
     warning.pack(anchor="w",pady=(0,10));wraps.append(warning)
     row=ttk.Frame(settings_panel);row.pack(fill="x",pady=(0,10))

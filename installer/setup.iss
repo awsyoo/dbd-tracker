@@ -42,9 +42,13 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [Files]
 Source: "..\dist\DBDTracker\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
+[InstallDelete]
+Type: files; Name: "{autoprograms}\DBD Tracker (Qt).lnk"
+Type: filesandordirs; Name: "{app}\_internal\PySide6"
+Type: filesandordirs; Name: "{app}\_internal\shiboken6"
+
 [Icons]
 Name: "{autoprograms}\DBD Tracker"; Filename: "{app}\DBDTracker.exe"; WorkingDir: "{app}"
-Name: "{autoprograms}\DBD Tracker (Qt)"; Filename: "{app}\DBDTracker.exe"; Parameters: "--qt-ui"; WorkingDir: "{app}"
 Name: "{autodesktop}\DBD Tracker"; Filename: "{app}\DBDTracker.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]

@@ -174,7 +174,7 @@ def initial_placement(name,size):
 
 
 class TemplateCalibration:
-    """Separate from Qt's existing calibration.json, so neither UI mutates the other."""
+    """The saved template placements are independent of legacy calibration files."""
     svg_templates=True
     def __init__(self,path):
         self.path=Path(path);self._lock=RLock();self.revision=0;self.error=""

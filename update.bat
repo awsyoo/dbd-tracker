@@ -17,7 +17,7 @@ if not exist ".venv\Scripts\python.exe" (
   call install.bat
   if errorlevel 1 goto fail
 )
-".venv\Scripts\python.exe" -m pip install -r requirements.txt -r requirements-qt.txt
+".venv\Scripts\python.exe" -m pip install -r requirements.txt
 if errorlevel 1 goto fail
 ".venv\Scripts\python.exe" -m pip check
 if errorlevel 1 goto fail

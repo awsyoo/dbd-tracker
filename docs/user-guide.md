@@ -16,6 +16,10 @@ The installer is not code-signed. Windows may show an unknown-publisher warning;
 
 The first-run setup wizard offers language, nickname, balanced or lower-CPU capture profiles, and a demo match. Leave timeline recording off if you only want post-match statistics. Automatic map detection can be disabled independently of the timeline. Older matches retain an unknown map until edited.
 
+### Calibration before the first match
+
+[Align the six templates](calibration.md) for the scoreboard, lobby roles, shared match HUD and both map sources. Each module requires its own saved regions at the current resolution. TAB can reveal the map without ending the match or clearing the log; F9 prefills the confirmed map.
+
 ### Notifications
 
 Open **Notifications** (bell) in the top bar to see match saves, history edits, ZIP transfers, synchronization, settings, errors and updates. Filter unread items or errors and warnings, mark one or all as read, or clear the list. Automatic update checks do not interrupt work with a dialog; select an update notification and choose Check for updates to confirm installation. The last 200 notifications are retained locally. Repeated errors within a minute are grouped. Nicknames, paths and raw exception messages are not stored.
@@ -24,19 +28,19 @@ Open **Notifications** (bell) in the top bar to see match saves, history edits, 
 
 All core sections now share one window, and filters stay in place when switching between them. Open the searchable command menu with **Ctrl+K** (also available by mouse). **Ctrl+1–6** switch between Overview, My statistics, Match history, Players, Characters, and Perks & builds. **Ctrl+7** opens Overlays, **Ctrl+8** opens Live match log, and **Ctrl+9** opens Encounter graph. F9 records the scoreboard; the Test match and Settings buttons are in the sidebar. Exports, optional Google Sheets sync and updates are available from the command menu.
 
-### Twitch streamer badges (experimental)
+### Twitch streamer badges
 
-In **Overlays → Streamers**, enable the module with the default DecAPI provider (no login), or connect official Twitch. It reads floating names above survivors in a killer lobby, skips recognizable anonymous character names, and shows matching public Twitch channel status next to the visible nickname. Pending, no-channel, offline and live badges are shown beside the names; the Lobby activity panel explains the recognition and lookup status. No gameplay stream is opened. [Setup and limitations](streamers.md).
+In **Overlays → Streamers**, enable the module with the default DecAPI provider (no login), or connect official Twitch. It reads calibrated nickname regions in either lobby role, skips recognizable anonymous character names, and shows matching public Twitch channel status next to the visible nickname. Pending, no-channel, offline and live badges are shown beside the names; the Lobby activity panel explains the recognition and lookup status. No gameplay stream is opened. [Setup and limitations](streamers.md).
 
-### HUD timers (experimental)
+### HUD timers
 
-In **Overlays → Timers**, align the four circles with your survivor portraits; detection signatures are built in. Enable the independent Will to Live (Decisive Strike) and Endurance countdowns. An optional recovery countdown estimates up to 10 seconds after a survivor is healed from dying to injured. This estimates possible duration, not actual equipped perks. The purple ring shows the Will to Live estimate; the yellow shield ring shows Endurance. An independent hook-stage countdown estimates the current stage from the visible life bar, including inferred pauses. Buttons 1–4 preview the timers, and size and opacity are adjustable. No screenshots or game files are stored. See [setup and limitations](hook-timers.md).
+Calibrate **Match HUD** once for both roles, then open **Overlays → Timers**; detection signatures are built in. Enable the independent Will to Live (Decisive Strike) and Endurance countdowns. An optional recovery countdown estimates up to 10 seconds after a survivor is healed from dying to injured. This estimates possible duration, not actual equipped perks. The purple ring shows the Will to Live estimate; the yellow shield ring shows Endurance. An independent hook-stage countdown estimates the current stage from the visible life bar when supported by the calibrated HUD, including inferred pauses. Buttons 1–4 preview the timers, and size and opacity are adjustable. No screenshots or game files are stored. See [setup and limitations](hook-timers.md).
 
-### Clock map overlay (experimental)
+### Clock map overlay
 
-Open **Overlays** (Ctrl+7) to explicitly enable the separate clock callout module. Download missing Classic images directly from Hens for local use or import your own, set position, size and opacity, and test the window. F10 hides or resumes it. Artwork is not bundled pending permission; automatic detection is experimental. See [setup and limitations](map-overlay.md).
+Open **Overlays** (Ctrl+7) to explicitly enable the separate clock callout module. Download missing Classic images directly from Hens for local use or import your own, set position, size and opacity, and test the window. Ctrl+Alt+M (fallback Ctrl+Alt+F11) toggles only the map. F10 toggles all overlays. The caption shows registered shortcuts. Artwork is not bundled pending permission. Calibrate both the intro and TAB map regions. See [setup and limitations](map-overlay.md).
 
-**Overlay layout:** open **Overlays → Layout** to drag the map, calibrate the four HUD portraits separately for killer and survivor, and adjust the position and size of Twitch badges relative to nicknames. Use the built-in preview, load a screenshot or capture the foreground game once after three seconds. Save to apply; preview images are not stored.
+**Overlay layout:** open **Overlays → Layout** to drag the map and adjust display settings. HUD and nickname recognition are calibrated in **Calibration**; Twitch badges stay centered above nickname regions. Use the built-in preview, load a screenshot or capture the foreground game once after three seconds. Save to apply; preview images are not stored.
 
 Map detection for match history is independent of the callout overlay and the timeline, is enabled by default in Settings, and does not require map artwork. The detected map is prefilled in the F9 review; you can correct it there.
 
@@ -73,7 +77,7 @@ Click **Test match** in the main window to explore the review screen and search 
 
 ### Record your first match
 
-After each match, open **MATCH SCOREBOARD** and keep it visible until capture. Automatic recording is enabled by default in Settings → General. Reliable results are saved automatically; uncertain results open the review dialog (Save / Ctrl+Enter). Unknown perks remain unknown and can be edited in history. If automatic detection fails, press **F9** to capture manually. The tracker locates the repeated scoreboard grid across different resolutions and UI scales; unfamiliar layouts may still need a corrected game UI scale or manual review. Anonymous players are included in match and perk statistics, but their nicknames are not recorded. Visible nicknames are retained even when a player is replaced by a bot.
+After each match, open **MATCH SCOREBOARD** and keep it visible until capture. Automatic recording is enabled by default in Settings → General. Reliable results are saved automatically; uncertain results open the review dialog (Save / Ctrl+Enter). Unknown perks remain unknown and can be edited in history. If automatic detection fails, press **F9** to capture manually. The tracker reads only the 39 saved scoreboard fields at the calibrated resolution. Recalibrate after changing resolution or UI scale. Anonymous players are included in match and perk statistics, but their nicknames are not recorded. Visible nicknames are retained even when a player is replaced by a bot.
 
 Example of the encounter summary (fictional data):
 
@@ -98,7 +102,7 @@ Use Settings → Performance to adjust each module's maximum capture rate with a
 
 The live match log measures fast HUD scans separately from background OCR. Raising capture limits does not speed up text inference; injuries, hooks and chase indicators are confirmed independently. Late text results retain their capture time. The game HUD must be visible and calibrated for reliable state detection.
 
-**Timeline:** recording HUD events is experimental and off by default. Enable it in Settings or Live match log (Ctrl+8). Recording starts when the map name is confirmed, even if its overlay is disabled, or when the gameplay HUD is verified. After saving with F9, open Timeline in match history. Filter multiple event categories using checkboxes, zoom the timeline and select events. Main statistics, sessions, player cards and heatmap do not require timeline data. See [timeline setup and limitations](timeline.md).
+**Timeline:** recording HUD events is off by default. Enable it in Settings or Live match log (Ctrl+8). Recording starts when the map name is confirmed, even if its overlay is disabled, or when the gameplay HUD is verified. After saving with F9, open Timeline in match history. Filter multiple event categories using checkboxes, zoom the timeline and select events. Main statistics, sessions, player cards and heatmap do not require timeline data. See [timeline setup and limitations](timeline.md).
 
 Optional overlays are independent of match recording. They use visible screen data only; their use is not approved by Behaviour Interactive. Read each module's limitations before enabling it.
 

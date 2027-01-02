@@ -63,7 +63,7 @@ class PortalWindow:
         # Settings and player positions are mutable on the core owner.
         if self.name=="maps":
             # The core's presentation adapter prepares immutable decoded pixels.
-            # No disk reads or Pillow decoding in the Qt event loop.
+            # No disk reads or Pillow decoding in the UI event loop.
             from PIL import Image
             path,rect,cfg,*hint=args
             key=(path,path.stat().st_mtime_ns)

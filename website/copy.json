@@ -8,8 +8,8 @@
     "Бесплатный трекер матчей Dead by Daylight для Windows с открытым кодом. Локальная история, игроки, перки и личная статистика."
   ],
   "title": [
-    "Your matches, in focus",
-    "Твои матчи крупным планом"
+    "Match tracker for Windows",
+    "Трекер матчей для Windows"
   ],
   "skip": [
     "Skip to content",
@@ -28,16 +28,16 @@
     "Установка"
   ],
   "headline": [
-    "Every match.",
-    "Твои матчи."
+    "Dead by Daylight",
+    "Dead by Daylight"
   ],
   "headline2": [
-    "In focus.",
-    "Твоя история."
+    "match tracker.",
+    "Трекер матчей."
   ],
   "intro": [
-    "Record your Dead by Daylight matches with one keypress. Explore your performance, recurring players and the builds you actually encounter.",
-    "Сохраняй матчи Dead by Daylight одной клавишей. Следи за своими результатами, повторными встречами и билдами игроков."
+    "Automatic match history, player and build statistics, map callouts, HUD timers, Twitch badges and a live match log.",
+    "Автоматическая история матчей, статистика игроков и билдов, карты, таймеры HUD, плашки Twitch и журнал матча."
   ],
   "downloadlabel": [
     "Download for Windows",
@@ -244,12 +244,12 @@
     "Частота выбора не доказывает эффективность перка."
   ],
   "demodisclaimer": [
-    "Web demonstration of the desktop app's features, not a screenshot. No real match data.",
-    "Веб-демонстрация функций приложения, не снимок экрана. Без реальных данных матчей."
+    "Interactive demo with fictional match data.",
+    "Интерактивное демо с вымышленными данными."
   ],
   "strip1": [
-    "Manual capture also available",
-    "Доступен ручной захват"
+    "Manual match recording",
+    "Ручная запись матча"
   ],
   "strip2": [
     "No account required",
@@ -260,12 +260,12 @@
     "Русский и английский"
   ],
   "featureheading": [
-    "More than a scoreboard.",
-    "Больше, чем итоговый экран."
+    "Match history and analytics",
+    "История и аналитика"
   ],
   "featurelead": [
-    "Your matches become a searchable record, not a collection of forgotten screenshots.",
-    "Матчи превращаются в историю, которую можно искать, анализировать и редактировать."
+    "Search and edit saved matches, explore player encounters and compare builds.",
+    "Поиск и редактирование матчей, повторные встречи, сравнение билдов."
   ],
   "f1": [
     "A match history you can edit",
@@ -316,16 +316,16 @@
     "Подробнее"
   ],
   "optional": [
-    "Optional tools · experimental",
-    "Дополнительные инструменты · экспериментальные"
+    "Live tools",
+    "Игровые инструменты"
   ],
   "toolsheading": [
-    "Useful during the trial, too.",
-    "Полезно и во время матча."
+    "During the match",
+    "Во время матча"
   ],
   "toolslead": [
-    "Enable only what you need. Each module has independent capture settings. Recognition is based on visible screen information and can be inaccurate.",
-    "Включай только нужное. У каждого модуля свои настройки захвата. Распознавание основано на видимом интерфейсе и может ошибаться."
+    "Calibrate the relevant screen regions. Enable each module separately.",
+    "Настрой нужные области экрана. Каждый модуль включается отдельно."
   ],
   "docs": [
     "Read the documentation",
@@ -344,28 +344,28 @@
     "Карты для координации"
   ],
   "mapsdesc": [
-    "Automatic map detection and optional clock overlay. Import artwork separately.",
-    "Автоопределение карты и оверлей с часами. Изображения импортируются отдельно."
+    "Map detection at intro and on TAB; map-only shortcut Ctrl+Alt+M (fallback Ctrl+Alt+F11). Import artwork separately.",
+    "Распознавание при загрузке и по TAB. Только карта: Ctrl+Alt+M (резерв Ctrl+Alt+F11). Изображения импортируются отдельно."
   ],
   "streamers": [
     "Twitch lobby badges",
     "Индикаторы Twitch в лобби"
   ],
   "streamersdesc": [
-    "Possible matches for visible nicknames and public live status.",
-    "Возможные совпадения по видимым никам и публичный статус трансляции."
+    "Public Twitch channel status and encounter count above calibrated nicknames in both lobby roles.",
+    "Публичный статус Twitch и число встреч над откалиброванными никами в обоих типах лобби."
   ],
   "timeline": [
     "Match timeline",
     "Хронология матча"
   ],
   "timelinedesc": [
-    "Record visible HUD events with filters. Recording is off by default.",
-    "Запись видимых событий HUD с фильтрами. По умолчанию отключена."
+    "Survivor states, visible events and objectives. The journal survives TAB and temporary HUD loss.",
+    "Состояния выживших, видимые события и цели. Журнал сохраняется при TAB и временной потере HUD."
   ],
   "startheading": [
-    "Ready in three steps.",
-    "Три шага до первой записи."
+    "Installation and setup",
+    "Установка и настройка"
   ],
   "startlead": [
     "No Python, Git or Google Sheets setup is needed for the Windows installer.",
@@ -380,20 +380,20 @@
     "Скачай установщик Windows x64 из GitHub Releases и запусти его."
   ],
   "step2": [
-    "Set up your profile",
-    "Настрой профиль"
+    "Profile and calibration",
+    "Профиль и калибровка"
   ],
   "step2d": [
-    "Launch DBD Tracker, choose a language and your nickname. Try the built-in test match.",
-    "Запусти DBD Tracker, выбери язык и укажи ник. Опробуй встроенный тестовый матч."
+    "Choose your language and nickname. Align the calibration templates for the features you use. Try the test match.",
+    "Выбери язык и ник. Настрой шаблоны калибровки нужных функций. Попробуй тестовый матч."
   ],
   "step3": [
     "Open the final scoreboard",
     "Открой итоговую таблицу"
   ],
   "step3d": [
-    "Open MATCH SCOREBOARD after a match. Reliable results are saved automatically, and uncertain ones open for review. F9 is still available.",
-    "После матча открой MATCH SCOREBOARD. Надёжные данные сохраняются автоматически, сомнительные доступны для проверки. F9 остаётся доступной."
+    "Open MATCH SCOREBOARD after a match. Reliable results are saved automatically; F9 allows manual capture and review.",
+    "Открой итоговую таблицу после матча. Надёжные результаты сохраняются автоматически; F9 позволяет записать матч вручную."
   ],
   "unsigned": [
     "The installer is not code-signed. Windows may display an unknown-publisher warning. Download only from the official Releases page.",

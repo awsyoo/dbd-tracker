@@ -33,7 +33,7 @@ from dbd_tracker.capture.window_manager import GameWindow, select_game_window, f
 from dbd_tracker.map_stats import canonical_map_id,map_label,map_choices
 from scripts.update_app import latest_release, validate_checkout, UpdateRateLimited
 
-VERSION = "0.18.5"
+VERSION = "0.19.0"
 FROZEN = bool(getattr(sys, "frozen", False))
 # Bundled assets are in PyInstaller's _internal directory, not beside the exe.
 ROOT = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parents[1]
@@ -4114,13 +4114,13 @@ def run_gui(cfg, store, *, preview_driver=None):
             stop.wait(.5)
     def hotkey_loop():
         u=ctypes.windll.user32
-        from dbd_tracker.hotkeys import registered_hotkeys, CAPTURE_ID, OVERLAYS_ID, MAP_ID
+        from dbd_tracker.hotkeys import registered_hotkeys, active_map_shortcut, CAPTURE_ID, OVERLAYS_ID, MAP_ID, MAP_FALLBACK_ID
         with registered_hotkeys(u) as registered:
             if CAPTURE_ID not in registered:
                 events.put(("notice","f9_error"))
                 events.put(("complete",L("Не удалось зарегистрировать F9. Возможно, клавиша уже занята."),False))
             if OVERLAYS_ID not in registered:events.put(("overlay_key_error",))
-            events.put(("map_hotkeys",MAP_ID in registered,OVERLAYS_ID in registered))
+            events.put(("map_hotkeys",active_map_shortcut(registered),OVERLAYS_ID in registered))
             for msg in hotkey_messages(u,stop,wintypes.MSG()):
                 if msg.message!=0x0312 or msg.wParam not in registered:continue
                 if msg.wParam==CAPTURE_ID:
@@ -4135,7 +4135,7 @@ def run_gui(cfg, store, *, preview_driver=None):
                         events.put(("manual_capture_error","F9 capture is already in progress"))
                 elif msg.wParam==OVERLAYS_ID:
                     events.put(("overlay_toggle",))
-                elif msg.wParam==MAP_ID:
+                elif msg.wParam in (MAP_ID,MAP_FALLBACK_ID):
                     events.put(("map_toggle",))
     def capture_worker(request):
         if stop.is_set():
@@ -4390,8 +4390,8 @@ def main():
     p.add_argument("--import-perks",type=Path,help="Import local perk reference PNGs/ZIP without changing the game")
     p.add_argument("--import-outcomes",type=Path,help="Import labelled local outcome icon crops")
     p.add_argument("--self-test",action="store_true",help="Initialize the OCR engine without using game data")
-    p.add_argument("--qt-ui",action="store_true",help="Launch the experimental production Qt interface")
-    p.add_argument("--legacy-ui",action="store_true",help="Launch the calibrated Tkinter interface (default)")
+    # Preserve old launch shortcuts while always opening the supported interface.
+    p.add_argument("--legacy-ui","--qt-ui",action="store_true",help=argparse.SUPPRESS)
     args=p.parse_args()
     if args.import_outcomes:
         from dbd_tracker.recognition.detectors.outcomes import OutcomeClassifier
@@ -4425,9 +4425,8 @@ def main():
     if args.image or args.sync:
         cfg=config(require_nick=True)
     if args.image:
-        from dbd_tracker.calibration import CalibrationStore
         from dbd_tracker.template_calibration import TemplateCalibration
-        calibration=CalibrationStore(DATA/"calibration.json") if args.qt_ui else TemplateCalibration(DATA/"template-calibration.json")
+        calibration=TemplateCalibration(DATA/"template-calibration.json")
         rows=Reader(cfg,calibration=calibration).read(Image.open(args.image))
         print(json.dumps([asdict(r) for r in rows],ensure_ascii=False,indent=2))
         return
@@ -4458,11 +4457,7 @@ def main():
         cfg=config(require_nick=False)
         store=store_for_gui(DATA/"dbd.sqlite",language_of(cfg))
         if store is None:return
-        if args.qt_ui and not args.legacy_ui:
-            from dbd_tracker.ui.production import run_production
-            update_tag=run_production(cfg,store)
-        else:
-            update_tag=run_gui(cfg,store)
+        update_tag=run_gui(cfg,store)
     finally:
         if installed_mutex:kernel.CloseHandle(installed_mutex)
         kernel.CloseHandle(mutex)

@@ -212,6 +212,27 @@ class MapOverlayTests(unittest.TestCase):
         self.assertEqual(map_hint("ru",False,True),"F10 · Все оверлеи")
         self.assertEqual(map_hint("en",False,False),"")
 
+    def test_map_shortcut_fallback_and_unavailable(self):
+        from dbd_tracker.hotkeys import (registered_hotkeys, active_map_shortcut,
+                                         map_hint, MAP_ID, MAP_FALLBACK_ID, OVERLAYS_ID)
+        for fallback_ok in (True,False):
+            with self.subTest(fallback_ok=fallback_ok):
+                user32=Mock()
+                user32.RegisterHotKey.side_effect=[True,True,False,fallback_ok]
+                with registered_hotkeys(user32) as keys:
+                    self.assertNotIn(MAP_ID,keys)
+                    self.assertEqual(MAP_FALLBACK_ID in keys,fallback_ok)
+                    self.assertIn(OVERLAYS_ID,keys)
+                    key=active_map_shortcut(keys)
+                    self.assertEqual(key,"Ctrl+Alt+F11" if fallback_ok else "")
+                    hint=map_hint("en",key,True)
+                    self.assertEqual(hint, ("Ctrl+Alt+F11 · Show / hide  |  " if fallback_ok else "")+
+                                     "F10 · All overlays")
+                user32.RegisterHotKey.assert_any_call(None,MAP_FALLBACK_ID,0x4003,0x7A)
+                self.assertEqual(MAP_FALLBACK_ID in [c.args[1] for c in user32.UnregisterHotKey.call_args_list],
+                                 fallback_ok)
+        self.assertEqual(map_hint("ru",True,True),"Ctrl+Alt+M · Скрыть / показать  |  F10 · Все оверлеи")
+
     def test_finish_and_toggle_invalidates_work(self):
         with tempfile.TemporaryDirectory() as d:
             c=OverlayController(Mock(),Path(d),lambda:None)
@@ -255,6 +276,7 @@ class MapOverlayTests(unittest.TestCase):
                 win.destroy();page.destroy();c.close()
         finally:root.destroy()
 
+    @unittest.skipUnless(sys.platform=="win32" or os.environ.get("DISPLAY"),"Requires desktop")
     def test_native_map_calibration_saves_each_region_independently(self):
         import tkinter as tk
         from tkinter import ttk

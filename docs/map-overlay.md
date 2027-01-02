@@ -1,4 +1,4 @@
-# Clock callout overlay (experimental)
+# Clock callout overlay
 
 A separate, optional local module. It is disabled by default and does not modify match history, Google Sheets, game memory, game input or game files. Use the in-game windowed fullscreen mode; exclusive fullscreen may not display an ordinary desktop overlay. Behaviour Interactive has not approved this module, so no guarantee against warnings or bans can be made.
 
@@ -10,12 +10,12 @@ Imports are saved only under the application's local data directory, `data/overl
 ## Use
 1. Download or import images, select an image and test the overlay for eight seconds.
 2. Set position by dragging the map within the screen-placement preview. Set its width and opacity; choose the game display or the first other monitor.
-3. Enable the overlay explicitly. Automatic detection reads small screen regions only while the verified DBD game window is foreground and the tracker is not busy. Two consistent OCR observations are required. It does not save the screenshots or transmit them.
+3. In **Calibration**, align **Map intro** and **Map TAB** for the current resolution. Enable the overlay explicitly. Automatic detection reads calibrated screen regions only while the verified DBD game window is foreground and the tracker is not busy. Two consistent OCR observations are required. It does not save the screenshots or transmit them.
 4. English game text is the default using the existing RapidOCR engine. The Russian catalog works in the UI/manual selection; Russian OCR uses a compatible local recognizer at `data/overlays/models/cyrillic.onnx`. Enabling the Twitch lobby scanner downloads the pinned RapidOCR Cyrillic model in the background if it is missing, verifies SHA-256 and uses the embedded dictionary (legacy custom models may also use `cyrillic.txt`). No screenshots or nicknames are sent to the model host. If a model is unavailable or detection is uncertain, use manual selection.
-5. The actual overlay is click-through on Windows; F10 temporarily hides/resumes it. F9 clears the map overlay before the normal scoreboard capture. Auto mode also tries to recognize the visible endgame Continue button. If automatic detection is missed, choose the map manually. Manual selection never locks out automatic detection: two agreeing observations of the next map replace it. The program samples the map banner every 0.8 seconds while searching (1.25 seconds after confirmation), and samples the end area at most once per 2.5 seconds.
+5. The actual overlay is click-through on Windows. Ctrl+Alt+M (fallback Ctrl+Alt+F11) hides/resumes only the map; F10 toggles all overlays. The caption displays the keys that Windows successfully registered. TAB reads the calibrated map field without ending the match. F9 captures the scoreboard with the last confirmed map. A manually selected overlay image does not override the recorded match map. If detection is uncertain, correct the map during review.
 6. Switch off the overlay whenever not needed.
 
-The OCR timing and crop locations are initial heuristics. Real game banner screenshots across display resolutions, language settings and HUD scales are necessary to validate them. Do not treat a missing or ambiguous map as a confirmed match. Manual selection is the fallback.
+Recognition is limited to saved regions at the current resolution. [Calibration instructions](calibration.md). Do not treat a missing or ambiguous map as a confirmed match. Manual selection is the fallback.
 
 ## Attribution and permission
 - [Hens Callouts](https://hens333.com/callouts/): names of maps and old variants; artwork by Lethia and diesermerlin. No artwork bundled; ask both rights holders (via Hens) for explicit distribution permission, including releases and future updates.

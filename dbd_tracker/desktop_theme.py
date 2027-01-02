@@ -129,6 +129,20 @@ def apply_theme(root):
         "*Entry.foreground": TEXT, "*Entry.relief": "flat",
         "*Entry.highlightBackground": BORDER, "*Entry.highlightColor": FOCUS,
         "*Entry.highlightThickness": 1,
+        # Native Tk fields and the combobox dropdown inherit these options.
+        "*Entry.readonlyBackground": FIELD, "*Entry.disabledBackground": SURFACE,
+        "*Entry.disabledForeground": MUTED, "*Entry.insertBackground": TEXT,
+        "*Spinbox.background": FIELD, "*Spinbox.foreground": TEXT,
+        "*Spinbox.readonlyBackground": FIELD, "*Spinbox.disabledBackground": SURFACE,
+        "*Spinbox.disabledForeground": MUTED, "*Spinbox.insertBackground": TEXT,
+        "*Spinbox.buttonBackground": FIELD, "*Spinbox.highlightBackground": BORDER,
+        "*Spinbox.highlightColor": FOCUS, "*Spinbox.highlightThickness": 1,
+        "*Text.background": FIELD, "*Text.foreground": TEXT,
+        "*Text.insertBackground": TEXT, "*Text.selectBackground": SELECTION,
+        "*Text.selectForeground": TEXT,
+        "*TCombobox*Listbox.background": FIELD, "*TCombobox*Listbox.foreground": TEXT,
+        "*TCombobox*Listbox.selectBackground": SELECTION,
+        "*TCombobox*Listbox.selectForeground": TEXT,
     }.items():
         root.option_add(pattern,value)
     style=ttk.Style(root)
@@ -186,15 +200,23 @@ def apply_theme(root):
     style.configure("Capture.Horizontal.TScale",background=ACCENT,troughcolor=FIELD,bordercolor=BG,
                     lightcolor=ACCENT,darkcolor=ACCENT)
     style.map("Capture.Horizontal.TScale",background=[("active",ACCENT_HOVER)])
-    style.configure("TEntry",fieldbackground=FIELD,foreground=TEXT,insertcolor=TEXT,
-                    padding=(8,5),bordercolor=BORDER,lightcolor=FIELD,darkcolor=FIELD)
-    style.map("TEntry",bordercolor=[("focus",FOCUS)],fieldbackground=[("disabled",SURFACE)])
-    style.configure("TCombobox",fieldbackground=FIELD,background=FIELD,foreground=TEXT,
-                    arrowcolor=MUTED,padding=(5,3),bordercolor=BORDER,lightcolor=FIELD,darkcolor=FIELD)
-    style.map("TCombobox",fieldbackground=[("readonly",FIELD),("disabled",SURFACE)],
-              foreground=[("readonly",TEXT),("disabled",MUTED)],
-              selectbackground=[("readonly",FIELD)],selectforeground=[("readonly",TEXT)],
-              bordercolor=[("focus",FOCUS)],background=[("active","#373A40")])
+    # The clam defaults include white field surfaces for some widget states.
+    # Explicit state maps override those defaults in every page and child dialog.
+    for name in ("TEntry","TSpinbox","TCombobox"):
+        style.configure(name,fieldbackground=FIELD,background=FIELD,foreground=TEXT,
+                        insertcolor=TEXT,selectbackground=SELECTION,selectforeground=TEXT,
+                        arrowcolor=TEXT,padding=(8,5),bordercolor=BORDER,
+                        lightcolor=FIELD,darkcolor=FIELD)
+        style.map(name,
+                  fieldbackground=[("disabled",SURFACE),("readonly",FIELD),("!disabled",FIELD)],
+                  foreground=[("disabled",MUTED),("!disabled",TEXT)],
+                  selectbackground=[("disabled",SURFACE),("!disabled",SELECTION)],
+                  selectforeground=[("disabled",MUTED),("!disabled",TEXT)],
+                  bordercolor=[("focus",FOCUS),("!focus",BORDER)],
+                  background=[("disabled",SURFACE),("active","#373A40"),("!disabled",FIELD)],
+                  arrowcolor=[("disabled",MUTED),("!disabled",TEXT)],
+                  lightcolor=[("disabled",SURFACE),("!disabled",FIELD)],
+                  darkcolor=[("disabled",SURFACE),("!disabled",FIELD)])
     style.configure("TCheckbutton",background=BG,indicatorbackground=FIELD,
                     indicatorforeground=TEXT,indicatormargin=(0,0,6,0),padding=(0,4))
     style.map("TCheckbutton",background=[("active",BG)],indicatorbackground=[("selected",ACCENT)])

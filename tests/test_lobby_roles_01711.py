@@ -86,19 +86,6 @@ class LobbyRoles(unittest.TestCase):
         self.assertTrue(previews)
         self.assertTrue(all(o.nickname!="OwnProfil" for o in previews[0]))
 
-    def test_qt_label_distinguishes_role_and_unknown_phase(self):
-        try:
-            from dbd_tracker.ui.production import ProductionShell
-        except ModuleNotFoundError:
-            self.skipTest("Install requirements-qt.txt")
-        shell=Mock()
-        shell.tr=lambda ru,en:ru
-        label=lambda **s:ProductionShell.twitch_lobby_status(shell,s)
-        self.assertEqual(label(phase="lobby",twitch_lobby_role="survivor"),"Обнаружено лобби за выжившего")
-        self.assertEqual(label(phase="lobby",twitch_lobby_role="killer"),"Обнаружено лобби за убийцу")
-        self.assertNotIn("Вне лобби",label(phase="unknown"))
-        self.assertEqual(label(phase="match"),"Вне лобби")
-
     def test_role_not_retained_on_frozen_journal(self):
         from dbd_tracker.streamer_journal import lobby_status_text
         j=LobbyJournal()

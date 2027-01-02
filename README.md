@@ -4,7 +4,7 @@
 
 **Free, open-source Dead by Daylight match tracker for Windows.**
 
-Turn your scoreboard into a searchable match history. See your progress, which players you meet again, and the perks and builds that appear in your games. No account or cloud OCR required.
+Record matches, analyze your performance, track repeat encounters and use live overlays. No account or cloud recognition required.
 
 [![Windows tests](https://github.com/awsyoo/dbd-tracker/actions/workflows/tests.yml/badge.svg)](https://github.com/awsyoo/dbd-tracker/actions/workflows/tests.yml)
 [![Latest release](https://img.shields.io/github/v/release/awsyoo/dbd-tracker)](https://github.com/awsyoo/dbd-tracker/releases/latest)
@@ -26,7 +26,8 @@ Windows 10/11 (64-bit). No Python, Git or Google Sheets setup required.
 
 1. [Download the latest release](https://github.com/awsyoo/dbd-tracker/releases/latest) and run the file ending in `Windows-x64-Setup.exe`.
 2. Open DBD Tracker, choose your language and enter your in-game nickname.
-3. After a match, open **MATCH SCOREBOARD**. Reliable results are saved automatically; review uncertain fields. F9 remains available for manual capture.
+3. Open **Calibration** and align the templates for the features you use ([instructions](docs/calibration.md)).
+4. After a match, open **MATCH SCOREBOARD**. Reliable results are saved automatically; review uncertain fields. F9 remains available for manual capture.
 
 Character and perk names, translations and aliases update independently of application releases ([catalog updates](docs/user-guide.md#catalog-updates)).
 
@@ -34,11 +35,11 @@ Use the release-notes icon in the top bar to read changes after updates, even of
 
 Try **Test match** without opening the game. It uses example data and never writes to your history.
 
-**Public beta:** recognition is best-effort and may require correction. The installer is unsigned; download only from official Releases. [Installation, upgrades and migration](docs/windows-installer.md).
+**Preparing for 1.0:** the listed features are supported. Recognition may require correction. The installer is unsigned; download only from official Releases. [Installation, upgrades and migration](docs/windows-installer.md).
 
-## Calibration (0.18)
+## Calibration
 
-Tkinter is the default interface. Open **Calibration**, load or capture the relevant game screenshot and align each of the six SVG templates. F9 still captures matches. Qt remains available through `--qt-ui` with its own existing calibration system. Match history is shared.
+Open **Calibration**, capture or import a game screenshot and align each of the six SVG templates. Recognition runs only in calibrated regions; missing or resolution-mismatched templates disable the affected recognition. One shared HUD calibration serves both roles. [Calibration guide](docs/calibration.md).
 
 ## Personal statistics
 
@@ -46,11 +47,11 @@ Escape rate, average kills, best streaks, map results, character performance, ac
 
 [Export and import ZIP](docs/user-guide.md#data-transfer) to move your local history and selected preferences to another PC.
 
-## Optional experimental tools
+## Live match tools
 
 [Clock maps](docs/map-overlay.md) · [HUD timers](docs/hook-timers.md) · [Twitch lobby lookup](docs/streamers.md) · [Match timeline](docs/timeline.md).
 
-These tools are independent of F9 tracking. Live overlays are not officially approved by Behaviour Interactive; gameplay-related permissions are being clarified. Timeline is off by default. Hens artwork is not bundled. [Limitations and rights review](docs/release-readiness.md).
+Enable the modules separately. **TAB** reads the map without clearing the match log; **F9** uses the confirmed map. **Ctrl+Alt+M** (fallback **Ctrl+Alt+F11**) toggles only the map; **F10** toggles all overlays. These tools are independent of F9 tracking. Live overlays are not officially approved by Behaviour Interactive; gameplay-related permissions are being clarified. Timeline is off by default. Hens artwork is not bundled. [Limitations and rights review](docs/release-readiness.md).
 
 ## Privacy & documentation
 

@@ -8,6 +8,8 @@ For normal installation, use the Windows installer from [Releases](https://githu
 2. Clone the repository and run `install.bat`, then `start.bat`.
 3. To update a clean source checkout, close the app and run `update.bat`. Use `start-debug.bat` for startup errors.
 
+The supported desktop interface is Tkinter/ttk. No separate UI dependency is needed.
+
 Local user data, credentials, recordings and imported images must never be committed. See [Security](../SECURITY.md).
 
 ## Test, build and release

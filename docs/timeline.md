@@ -1,9 +1,9 @@
-# Match timeline (experimental)
+# Match timeline
 
 The recorder reads only small visible screen regions while DBD is in the foreground.
 It does not access process memory, game files, hook or inject code, automate input,
 save screenshots, or send timeline data to a service. Recording is opt-in by default for new configurations. Disable it in Settings or using the Record events switch in the live log. Disabling cancels recurring captures, discards stale work, releases the OCR engine after any current native call finishes, and interrupts the current session. Previously saved timelines remain available. The rest of the application does not aggregate timeline data.
-A confirmed map banner starts the timeline before the player HUD appears, even with the map overlay disabled. If no map is confirmed, the recorder starts once the HUD and its objective icon are verified. The generator number can remain unknown. Standard 1v4 HUD only; uncalibrated layouts try several scale hypotheses from the same snapshot before recording. If automatic alignment fails, calibrate portraits in the hook timer settings. Explicit calibration takes precedence. Use the game language in the Maps settings.
+A confirmed map banner starts the timeline before the player HUD appears, even with the map overlay disabled. If no map is confirmed, the recorder starts once the HUD and its objective icon are verified. The generator number can remain unknown. Standard 1v4 HUD only; save the shared Match HUD template in Calibration. An uncalibrated HUD is not analyzed. Only the approved regions and fixed notification/collapse areas are read. [Calibration guide](calibration.md). Use the game language in the Maps settings.
 
 ## Interface
 
@@ -13,8 +13,7 @@ then choose **Timeline** from match history (Ctrl+3). Both are embedded pages.
 Use the independent multi-select menus for lanes, groups and event types.
 Technical and unknown notifications are hidden by default. Scroll to zoom, drag
 to pan, choose a table row or marker to highlight the exact time, or fit the
-selected event. Injury is displayed as points, not a duration band. Chase, hook,
-carry and confirmed actions can have durations; incomplete intervals are hatched.
+selected event. Injury is displayed as points, not a duration band. Hook and carry can have durations; incomplete intervals are hatched. Older saved chase/action events remain viewable.
 Score notices supply action labels, not bloodpoint amounts; redundant chase and
 hook notifications are suppressed.
 
@@ -22,10 +21,8 @@ hook notifications are suppressed.
 
 - Survivor portraits and health states are visible to both roles. The central
   state glyph is evaluated independently of the permanent obsession outline;
-  a chase needs repeated bilateral movement evidence for obsession; static white brackets expire when motion stops. Chase recognition
-  remains experimental.
-- The activity HUD is visible only from survivor gameplay. Ten explicit glyphs
-  are recognized: repair, personal healing/mending, healing/mending another
+  the current strict template does not attempt to infer chase or other uncalibrated action glyphs.
+- Historical recognition supported activity glyphs (not part of the current calibrated HUD): repair, personal healing/mending, healing/mending another
   survivor, blessing/cleansing a totem, killer-power interaction, opening an
   exit gate, recovering while downed, invocation, unlocking a chest.
   Separate healing from mending only on confirmed evidence of a deep wound.
@@ -33,7 +30,7 @@ hook notifications are suppressed.
 - Personal status effects, proficiency indicators, personal perk effects and
   survivor player intent are distinct visual systems; they are not inferred
   from the activity glyph. These are not currently tracked as new timeline events.
-- Isolated generator, exit and hatch icons are checked using both HUD layouts.
+- Generator, exit and hatch icons are checked using the shared calibrated HUD.
   Numeric recognition combines local contrast OCR and confident descriptors.
   A visible exit icon does not establish that a gate has opened; the collapse
   bar confirms collapse, which can also result from closing the hatch.
@@ -56,7 +53,7 @@ Run `python -m unittest discover -s tests -v`. Tests cover state transitions,
 terminal outcomes, action intervals, temporary HUD loss, a stationary obsession
 outline, score suppression, and persistence. Validate using fresh gameplay
 recordings with both roles; supplied reference images and clips are not
-independent validation. The new glyphs are experimental.
+independent validation. Tests are not a guarantee of recognition on all game layouts.
 
 `python scripts/replay_timeline.py match.mp4 --output diagnostics.json`
 analyzes authorized local recordings. Use `--profile` for calibrated HUD

@@ -2,6 +2,13 @@
 
 Recent releases and future changes. The complete historical record is available in the [Russian changelog](CHANGELOG.md). New releases require matching version sections in both files.
 
+## 0.19.0
+
+- Retires the separate Qt interface, dependencies, tests and installer shortcut. Tkinter is the supported desktop interface; old launch options open it for compatibility. Match history and saved calibrations are preserved.
+- Applies readable dark input, numeric and dropdown styles, including selected, focused, read-only and disabled states, throughout the application.
+- Ctrl+Alt+M toggles only the map, with Ctrl+Alt+F11 as a fallback if registration fails. The caption lists registered shortcuts, including F10 for all overlays.
+- Updates the user guides, calibration documentation and bilingual website for the supported live modules and 1.0 preparation. Recognition, privacy and permission limitations remain documented.
+
 ## 0.18.5
 
 - Confirms downed and carried glyphs using shape and contrast inside the calibrated portrait; improves red injury slashes and recovers partially clipped hook glyphs. Weak healthy readings cannot confirm a quick heal.
