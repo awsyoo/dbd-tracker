@@ -40,6 +40,10 @@ class CalibrationPage(ttk.Frame):
         self.lobby_controls=ttk.Label(controls,text=self.t("Ники: перемещение за центр, размер за края","Names: drag inside to move, edges to resize"))
         self.slot_text=tk.StringVar(master=self)
         self.slot_label=ttk.Label(controls,textvariable=self.slot_text)
+        self.hud_control=ttk.Combobox(controls,state="readonly",width=18,values=(
+            self.t("Весь HUD","Entire HUD"),self.t("Значок выхода","Exit icon"),self.t("Значок люка","Hatch icon")))
+        self.hud_control.current(0)
+        self.hud_control.bind("<<ComboboxSelected>>",lambda e:self.redraw())
         ttk.Label(controls,textvariable=self.size_text).pack(side="left",padx=8)
         ttk.Button(controls,text=self.t("Сбросить положение","Reset placement"),command=self.reset).pack(side="right")
         self.canvas=tk.Canvas(self,bg="#17191c",highlightthickness=0,width=650,height=350)
@@ -76,10 +80,13 @@ class CalibrationPage(ttk.Frame):
         self.scale_controls.pack_forget()
         self.lobby_controls.pack_forget()
         self.slot_label.pack_forget()
+        self.hud_control.pack_forget()
         if self.is_lobby():
             self.lobby_controls.pack(side="left")
             self.slot_label.pack(side="left",padx=5)
-        else:self.scale_controls.pack(side="left")
+        else:
+            self.scale_controls.pack(side="left")
+            if self.name=="match-hud":self.hud_control.pack(side="left",padx=6)
 
     def select_template(self,event=None):
         self.name=list(TEMPLATES)[self.select.current()]
@@ -114,7 +121,7 @@ class CalibrationPage(ttk.Frame):
         self.capture_job=self.after(3000,take)
 
     def reset(self,saved=False):
-        self.drag=None;self.selected=None;self.slot_text.set("")
+        self.drag=None;self.selected=None;self.slot_text.set("");self.hud_control.current(0)
         self.update_controls()
         if self.image is None:return
         self.offsets=self.store.offsets(self.name,self.image.size) if saved else {}
@@ -132,6 +139,12 @@ class CalibrationPage(ttk.Frame):
     def shapes(self):
         return (lobby_shapes(self.name,self.image.size,self.rectangles) if self.is_lobby()
                 else placement(self.name,self.image.size,*self.transform,self.offsets))
+
+    def auxiliary_shapes(self,shapes):
+        return hud_auxiliary_shapes(shapes,self.image.size,self.offsets,self.transform[2])
+
+    def hud_selected(self):
+        return ("", "hud.exit", "hud.hatch")[max(0,self.hud_control.current())] if self.name=="match-hud" else ""
 
     def sync_scale(self):
         self.syncing=True
@@ -175,7 +188,10 @@ class CalibrationPage(ttk.Frame):
                     self.selected=key
                     self.drag=(event.x,event.y,key,box,(horizontal,vertical));self.redraw();return
             self.drag=None;return
-        self.drag=(event.x,event.y,*self.transform)
+        objective=self.hud_selected()
+        if objective:
+            self.drag=(event.x,event.y,objective,self.offsets.get(objective,(0,0)),self.transform[2])
+        else:self.drag=(event.x,event.y,*self.transform)
 
     def move(self,event):
         if not self.drag or not self.transform:return
@@ -196,6 +212,12 @@ class CalibrationPage(ttk.Frame):
             try:lobby_shapes(self.name,self.image.size,candidate)
             except ValueError:return
             self.rectangles=candidate
+        elif isinstance(x,str):
+            dx=(event.x-ex)/self.draw_scale/s;dy=(event.y-ey)/self.draw_scale/s
+            proposed={**self.offsets,x:(y[0]+dx,y[1]+dy)}
+            try:placement(self.name,self.image.size,*self.transform,proposed)
+            except ValueError:return
+            self.offsets=proposed
         else:
             proposal=self.clamp(x+(event.x-ex)/self.draw_scale,y+(event.y-ey)/self.draw_scale,s)
             try:placement(self.name,self.image.size,*proposal,self.offsets)
@@ -222,10 +244,11 @@ class CalibrationPage(ttk.Frame):
         x,y,s=self.transform
         def screen(a,b):return ox+a*self.draw_scale,oy+b*self.draw_scale
         shapes=self.shapes()
-        for item in (*shapes,*hud_auxiliary_shapes(shapes,self.image.size)):
+        for item in (*shapes,*self.auxiliary_shapes(shapes)):
             l,t,r,b=item.bounds
             color="#42ed99"
             if item.key.startswith("hud.nick.") or item.key in ("hud.exit","hud.hatch"):color="#41cfff"
+            if item.key==self.hud_selected():color="#42ed99"
             if ".row." in item.key:color="#ffffff"
             if ".perk." in item.key:color="#d7ff91"
             if item.kind=="polygon":
@@ -262,7 +285,7 @@ class CalibrationPage(ttk.Frame):
 
     def preview(self):
         if self.image is None:return
-        try:shapes=self.shapes();shapes=(*shapes,*hud_auxiliary_shapes(shapes,self.image.size))
+        try:shapes=self.shapes();shapes=(*shapes,*self.auxiliary_shapes(shapes))
         except ValueError as exc:messagebox.showerror("DBD Tracker",str(exc),parent=self);return
         win=tk.Toplevel(self);win.title(self.t("Проверка областей","Crop inspection"))
         win.geometry("850x600")

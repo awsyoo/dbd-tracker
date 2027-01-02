@@ -33,7 +33,7 @@ from dbd_tracker.capture.window_manager import GameWindow, select_game_window, f
 from dbd_tracker.map_stats import canonical_map_id,map_label,map_choices
 from scripts.update_app import latest_release, validate_checkout, UpdateRateLimited
 
-VERSION = "0.18.4"
+VERSION = "0.18.5"
 FROZEN = bool(getattr(sys, "frozen", False))
 # Bundled assets are in PyInstaller's _internal directory, not beside the exe.
 ROOT = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parents[1]
@@ -2893,7 +2893,6 @@ def run_gui(cfg, store, *, preview_driver=None):
         for controller in (overlay,timers,timeline,streamers,phases):
             controller.calibration=calibration
         recognition.scoreboard.calibration=calibration
-        streamers.template_lobby_after_hud=lambda:time.monotonic()-getattr(phases,"last_template_hud",-1e9)>6
         for controller in (overlay,timers,timeline,streamers):
             controller.state_bridge=bridge
             controller.phase=bridge.current
@@ -2934,8 +2933,9 @@ def run_gui(cfg, store, *, preview_driver=None):
         return tab_retry.active(time.monotonic(),foreground_window() is not None)
     def map_needed():
         target=foreground_window()
-        if not cfg.get("map_tracking_enabled",True) or not target or bridge.map_hint():return False
+        if not cfg.get("map_tracking_enabled",True) or not target:return False
         if tab_active():return calibration.absolute("map.tab",target.bbox) is not None
+        if bridge.map_hint():return False
         phase=bridge.current();snap=state_engine.snapshot()
         if phase=="match" and snap.session and time.monotonic()-snap.session.started_at>15:return False
         return calibration.absolute("map.intro",target.bbox) is not None
@@ -2972,7 +2972,7 @@ def run_gui(cfg, store, *, preview_driver=None):
     screen_monitor.calibration=calibration
     screen_monitor.map_interval=lambda:capture_interval(cfg,"maps")
     screen_monitor.scoreboard_phase=lambda:"unknown" # independently calibrated; no phase prerequisite
-    screen_monitor.map_already_known=lambda at:bool(bridge.map_hint())
+    screen_monitor.map_already_known=lambda at:bool(bridge.map_for(at))
     def scoreboard_ready():
         game=foreground_window()
         if game is None:return False
@@ -3479,9 +3479,13 @@ def run_gui(cfg, store, *, preview_driver=None):
             map_edited=True
         map_box.bind("<<ComboboxSelected>>",map_selected)
         def fill_late_map():
-            if map_edited or capture_time is None or editing_history or demo or not cfg.get("map_tracking_enabled",True):return
+            if map_edited or editing_history or demo or not cfg.get("map_tracking_enabled",True):return
             if map_options.get(map_var.get(),""):return
-            detected=bridge.map_for(capture_time)
+            # Resolve by durable job/session identity, not the current
+            # overlay or a timestamp that may now belong to another match.
+            job=jobs.get(job_id) if job_id else None
+            session=state_engine.session(job.session_id) if job and job.session_id else None
+            detected=(job.map_id or (session.map_id if session else "")) if job else bridge.map_for(capture_time) if capture_time is not None else ""
             if detected:map_var.set(map_label(detected,lang))
         map_poll=None
         def poll_map():
@@ -3495,7 +3499,7 @@ def run_gui(cfg, store, *, preview_driver=None):
                 try:win.after_cancel(map_poll)
                 except tk.TclError:pass
         win.bind("<Destroy>",stop_map_poll,add="+")
-        if capture_time is not None:poll_map()
+        if job_id or capture_time is not None:poll_map()
         ttk.Label(mast,text="Карта" if lang=="ru" else "Map",style="Muted.TLabel").pack(side="right")
         ttk.Label(win,text=L("Измени данные участников и сохрани исправления в локальной истории." if editing_history else "Попробуй изменить ники, исходы и перки, затем нажми «Пробное сохранение»." if demo else "Проверь ники, исходы и перки. Исправь нужные поля и нажми «Сохранить»."),style="Muted.TLabel",wraplength=950).pack(anchor="w",padx=20,pady=(0,7))
         if demo:
@@ -4145,8 +4149,9 @@ def run_gui(cfg, store, *, preview_driver=None):
             if not calibration.configured("scoreboard",image.size):
                 raise ValueError("Калибровка итоговой таблицы не настроена для этого разрешения / Scoreboard calibration is required")
             captures.monitor.capture("scoreboard",False,(time.perf_counter()-started)*1000)
-            map_id=bridge.map_for(at) if cfg.get("map_tracking_enabled",True) else ""
-            if not screen_monitor.inbox.offer_manual(ScoreboardSnapshot(image,at,map_id,bridge.match_for(at))):
+            session=state_engine.at_capture(at)
+            map_id=session.map_id if session and cfg.get("map_tracking_enabled",True) else ""
+            if not screen_monitor.inbox.offer_manual(ScoreboardSnapshot(image,at,map_id,session.match_id if session else "")):
                 raise RuntimeError("Не удалось записать снимок в очередь" if language_of(cfg)=="ru" else "Capture could not be committed")
             events.put(("manual_captured",))
         except Exception as exc:events.put(("manual_capture_error",str(exc)))

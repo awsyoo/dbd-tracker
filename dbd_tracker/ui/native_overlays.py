@@ -258,8 +258,8 @@ class TwitchWindow:
             metrics=QFontMetrics(font)
             w,h=metrics.horizontalAdvance(text)+12,metrics.height()+4
             x,y=badge_anchor(rect,player.box)
-            x=max(left,min(x,right-w))
-            y=max(top,min(y-h//2,bottom-h))
+            x=max(left,min(x-w//2,right-w))
+            y=max(top,min(y-h,bottom-h))
             if nick not in self.badges:
                 self.badges[nick]=Surface(self.on_error)
             surface=self.badges[nick]

@@ -101,7 +101,7 @@ def placement(name,size,x,y,scale,offsets=None):
     if not all(type(v) in (float,int) and math.isfinite(v) for v in (x,y,scale)) or scale<=0:
         raise ValueError("Invalid template transform")
     offsets=offsets or {}
-    keys={s.key for s in template(name)} if name.startswith("lobby-") else set()
+    keys={s.key for s in template(name)} if name.startswith("lobby-") else {"hud.exit","hud.hatch"} if name=="match-hud" else set()
     if not isinstance(offsets,dict) or set(offsets)-keys:raise ValueError("Invalid individual placement")
     for delta in offsets.values():
         if not isinstance(delta,(tuple,list)) or len(delta)!=2 or not all(type(v) in (int,float) and math.isfinite(v) for v in delta):
@@ -114,6 +114,9 @@ def placement(name,size,x,y,scale,offsets=None):
         shape.box(size)
     if name.startswith("lobby-"):
         _check_lobby_overlap(shapes)
+    elif name=="match-hud" and offsets:
+        auxiliaries=hud_auxiliary_shapes(shapes,size,offsets,scale)
+        if not set(offsets)<={s.key for s in auxiliaries}:raise ValueError("Objective outside screenshot")
     return shapes
 
 
@@ -139,7 +142,7 @@ def lobby_shapes(name,size,rectangles):
     return tuple(result)
 
 
-def hud_auxiliary_shapes(shapes,size):
+def hud_auxiliary_shapes(shapes,size,offsets=None,scale=1.):
     # Derived nickname region moves/scales with each confirmed portrait.
     result=[]
     for parent in shapes:
@@ -154,6 +157,8 @@ def hud_auxiliary_shapes(shapes,size):
                      Shape("hud.hatch","rect",(x+w*1.70,y,w*1.40,h))]
         else:continue
         for region in regions:
+            dx,dy=(offsets or {}).get(region.key,(0,0))
+            if dx or dy:region=region.transformed(dx*scale,dy*scale,1.)
             l,t,r,b=region.bounds
             if 0<=l<r<=size[0] and 0<=t<b<=size[1]:result.append(region)
     return tuple(result)
@@ -249,7 +254,7 @@ class TemplateCalibration:
         with self._lock:
             for p in self._placements.values():
                 if p[0]==size:
-                    for shape in (*p[4],*hud_auxiliary_shapes(p[4],size)):
+                    for shape in (*p[4],*hud_auxiliary_shapes(p[4],size,p[5],p[3])):
                         if shape.key==key:return shape
         return None
 

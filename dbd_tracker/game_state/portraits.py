@@ -80,6 +80,12 @@ class _Slot:
         # Terminal outcomes need three strong observations.
         needed=3 if name in TERMINAL or self.weakest<.90 else 2
         duration=2. if self.anchored and self.state=="injured" and name=="free" else .06 if self.weakest>=.90 else .35
+        if self.anchored and self.state=="injured" and name=="free":
+            # Missing red lines in low-confidence portrait reads are common
+            # during lighting/animation changes. Do not log a heal from a
+            # short burst of these; keep the previously confirmed injury.
+            needed=max(needed,4)
+            if self.weakest<.85:duration=5.
         # Animation frames after a pickup or a flash across a healthy
         # portrait cannot establish a new injury/recovery by themselves.
         if self.anchored and ((self.state=="free" and name=="injured") or

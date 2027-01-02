@@ -161,6 +161,12 @@ class GameStateEngine:
         # frame. Independent lobby evidence on the same capture may succeed.
         if o.kind==Kind.PHASE and o.phase==P.UNKNOWN:
             self._note("no positive evidence",o);return False
+        # Calibrated floating nicknames are evidence of a lobby only when
+        # establishing one, not proof of a match ending. TAB can show names
+        # for many seconds with no HUD. Do not consume the frame so an
+        # independent HUD observation of the same capture may still succeed.
+        if o.kind==Kind.PHASE and o.source=="lobby_roster" and o.phase==P.LOBBY and self._snapshot.phase in (P.LOADING,P.MATCH_START,P.MATCH):
+            self._note("roster alone cannot close active match",o);return False
         key=(o.kind,o.frame_id)
         if key in self._seen:return False
         self._seen.append(key)

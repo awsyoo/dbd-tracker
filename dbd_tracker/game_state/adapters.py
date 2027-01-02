@@ -38,8 +38,8 @@ class StateBridge:
         # The core confirms the actual map on distinct frames before creating
         # a loading boundary; generic phase OCR may complete out of order.
         return bool(self._submit(Kind.MAP,at,source,map_id=map_id,verified=verified,map_exact=exact))
-    def lobby_observation(self,at):
-        return self._submit(Kind.PHASE,at,"lobby_controls",phase=P.LOBBY)
+    def lobby_observation(self,at,*,roster_only=False):
+        return self._submit(Kind.PHASE,at,"lobby_roster" if roster_only else "lobby_controls",phase=P.LOBBY)
     def scoreboard(self,at):
         return self._submit(Kind.SCOREBOARD,at,"scoreboard_watch",verified=True)
     def results_hint(self,at):

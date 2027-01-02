@@ -1250,7 +1250,7 @@ class StreamerController:
         # Rendering and network requests still require authoritative LOBBY.
         if getattr(self,"state_bridge",None):
             if getattr(getattr(self,"calibration",None),"svg_templates",False):
-                return self.phase() in ("unknown","menu","search","lobby","results") or getattr(self,"template_lobby_after_hud",lambda:False)()
+                return self.phase() in ("unknown","menu","search","lobby","results")
             return self.phase() in ("unknown","menu","search","lobby")
         return not self.outside_lobby()
 
@@ -1579,12 +1579,12 @@ class StreamerController:
             result.append(o)
         return result
 
-    def _record_positions(self,rows,at,image=None,*,verified=None):
+    def _record_positions(self,rows,at,image=None,*,verified=None,role=None):
         """Merge observations for existing identities, never replace the roster."""
         for o in rows:
             n=o.nickname
             if not o.box or n not in self.roster.rows or at<self.position_at.get(n,-1e9):continue
-            self.positions[n]=Player(o.character,n,self._display_box(o,image))
+            self.positions[n]=Player(o.character,n,self._display_box(o,image,role))
             self.position_at[n]=at
             self.roster.rows[n]=o
             self.visual_vacancies.pop(n,None)
@@ -1593,7 +1593,7 @@ class StreamerController:
         # Rows retained after an incomplete OCR pass still own a badge.
         for n,o in self.roster.rows.items():
             if o.box and n not in self.positions:
-                self.positions[n]=Player(o.character,n,self._display_box(o,image))
+                self.positions[n]=Player(o.character,n,self._display_box(o,image,role))
 
     def _visual_update(self,at,tracking):
         moved=tracking[0] if tracking else []
@@ -1619,10 +1619,12 @@ class StreamerController:
             self._retire(departed,at);self.last_scan=-1e9
             self.notify()
 
-    def _display_box(self,o,image):
+    def _display_box(self,o,image,role=None):
         cal=getattr(self,"calibration",None)
         if image is not None and getattr(cal,"svg_templates",False):
-            matches=[box for role in CALIBRATED_ROLES if (box:=_calibrated_slot_box(cal,image.size,role,o))]
+            known=role or getattr(getattr(self,"journal",None),"role",None)
+            roles=(known,) if known in CALIBRATED_ROLES else CALIBRATED_ROLES
+            matches=[box for candidate in roles if (box:=_calibrated_slot_box(cal,image.size,candidate,o))]
             if len(matches)==1:return _normalized_box(matches[0],image.size)
         return o.box
 
@@ -1632,7 +1634,7 @@ class StreamerController:
         # template. Retained rows keep the previous image and last position.
         accepted=[o for n,o in actual.items() if n in self.roster.rows and self.roster.rows[n].state==o.state]
         ref_rows=[o for o in accepted if at>=self.position_at.get(o.nickname,-1e9)]
-        self._record_positions(accepted,at,image)
+        self._record_positions(accepted,at,image,role=role)
         audit=list(self.roster.rows.values())
         self.presence.observe(audit,observed,identity_frame,proven)
         self.members.update((o.nickname for o in audit if o.state=="candidate"),self.presence.visible)
@@ -1679,7 +1681,9 @@ class StreamerController:
                 if args[0]!=self.generation:continue
                 if kind=="lobby_controls":
                     if getattr(self,"state_bridge",None) and self.can_scan_lobby():
-                        self.state_bridge.lobby_observation(args[1])
+                        if getattr(getattr(self,"calibration",None),"svg_templates",False):
+                            self.state_bridge.lobby_observation(args[1],roster_only=True)
+                        else:self.state_bridge.lobby_observation(args[1])
                     continue
                 if kind=="captured":
                     self.frame_wait=False

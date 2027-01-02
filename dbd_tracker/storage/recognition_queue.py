@@ -227,19 +227,25 @@ class PersistentInbox:
 # from a previous run can never be mapped to a new game session.
 def bind_live(queue, resolve):
     with read(queue.path) as db:
-        records=db.execute("""SELECT c.id,c.frame_id,c.frame_sequence,c.window_epoch,c.captured_at
+        records=db.execute("""SELECT c.id,c.frame_id,c.frame_sequence,c.window_epoch,c.captured_at,c.session_id
             FROM match_captures c JOIN recognition_jobs j ON j.id=c.id
-            WHERE runtime_id=? AND c.session_id IS NULL AND c.frame_id IS NOT NULL
+            WHERE runtime_id=? AND (c.session_id IS NULL OR c.map_id IS NULL) AND c.frame_id IS NOT NULL
             AND j.status IN ('pending','processing','review')""",(queue.runtime_id,)).fetchall()
     from dbd_tracker.game_state.observations import FrameStamp,FrameTime
     import time
-    for cid,frame_id,sequence,epoch,wall in records:
+    for cid,frame_id,sequence,epoch,wall,existing_session in records:
         elapsed=(datetime.now(timezone.utc)-datetime.fromisoformat(wall)).total_seconds()
         if not 0<=elapsed<=180:continue
         stamp=FrameStamp(frame_id,epoch,sequence,time.monotonic()-elapsed)
         related=resolve(FrameTime(stamp))
         if not related:continue
         session_id,map_id,verified=related
+        if existing_session:
+            # A map event may have been persisted before the capture INSERT,
+            # or the session may have gained its map during recognition.
+            if existing_session==session_id and map_id:
+                queue.fill_map(session_id,map_id)
+            continue
         with write(queue.path) as db:
             row=db.execute("SELECT source FROM match_captures WHERE id=? AND session_id IS NULL",(cid,)).fetchone()
             status=db.execute("SELECT status FROM recognition_jobs WHERE id=?",(cid,)).fetchone()

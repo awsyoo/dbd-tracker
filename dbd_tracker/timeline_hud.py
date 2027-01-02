@@ -118,7 +118,7 @@ def red_skull_shape(image):
 # needs a long, thin diagonal across the portrait, not simply red pixels.
 _SLASH_Y,_SLASH_X=np.indices((42,42))
 _SLASH_CORE=(_SLASH_X-20.5)**2+(_SLASH_Y-20.5)**2<=20**2
-_SLASH_BINS=tuple(np.rint(_SLASH_Y+slope*_SLASH_X).astype(np.int16) for slope in (.55,.7,.85,1.))
+_SLASH_BINS=tuple(np.rint(_SLASH_Y+slope*_SLASH_X).astype(np.int16) for slope in (.45,.55,.7,.85,1.,1.15))
 
 def injury_slash(image):
     a=np.asarray(image.convert("RGB").resize((48,48),Image.Resampling.BILINEAR),dtype=np.int16)
@@ -130,14 +130,18 @@ def injury_slash(image):
     # Require a narrow chromatic ridge, spanning both sides of the portrait.
     cr=r[3:-3,3:-3]
     mask=(centre>=np.maximum(12,cr*.28))&(cr>=24)&(contrast>=5)&_SLASH_CORE
-    if mask.sum()<48:return False
+    if mask.sum()<34:return False
     for bins in _SLASH_BINS:
         hist=np.bincount(bins[mask],minlength=86)
         counts=hist+np.roll(hist,1)+np.roll(hist,-1)
         peak=int(np.argmax(counts))
-        if counts[peak]<48:continue
+        if counts[peak]<34:continue
         xs=_SLASH_X[mask & (abs(bins-peak)<=1)]
-        if len(np.unique(xs))>=29 and np.ptp(xs)>=30 and xs.min()<=7 and xs.max()>=34:return True
+        if len(np.unique(xs))>=24 and np.ptp(xs)>=28:
+            if xs.min()<=9 and xs.max()>=32:return True
+            # The stroke may be clipped slightly on one side of the inner
+            # crop; demand a much denser ridge for that case.
+            if counts[peak]>=60 and xs.min()<=13 and xs.max()>=32:return True
     return False
 
 
@@ -146,17 +150,21 @@ def injury_slash(image):
 _ESCAPE_OCCUPANCY=np.asarray([.10,.46,.37,.47,.38,.37,.07,.08,.20,.24,0,.30,0,.43,.83,.34,.07,.43,0,.29,.67,.33,0,.50,.17,.33,.17,.07,0,.53,.10,.25,.27,.30,.29,.44],dtype=np.float32)
 _DOWN_OCCUPANCY=np.asarray([0,0,0,0,.58,0,0,0,0,.17,.61,0,0,0,0,.84,.33,0,0,.17,1,1,.92,.50,.67,.95,.89,.45,.56,.05,0,.25,.75,.33,.50,.17],dtype=np.float32)
 
+# Coarse occupancy of the lifted-player glyph at multiple contrast thresholds.
+# Unlike a gradient-only match, this also requires a compact, bright silhouette.
+_CARRY_OCCUPANCY=np.asarray([0,.48,.85,.85,.25,0,0,.81,.90,.94,.97,.20,0,.75,.60,.38,1,.94,.17,.87,.47,.54,.48,0,.52,.54,.05,.40,.43,0,.60,.50,0,.33,.19,0],dtype=np.float32)
+
 def incapacitated_shape(image,scores):
     """Confirm the horizontal downed glyph or tall escape glyph by shape,
     not descriptor confidence alone. Contrast is relative to the HUD crop."""
-    if scores["downed"]<.64 and scores["escaped"]<.68:return None
+    if max(scores["downed"],scores["carried"],scores["escaped"])<.60:return None
     a=np.asarray(image.convert("RGB").resize((48,48),Image.Resampling.BILINEAR),dtype=np.float32)
     low=a.min(2);sat=a.max(2)-low
     lo,hi=np.percentile(low[_SHAPE_CORE],[40,98])
     if hi-lo<35:return None
     neutral=sat<max(25.,(hi-lo)*.55)
     reddish=((a[:,:,0]-np.maximum(a[:,:,1],a[:,:,2])>18)&_SHAPE_CORE).sum()/_SHAPE_CORE.sum()
-    votes={"downed":0,"escaped":0}
+    votes={"downed":0,"carried":0,"escaped":0}
     for f in (.42,.52,.62):
         mask=(low>lo+f*(hi-lo))&neutral&_SHAPE_CORE
         occupancy=mask.sum()/_SHAPE_CORE.sum()
@@ -164,9 +172,11 @@ def incapacitated_shape(image,scores):
         y,x=np.where(mask);w=x.max()-x.min()+1;h=y.max()-y.min()+1
         if abs((x.min()+x.max())/2-23.5)>7:continue
         v=np.asarray(Image.fromarray((mask[y.min():y.max()+1,x.min():x.max()+1]*255).astype("uint8")).resize((6,6),Image.Resampling.BOX),dtype=np.float32).ravel()/255
-        if w>=23 and w/h>=1.65 and reddish>=.035 and scores["downed"]>=.64 and np.mean(abs(v-_DOWN_OCCUPANCY))<=.18:votes["downed"]+=1
+        if w>=20 and w/h>=1.55 and reddish>=.035 and scores["downed"]>=.60 and np.mean(abs(v-_DOWN_OCCUPANCY))<=.21:votes["downed"]+=1
+        if h>=15 and w>=15 and .72<=w/h<=1.45 and reddish>=.035 and scores["carried"]>=.60 and np.mean(abs(v-_CARRY_OCCUPANCY))<=.17:votes["carried"]+=1
         if h>=25 and .48<=w/h<=.90 and reddish<.10 and scores["escaped"]>=.68 and np.mean(abs(v-_ESCAPE_OCCUPANCY))<=.145:votes["escaped"]+=1
     if votes["downed"]>=2:return "downed",.93
+    if votes["carried"]>=2:return "carried",.93
     if votes["escaped"]>=2:return "escaped",.94
     return None
 
@@ -208,7 +218,7 @@ def classify_state(image,obs=None,local_refs=None,*,retry_portrait=True):
     # Red streaks also appear behind incapacity glyphs during animations.
     # Only a real chromatic portrait may override its state with a slash.
     glyph_candidate=(best in special and s>=.77 and s-scores[runner]>=.025)
-    if obs.portrait and not obs.symbol and not glyph_candidate and slash:
+    if slash and not glyph_candidate and ((obs.portrait and not obs.symbol) or (best=="injured" and s>=.73)):
         return "injured",.94
     # Injury is a visible overlay, not an identity/texture class. A healthy
     # red-haired character can be closer to an injured reference than to any
@@ -238,9 +248,9 @@ def classify_state(image,obs=None,local_refs=None,*,retry_portrait=True):
     if s>=.77 and s-scores[runner]>=.025:
         if best in ("dead","escaped","downed","carried") and obs.portrait and not obs.symbol:
             return None,s
-        if best!="free" or (not obs.symbol and base not in special):
+        if best!="free" or (not slash and not obs.symbol and base not in special):
             return best,s
-    if base=='free' and slash and scores['injured']>=.73 and scores['injured']>=scores['free']-.025:
+    if slash and (base=="free" or best=="free" or best=="injured"):
         # Avoid calling unresolved slashed portraits healthy.
         return None,max(scores.values())
     if base in special and obs.portrait and not obs.symbol:return None,confidence

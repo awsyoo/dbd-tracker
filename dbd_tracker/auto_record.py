@@ -477,7 +477,7 @@ class MatchScreenMonitor:
                 if frame is None:frame=self.frames.take(time.monotonic())
                 if frame is None:self.stop.wait(.12);continue
                 image,at=frame
-                if getattr(self,"map_already_known",self.map_snapshot)(at):continue
+                if not tab and getattr(self,"map_already_known",self.map_snapshot)(at):continue
                 # Avoid repeated OCR on nearly blank strips. The retained
                 # queue still keeps independent readable captures.
                 started=time.monotonic()

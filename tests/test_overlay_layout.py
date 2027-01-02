@@ -24,8 +24,8 @@ class LayoutTests(unittest.TestCase):
 
     def test_streamer_placement_relative_to_detected_nickname(self):
         box=(.3,.4,.4,.5)
-        self.assertEqual(badge_anchor((-1920,0,0,1080),box),(-1144,486))
-        self.assertEqual(badge_anchor((-1920,0,0,1080),box,.05,-.05),(-1048,432))
+        self.assertEqual(badge_anchor((-1920,0,0,1080),box),(-1248,426))
+        self.assertEqual(badge_anchor((-1920,0,0,1080),box,.05,-.05),(-1152,372))
         with tempfile.TemporaryDirectory() as d:
             p=Path(d)/"settings.json"
             Settings(badge_x=.05,badge_y=-.05,badge_scale=125).save(p)

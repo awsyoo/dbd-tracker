@@ -18,7 +18,7 @@ PENDING={"recognizing","queued","checking","unreadable"}
 
 def badge_anchor(rect,box,offset_x=0.,offset_y=0.):
     l,t,r,b=rect;w=r-l;h=b-t
-    return l+round((box[2]+offset_x)*w)+8,t+round(((box[1]+box[3])/2+offset_y)*h)
+    return l+round(((box[0]+box[2])/2+offset_x)*w),t+round((box[1]+offset_y)*h)-6
 
 
 class Badge:
@@ -41,7 +41,7 @@ class Badge:
             self.win.update_idletasks()
             self.size=(self.label.winfo_reqwidth(),self.label.winfo_reqheight());self.render_key=key
         w,h=self.size
-        x=min(x,right-w);y-=h//2
+        x=min(x-w//2,right-w);y-=h
         if left is not None:x=max(left,x)
         if top is not None:y=max(top,y)
         if bottom is not None:y=min(y,bottom-h)
@@ -104,7 +104,7 @@ class StreamerWindow:
             if kind=="offline" and not offline:text="·"
             if meetings.get(nick) is not None:
                 text=(text+" " if text else "")+f"({meetings[nick]})"
-            # Tiny gap and vertical alignment, no overlay over the nickname.
+            # Badge bottom midpoint is above the calibrated nickname top midpoint.
             x,y=badge_anchor(rect,box)
             try:
                 self.badges[nick].show(text,color,x,y,r,left=l,top=t,bottom=b,scale=getattr(settings,"badge_scale",100))

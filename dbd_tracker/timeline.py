@@ -246,7 +246,11 @@ class Recorder:
         now=result.frame.captured_at
         if now<self.started:return
         self.portrait_sequence=result.frame.sequence
-        if result.coherent:self.last=max(self.last,now)
+        if result.coherent:
+            self.last=max(self.last,now)
+            if self.gap:
+                self.emit("resume","match",now);self.gap=False
+            self.awaiting_hud=False
         changes={t.slot:t for t in result.transitions}
         for i,state in enumerate(result.states):
             t=changes.get(i)
@@ -497,10 +501,16 @@ class Recorder:
     def lose(self,now):
         if not self.id or self.status!="recording" or self.gap:return
         self.partial=True;self.gap=True
-        for slot in range(4):self.expire_slot(slot)
+        for slot in range(4):
+            previous=self.stable[slot]
+            self.expire_slot(slot)
+            if self.shared_portraits:
+                self.stable[slot]=previous
+                self.state_unknown[slot]=previous is not None and previous not in TERMINAL_STATES
         self.emit("gap","match",self.last,payload={"reason":"HUD unavailable"})
         if self.gen is not None:self.gen_floor=self.gen
-        self.gen=None;self.gen_pending=None;self.score_visible={};self.bot_pending.clear()
+        if not self.shared_portraits:self.gen=None
+        self.gen_pending=None;self.score_visible={};self.bot_pending.clear()
         for slot in list(self.chase_started):self.close_chase(slot,self.last,False)
         for slot in list(self.activity_started):self.close_activity(slot,self.last,False)
         self.flags.clear();self.flag_pending.clear();self.flag_seen.clear();self.activity_pending.clear();self.activity_seen.clear();self.activities=[None]*4;self.hatch_pending=None;self.hatch_visible=False

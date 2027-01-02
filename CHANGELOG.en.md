@@ -2,6 +2,14 @@
 
 Recent releases and future changes. The complete historical record is available in the [Russian changelog](CHANGELOG.md). New releases require matching version sections in both files.
 
+## 0.18.5
+
+- Confirms downed and carried glyphs using shape and contrast inside the calibrated portrait; improves red injury slashes and recovers partially clipped hook glyphs. Weak healthy readings cannot confirm a quick heal.
+- TAB and temporary HUD loss no longer end an active match or clear its journal; last confirmed states and generator count are retained. Nicknames alone cannot end a match without a real result screen.
+- F9 resolves the recognized map by session identity. Late confirmation enriches the retained draft without modifying another match or a manually selected map.
+- Twitch badges are centered above the top edge of nickname regions. Exit and hatch regions can be moved individually without altering the saved portrait alignment.
+- Evaluation on 12 annotated portraits from three gameplay frames and 972 derived variants: 945 correct readings and 27 unknown healthy portraits. These are not independent matches; scripts/evaluate_hud.py supports local evaluation of new annotated frames.
+
 ## 0.18.4
 
 - Replaces repeated general text detection in calibrated lobbies with one recognition-only batch of horizontal text lines inside the saved nickname rectangles. Gives lobby OCR its own bounded admission lane.

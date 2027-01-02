@@ -107,7 +107,7 @@ class PortraitDetector:
     def read_slot(self,capture,centre,*,wide=False):
         from dbd_tracker.hook_timers import core_box
         result=self.read(capture(core_box(centre)))
-        if wide and result.state is None:
+        if wide and (result.state in (None,"free") or result.state in ("downed","carried") and result.strength<.80):
             # A face partially outside the narrow central crop can be
             # recovered from a slightly larger core, still inside its circle.
             x,y,d=centre;half=d*.41
@@ -118,7 +118,11 @@ class PortraitDetector:
             mask=Image.new("L",image.size);cx,cy=image.width/2,image.height/2
             ImageDraw.Draw(mask).ellipse((cx-d/2,cy-d/2,cx+d/2,cy+d/2),fill=255)
             retry=self.read(Image.composite(image,Image.new(image.mode,image.size),mask))
-            if retry.state in MOBILE:return retry
+            # The outer portion can contain the slashes or the bottom of a
+            # downed glyph omitted by the narrow core. Prefer corroborated
+            # positive evidence, never a weak healthy retry over injury.
+            if retry.state in ("injured","downed","carried") and retry.strength>=.90:return retry
+            if result.state is None and (retry.state in MOBILE or retry.state=="hooked" and retry.strength>=.90):return retry
         return result
 
     def read_slots(self,capture,centres,*,wide=False):

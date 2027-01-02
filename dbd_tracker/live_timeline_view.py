@@ -147,7 +147,9 @@ def open_live_timeline(parent,controller,language,embedded=False,set_enabled=Non
                     tile=Image.frombytes("RGB",(40,42),captured) if captured else portrait_tile(portraits if character else None,"survivor",character or name,40,42)
                     photo=ImageTk.PhotoImage(tile,master=win)
                     portrait_icons[i].configure(image=photo);portrait_icons[i].photo=photo;portrait_keys[i]=key
-                display=(f"{name}\n{rawname}",theme.OK if stable=="free" else COLORS.get(stable,theme.MUTED))
+                stale=snap.get("state_unknown",(False,)*4)[i]
+                if stale:rawname=L("Последний: ","Last: ")+rawname
+                display=(f"{name}\n{rawname}",theme.MUTED if stale else theme.OK if stable=="free" else COLORS.get(stable,theme.MUTED))
                 if state["slot_display"][i]!=display:
                     widget.configure(text=display[0],fg=display[1]);state["slot_display"][i]=display
             objective=snap.get("objectives") or {}

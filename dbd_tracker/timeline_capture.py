@@ -542,7 +542,7 @@ class TimelineController:
             objectives=None
         return dict(status=status,session_id=r.id or self.latest_session_id,revision=self.revision,
                     phase=self.phase(),observation=obs,age=max(0,now-self.last_observation_at) if obs else None,
-                    states=tuple(r.stable),pending=tuple(r.pending),names=dict(r.names),generators=r.gen,
+                    states=tuple(r.stable),state_unknown=tuple(r.state_unknown),pending=tuple(r.pending),names=dict(r.names),generators=r.gen,
                     portrait_tiles=tuple(r.portrait_tiles),
                     objectives=dict(objectives) if objectives else None,
                     error=self.error,scan_count=self.scan_count,diagnostic={**self.diagnostic,"background_text":dict(self.text_diagnostic)} if diagnostics else {},performance=performance_summary(self.performance) if diagnostics else {},
