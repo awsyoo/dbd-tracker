@@ -112,7 +112,12 @@ def ocr_loop(conn, buffer, options):
             return
         try:
             array = np.frombuffer(buffer, dtype=dtype, count=count).reshape(shape).copy()
-            result = pickle.dumps(engine(array, **kwargs), protocol=pickle.HIGHEST_PROTOCOL)
+            boxes=kwargs.pop("recognition_boxes",None)
+            if boxes is not None:
+                from dbd_tracker.recognition.lobby_lines import recognize_packed
+                answer=recognize_packed(engine,array,boxes)
+            else:answer=engine(array, **kwargs)
+            result = pickle.dumps(answer, protocol=pickle.HIGHEST_PROTOCOL)
             if len(result) > len(buffer):
                 raise ValueError("OCR result too large")
             memoryview(buffer).cast("B")[:len(result)] = result
@@ -124,6 +129,9 @@ def ocr_loop(conn, buffer, options):
 class IsolatedOCR:
     def __init__(self, **kwargs):
         self.worker = NativeWorker(ocr_loop, "ocr", (kwargs,), timeout=8, startup_timeout=20)
+
+    def recognize_packed(self,image,boxes):
+        return self(image,recognition_boxes=boxes)
 
     def __call__(self, image, **kwargs):
         import numpy as np

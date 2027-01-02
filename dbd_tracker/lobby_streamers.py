@@ -327,8 +327,8 @@ def calibrated_slot_unchanged(calibration,role,previous,current,observation,*,ni
     a,p=previous.crop(box),current.crop(box)
     # Internal visual verification is clipped even when the OCR line lies
     # right against a calibrated edge. It never relocates the ROI.
-    return label_unchanged(a,p,local(observation.box),threshold=.95) and (
-        nickname_only or not observation.header_box or label_unchanged(a,p,local(observation.header_box),threshold=.95))
+    return label_unchanged(a,p,local(observation.box),threshold=.88) and (
+        nickname_only or not observation.header_box or label_unchanged(a,p,local(observation.header_box),threshold=.88))
 
 
 def calibrated_slot_vacant(calibration,role,image,observation):
@@ -644,54 +644,85 @@ class LobbyOCR:
         return [replace(o,state="unreadable",nickname=f"@unreadable:{key(o.character)}:{round((o.box[0]+o.box[2])*12.5)}")
                 if o.state=="candidate" and o.nickname not in known else o for o in rows]
 
+    def read_template_lines(self,image,slots,catalog):
+        """Segment and recognize all approved slots in one model admission."""
+        import cv2
+        import numpy as np
+        from dbd_tracker.recognition.lobby_lines import line_regions,recognize_lines
+        entries=[]
+        for slot,box in enumerate(slots):
+            crop=image.crop(box)
+            for l,t,r,b in line_regions(crop):
+                region=(box[0]+l,box[1]+t,box[0]+r,box[1]+b)
+                arr=cv2.cvtColor(np.asarray(crop.crop((l,t,r,b))),cv2.COLOR_RGB2BGR)
+                entries.append((slot,_normalized_box(region,image.size),arr))
+        if not entries:return [[] for _ in slots]
+        crops=[entry[2] for entry in entries]
+        readings=recognize_lines(self.reader,crops)
+        # Always use the English model for English character captions. For
+        # uncertain text, optionally read the same line with the local mixed-
+        # script model (including nicknames when UI language is English).
+        uncertain=[i for i,(text,score) in enumerate(readings)
+                   if score<.90 or getattr(self,"language","en")=="ru"]
+        if uncertain:
+            alternate=self.alternate_reader()
+            if alternate is not None:
+                from dbd_tracker.nickname_ocr import choose_name
+                results=recognize_lines(alternate,[crops[i] for i in uncertain])
+                for i,alt in zip(uncertain,results):
+                    if not catalog.match(readings[i][0]):
+                        readings[i]=choose_name(*readings[i],[alt])
+        grouped=[[] for _ in slots]
+        for (slot,region,_),(text,confidence) in zip(entries,readings):
+            if text:grouped[slot].append(Line(text,confidence,region))
+        return grouped
+
     def _template_scan(self,image,catalog,my_nick,audit):
-        """Only the four approved labels per configured role. The SVG does
-        not include Ready/Back or a role caption, so never inspect them."""
-        from dbd_tracker.recognition.detectors.scoreboard import calibrated_text_ink
+        """Only completed, manually positioned rectangles, no scene OCR."""
         import hashlib
         self.partial_scan=False;self.lobby_role="";self.gate_reason="calibration_required"
         _,roles=calibrated_lobby_regions(self.calibration,image.size)
         if not roles:return False,[]
         own=my_nick.strip()
         cache=getattr(self,"calibrated_cache",{});next_cache={};eligible=[]
-        all_cached=True
-        # The exact own nickname makes a survivor lobby unambiguous. Check
-        # this template first and do not waste OCR on killer-scene pixels.
+        # Reuse exact pixels only; animation is cheap to re-read in a batch.
+        slots=[(role,i,box) for role in ("survivor","killer")
+               for i,box in enumerate(roles.get(role,()),1)]
+        alternate_ready=bool(getattr(self,"cyrillic_reader",None)) or (hasattr(self,"model_folder") and (self.model_folder/"cyrillic.onnx").is_file())
+        tokens=[(image.size,role,i,box,getattr(self,"language","en"),alternate_ready,
+                 hashlib.blake2b(image.crop(box).tobytes(),digest_size=16).digest())
+                for role,i,box in slots]
+        missing=[n for n,token in enumerate(tokens) if token not in cache]
+        if missing:
+            groups=self.read_template_lines(image,[slots[n][2] for n in missing],catalog)
+            for n,lines in zip(missing,groups):next_cache[tokens[n]]=lines
+        for token in tokens:
+            if token in cache:next_cache[token]=cache[token]
+        self.calibrated_cache=next_cache;self.partial_scan=not missing
         for role in ("survivor","killer"):
-            slots=roles.get(role)
-            if not slots:continue
             rows=[]
-            for i,box in enumerate(slots,1):
+            for (slot_role,i,box),token in zip(slots,tokens):
+                if slot_role!=role:continue
                 region=_normalized_box(box,image.size)
-                crop=image.crop(box)
-                if not calibrated_text_ink(crop):continue
-                token=(image.size,role,i,box,getattr(self,"language","en"),hashlib.blake2b(crop.tobytes(),digest_size=16).digest())
-                if token in cache:lines=cache[token]
-                else:
-                    # Read natural text first. Local contrast can erase
-                    # antialiased names against fog in the killer lobby.
-                    lines=self.read_zone(image,region,scale=2)
-                    if calibrated_slot_observation(lines,catalog,own,region) is None:
-                        lines=self.read_zone(image,region,mask="local",scale=2)
-                    all_cached=False
-                next_cache[token]=lines
+                lines=next_cache.get(token,[])
                 row=calibrated_slot_observation(lines,catalog,own,region)
+                # A known character caption alone is not a readable nickname.
+                # Preserve the slot locally, never invent a Twitch identity.
+                caption=next((line for line in lines if line.confidence>=.85 and catalog.match(line.text)),None)
+                if caption and (row is None or row.box==caption.box and row.state!="self"):
+                    row=Observation(f"@unreadable:{role}:{i}",catalog.match(caption.text),"unreadable",caption.confidence,region,caption.box)
                 if row:rows.append(row)
             rows=[replace(o,state="ambiguous_ocr") if sum(q.nickname.casefold()==o.nickname.casefold() for q in rows)>1 else o for o in rows]
             strong=[o for o in rows if o.confidence>=.78 and o.state in ("candidate","anonymous","self","unsupported")]
             self_seen=any(o.state=="self" for o in strong)
-            # A survivor lobby needs the configured own nickname. A killer
-            # lobby needs several independent readable peer labels.
+            # Role confirmation is independent of missing/anonymous nicknames.
+            # In particular, two clear killer nicknames are sufficient even
+            # when the other two slots are clipped or written in another script.
             if (role=="survivor" and self_seen and len(strong)>=2) or (
                     role=="killer" and not self_seen and (len(strong)>=3 or
                     len(strong)>=2 and all(o.confidence>=.85 for o in strong))):
                 eligible.append((role,rows))
                 if role=="survivor":break
-        self.calibrated_cache=next_cache;self.partial_scan=all_cached
-        # The user's own exact nickname uniquely identifies the survivor
-        # role even if another template intersects two unrelated text labels.
-        survivor=[v for v in eligible if v[0]=="survivor"]
-        if survivor:eligible=survivor
         if len(eligible)!=1:
             self.gate_reason="lobby_role";return False,[]
         self.lobby_role,rows=eligible[0];self.gate_reason="lobby"
@@ -1716,8 +1747,11 @@ class StreamerController:
                             # locally, but must never authorize API requests
                             # or overlays before the core confirms the lobby.
                             if not self.lobby and self.can_scan_lobby() and 0<=now-captured_at<=5:
+                                if svg and lobby and audit:
+                                    self.journal.scan(audit,{},role=original[3] if len(original)>3 else None,provisional=True)
                                 self.journal.reason="confirming_lobby" if lobby else reason
                                 self.status=self.journal.reason
+                                if lobby:self.last_scan=-1e9
                                 self.notify()
                             continue
                         self.lobby_epoch=self.state_bridge.engine.snapshot().lobby_epoch

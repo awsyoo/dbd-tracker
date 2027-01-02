@@ -48,7 +48,7 @@ class LobbyJournal:
         self.overlay_error=False
         self.overlay_count=0
 
-    def scan(self,observations,confirmed,now=None,*,role=None):
+    def scan(self,observations,confirmed,now=None,*,role=None,provisional=False):
         now=time.time() if now is None else now
         # Retain completed checks only during the same live snapshot sequence.
         old={(row.nickname,row.character):row for row in self.rows} if self.active else {}
@@ -68,11 +68,11 @@ class LobbyJournal:
         self.rows=tuple(rows)
         if role in ("survivor","killer"):self.role=role
         elif not self.active:self.role=""
-        self.active=True
-        self.reason="lobby" if rows else "empty"
+        self.active=not provisional
+        self.reason="confirming_lobby" if provisional else "lobby" if rows else "empty"
         self.captured_at=now
         self.attempted_at=now
-        self.scan_count+=1
+        if not provisional:self.scan_count+=1
 
     def started(self,names):
         names=set(names)

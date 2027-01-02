@@ -15,6 +15,13 @@ class LockedEngine:
         self.lock=threading.Lock()
 
     def __call__(self,*args,**kwargs):
+        return self._invoke(lambda:self.engine(*args,**kwargs))
+
+    def recognize_packed(self,image,boxes):
+        from dbd_tracker.recognition.lobby_lines import recognize_packed
+        return self._invoke(lambda:self.engine.recognize_packed(image,boxes) if hasattr(self.engine,"recognize_packed") else recognize_packed(self.engine,image,boxes))
+
+    def _invoke(self,operation):
         valid=getattr(self.local,"valid",None) or (lambda:True)
         def invoke():
             # Preserve serialization for standalone callers as well; RapidOCR
@@ -24,7 +31,7 @@ class LockedEngine:
             try:
                 if not valid():
                     raise CaptureCancelled("OCR cancelled")
-                return self.engine(*args,**kwargs)
+                return operation()
             finally:
                 self.lock.release()
         if self.scheduler is None:

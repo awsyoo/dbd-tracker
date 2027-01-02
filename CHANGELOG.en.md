@@ -2,6 +2,13 @@
 
 Recent releases and future changes. The complete historical record is available in the [Russian changelog](CHANGELOG.md). New releases require matching version sections in both files.
 
+## 0.18.4
+
+- Replaces repeated general text detection in calibrated lobbies with one recognition-only batch of horizontal text lines inside the saved nickname rectangles. Gives lobby OCR its own bounded admission lane.
+- Displays provisional local roster entries immediately; external lookups still require independently confirmed phase and nickname observations. Missing or clipped slots no longer block the other readable players.
+- The classic runtime continues to disable uncalibrated modules and does not revert to automated geometry searches. Existing SVG coordinates are unchanged.
+- Verified locally against both supplied lobby screenshots and synthetic regressions. Live capture, external Twitch services and unavailable local Cyrillic recognition require separate validation.
+
 ## 0.18.3
 
 - Each of the four lobby nickname rectangles is independently movable and resizable on both axes. Existing saved coordinates are preserved.

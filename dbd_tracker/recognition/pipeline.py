@@ -36,12 +36,14 @@ class RecognitionPipeline:
         # Title detection, retained scoreboard processing and live OCR must
         # not wait on one another. Visual jobs have their own admission lane.
         self.live_scheduler=PriorityScheduler(max_pending=6)
+        self.lobby_scheduler=PriorityScheduler(max_pending=2)
         self.phase_scheduler=PriorityScheduler(max_pending=2)
         self.title_scheduler=PriorityScheduler(max_pending=2)
         self.banner_scheduler=PriorityScheduler(max_pending=2)
         self.retained_scheduler=PriorityScheduler(max_pending=3)
         self.visual_scheduler=PriorityScheduler(max_pending=6,parallelism=2)
         self.live_ocr=OCRPool(self.live_scheduler)
+        self.lobby_ocr=OCRPool(self.lobby_scheduler)
         self.phase_ocr=OCRPool(self.phase_scheduler)
         self.title_ocr=OCRPool(self.title_scheduler)
         self.banner_ocr=OCRPool(self.banner_scheduler)
@@ -90,11 +92,11 @@ class RecognitionPipeline:
 
     def stats(self):
         return {"frames": self.frames.stats(), "portraits":self.portraits.stats(), "maps":self.maps.stats(), "scoreboard":self.scoreboard.stats(),"live_ocr":self.live_scheduler.stats(),
-                "phase_controls":self.phase_scheduler.stats(), "scoreboard_watch":self.title_scheduler.stats(),"map_watch":self.banner_scheduler.stats(),
+                "lobby_ocr":self.lobby_scheduler.stats(),"phase_controls":self.phase_scheduler.stats(), "scoreboard_watch":self.title_scheduler.stats(),"map_watch":self.banner_scheduler.stats(),
                 "retained":self.retained_scheduler.stats(),"visual":self.visual_scheduler.stats()}
 
     def close(self):
-        for scheduler in (self.live_scheduler,self.phase_scheduler,self.title_scheduler,self.banner_scheduler,self.retained_scheduler,self.visual_scheduler):
+        for scheduler in (self.live_scheduler,self.lobby_scheduler,self.phase_scheduler,self.title_scheduler,self.banner_scheduler,self.retained_scheduler,self.visual_scheduler):
             scheduler.close()
         self.frames.prune(None)
         with self._visual_lock:

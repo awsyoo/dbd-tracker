@@ -121,15 +121,16 @@ class TemplateTests(unittest.TestCase):
             self.assertIn(region,regions)
             slot=regions.index(region)
             return [Line(("Me","PeerOne","PeerTwo","PeerThree")[slot],.99,region)]
-        ocr.read_zone=Mock(side_effect=read_zone)
+        ocr.read_zone=Mock(side_effect=AssertionError("No general detector"))
+        ocr.read_template_lines=Mock(side_effect=lambda im,boxes,cat:[read_zone(im,_normalized_box(b,self.size)) for b in boxes])
         audit=[]
         ok,players=ocr.scan(image,Characters({}),"Me",audit)
         self.assertTrue(ok)
         self.assertEqual(ocr.lobby_role,"survivor")
         self.assertEqual({p.nickname for p in players},{"PeerOne","PeerTwo","PeerThree"})
-        self.assertEqual(ocr.read_zone.call_count,4)
+        self.assertEqual(ocr.read_template_lines.call_count,1)
         self.assertTrue(ocr.scan(image,Characters({}),"Me")[0])
-        self.assertEqual(ocr.read_zone.call_count,4)
+        self.assertEqual(ocr.read_template_lines.call_count,1)
         ocr.read_control.assert_not_called()
         self.assertFalse(ocr.scan(image,Characters({}),"Wrong")[0])
 

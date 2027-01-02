@@ -65,11 +65,13 @@ class IndependentLobbyTests(unittest.TestCase):
             for x in range(l+4,r-5,9):draw.rectangle((x,t+8,x+2,b-8),fill="white")
         ocr=LobbyOCR.__new__(LobbyOCR);ocr.calibration=self.cal;ocr.language="en"
         zones=[_normalized_box(b,self.size) for b in boxes.values()]
-        ocr.read_zone=Mock(side_effect=lambda im,z,**kw:[Line(("Me","OtherOne","OtherTwo","OtherThree")[zones.index(z)],.99,z)])
+        ocr.read_zone=Mock(side_effect=AssertionError("No general detector"))
+        ocr.read_template_lines=Mock(side_effect=lambda im,slots,cat:[[Line(("Me","OtherOne","OtherTwo","OtherThree")[zones.index(z)],.99,z)] for z in (_normalized_box(b,self.size) for b in slots)])
         ok,players=ocr.scan(image,Characters({}),"Me")
         self.assertTrue(ok)
         self.assertEqual({p.nickname for p in players},{"OtherOne","OtherTwo","OtherThree"})
-        self.assertEqual([c.args[1] for c in ocr.read_zone.call_args_list],zones)
+        self.assertEqual(ocr.read_template_lines.call_args.args[1],list(boxes.values()))
+        ocr.read_zone.assert_not_called()
 
 
 class CaptureRecoveryTests(unittest.TestCase):
@@ -192,6 +194,10 @@ class CaptureRecoveryTests(unittest.TestCase):
                 c._scan(c.generation,self.game,"en")
                 with patch("dbd_tracker.lobby_streamers.threading.Thread") as worker:
                     self.tick(at[0])
+                    if index==1:
+                        self.assertEqual(c.journal.reason,"confirming_lobby")
+                        self.assertFalse(c.journal.active)
+                        self.assertEqual({row.nickname for row in c.journal.rows},{"Me","Peer","Anonymous"})
                     if index<3:c._selected_resolver.assert_not_called()
                     else:
                         c._selected_resolver.assert_called_once()
