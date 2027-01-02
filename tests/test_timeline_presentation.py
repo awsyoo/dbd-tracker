@@ -24,13 +24,33 @@ class TimelinePresentationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             directory=Path(d)
             im=icon_image(event("injured"), directory, 24)
-            self.assertEqual(im.size, (24,24))
-            self.assertIsNotNone(im.getbbox())
+            self.assertIsNone(im)
             filename=icon_spec(event("injured")).filename
             Image.new("RGBA",(48,48),(255,0,255,255)).save(directory/filename)
             im=icon_image(event("injured"), directory, 24)
             self.assertEqual(im.getpixel((12,12)),(255,0,255,255))
             (directory/filename).write_text("invalid")
-            self.assertIsNotNone(icon_image(event("injured"),directory,24).getbbox())
+            self.assertIsNone(icon_image(event("injured"),directory,24))
     def test_unknown_score_safe(self):
         self.assertIsNone(icon_spec(event("score",event="../../test")).filename)
+
+    def test_approved_import_is_exact_and_validated(self):
+        from unittest.mock import patch,Mock
+        from io import BytesIO
+        from dbd_tracker.timeline_icons import import_approved_icons
+        stream=BytesIO();Image.new("RGBA",(16,16),(100,200,0,255)).save(stream,format="PNG")
+        raw=stream.getvalue()
+        url="https://deadbydaylight.wiki.gg/images/IconHelp_injured.png?78ffce"
+        with tempfile.TemporaryDirectory() as d:
+            response=Mock()
+            response.__enter__=Mock(return_value=response);response.__exit__=Mock(return_value=False)
+            response.read.return_value=raw
+            opener=Mock();opener.open.return_value=response
+            with patch("dbd_tracker.timeline_icons.sources",return_value={"IconHelp_injured.png":url}),patch("dbd_tracker.timeline_icons.build_opener",return_value=opener):
+                ok,failed=import_approved_icons(d)
+                self.assertEqual(ok,["IconHelp_injured.png"]);self.assertEqual(failed,[])
+                self.assertEqual(opener.open.call_args.args[0].full_url,url)
+                self.assertEqual((Path(d)/"IconHelp_injured.png").read_bytes(),raw)
+                opener.reset_mock()
+                self.assertEqual(import_approved_icons(d),([],[]))
+                opener.open.assert_not_called()

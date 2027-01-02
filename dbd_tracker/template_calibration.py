@@ -190,7 +190,13 @@ class TemplateCalibration:
                     if type(independent) is not bool:raise ValueError("Invalid independent flag")
                     shapes=(lobby_shapes(name,size,data["regions"]) if independent
                             else placement(name,size,x,y,scale,offsets))
-                    if data["regions"]!={s.key:list(s.box(size)) for s in shapes}:raise ValueError("Geometry mismatch")
+                    expected={s.key:list(s.box(size)) for s in shapes}
+                    # 0.20.0 stored the same transform and the five original HUD
+                    # regions. Accept exactly that legacy geometry; the new
+                    # attached activity rectangles follow the saved transform.
+                    legacy={k:v for k,v in expected.items() if not k.startswith("hud.activity.")}
+                    if data["regions"]!=expected and not (name=="match-hud" and data["regions"]==legacy):
+                        raise ValueError("Geometry mismatch")
                     self._placements[name]=(size,x,y,scale,shapes,offsets,independent)
             except (ValueError,TypeError,KeyError,AttributeError,IndexError,OSError,OverflowError):
                 self._placements={};self.error="Invalid SVG calibration; recalibrate"

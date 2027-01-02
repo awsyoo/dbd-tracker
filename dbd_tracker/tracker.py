@@ -33,7 +33,7 @@ from dbd_tracker.capture.window_manager import GameWindow, select_game_window, f
 from dbd_tracker.map_stats import canonical_map_id,map_label,map_choices
 from scripts.update_app import latest_release, validate_checkout, UpdateRateLimited
 
-VERSION = "0.20.0"
+VERSION = "0.20.1"
 FROZEN = bool(getattr(sys, "frozen", False))
 # Bundled assets are in PyInstaller's _internal directory, not beside the exe.
 ROOT = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parents[1]
@@ -625,7 +625,7 @@ def settings_dialog(parent,cfg,transfer=None,catalog_check=None,catalog_status=N
     appearance=ttk.Frame(notebook,padding=18)
     notebook.add(appearance,text="Интерфейс" if ru else "Appearance")
     ttk.Label(appearance,text="Оформление хронологии" if ru else "Timeline appearance",style="Heading.TLabel").pack(anchor="w",pady=(0,8))
-    ttk.Label(appearance,text="По умолчанию используются встроенные пиктограммы. Если у вас есть разрешённые игровые PNG, поместите их в указанную папку. После перезапуска приложения они заменят соответствующие пиктограммы." if ru else "Built-in pictograms are used by default. Place authorized game PNG files in this folder to replace their corresponding pictograms after restarting the app.",wraplength=440,style="Muted.TLabel").pack(anchor="w",pady=(0,12))
+    ttk.Label(appearance,text="В журнале используются только согласованные игровые PNG. Импортируйте их из каталога, если имеете разрешение, или положите свои PNG в папку. Без PNG остаются текстовые подписи." if ru else "Only agreed game PNGs are used. Import them from the catalog if authorized or place your own PNGs in the folder. Without them, text labels remain.",wraplength=440,style="Muted.TLabel").pack(anchor="w",pady=(0,12))
     ttk.Label(appearance,text="T_survivorActivity_iconHealing.png\nIconHelp_safeUnhook.png\nAtl_Hud_PB_Kill.png",justify="left").pack(anchor="w",pady=(0,12))
     def open_icons_folder():
         folder=DATA/"timeline-icons"
@@ -634,6 +634,31 @@ def settings_dialog(parent,cfg,transfer=None,catalog_check=None,catalog_status=N
             if sys.platform=="win32":os.startfile(str(folder))
             else:subprocess.Popen(["open" if sys.platform=="darwin" else "xdg-open",str(folder)])
         except OSError as exc:messagebox.showerror("DBD Tracker",str(exc),parent=win)
+    icon_import_status=tk.StringVar(master=win)
+    icon_import_cancel=threading.Event()
+    def import_timeline_icons():
+        if not messagebox.askyesno("DBD Tracker", "Загрузить согласованные PNG с deadbydaylight.wiki.gg? Подтвердите, что имеете право использовать эти изображения. Запросы содержат только адреса файлов; изображения сохраняются локально." if ru else "Download the agreed PNGs from deadbydaylight.wiki.gg? Confirm you have permission to use these images. Requests contain only file URLs; images are stored locally.",parent=win):return
+        from dbd_tracker.timeline_icons import import_approved_icons
+        import_btn.configure(state="disabled")
+        icon_import_status.set("Загрузка…" if ru else "Importing…")
+        result=queue.Queue()
+        def worker():
+            try:result.put(import_approved_icons(DATA/"timeline-icons",cancel=icon_import_cancel.is_set))
+            except (OSError,ValueError) as exc:result.put(exc)
+        def poll():
+            if not win.winfo_exists():return
+            try:done=result.get_nowait()
+            except queue.Empty:win.after(150,poll);return
+            import_btn.configure(state="normal")
+            if isinstance(done,Exception):icon_import_status.set(str(done))
+            else:
+                imported,failed=done
+                icon_import_status.set(f"Загружено: {len(imported)}, ошибок: {len(failed)}. Перезапустите приложение." if ru else f"Imported: {len(imported)}, failed: {len(failed)}. Restart the app.")
+        threading.Thread(target=worker,daemon=True).start();win.after(150,poll)
+    import_btn=ttk.Button(appearance,text="Импорт согласованных PNG" if ru else "Import agreed PNGs",command=import_timeline_icons,style="Accent.TButton")
+    import_btn.pack(anchor="w",pady=(0,6))
+    ttk.Label(appearance,textvariable=icon_import_status,wraplength=440,style="Muted.TLabel").pack(anchor="w",pady=(0,6))
+    win.bind("<Destroy>",lambda e:icon_import_cancel.set() if e.widget is win else None,add="+")
     ttk.Button(appearance,text="Открыть папку PNG" if ru else "Open PNG folder",command=open_icons_folder).pack(anchor="w")
     ttk.Label(appearance,text=str(DATA/"timeline-icons"),wraplength=440,style="Muted.TLabel").pack(anchor="w",pady=(8,0))
     catalog_page=ttk.Frame(notebook,padding=18)

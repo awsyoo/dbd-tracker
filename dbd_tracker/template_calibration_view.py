@@ -248,6 +248,7 @@ class CalibrationPage(ttk.Frame):
             l,t,r,b=item.bounds
             color="#42ed99"
             if item.key.startswith("hud.nick.") or item.key in ("hud.exit","hud.hatch"):color="#41cfff"
+            if item.key.startswith("hud.activity."):color="#fbbf24"
             if item.key==self.hud_selected():color="#42ed99"
             if ".row." in item.key:color="#ffffff"
             if ".perk." in item.key:color="#d7ff91"
@@ -329,6 +330,9 @@ class CalibrationPage(ttk.Frame):
                             w,h=crop.size;inset=.19
                             state,confidence=classify_state(crop.crop((round(w*inset),round(h*inset),round(w*(1-inset)),round(h*(1-inset)))))
                             value=f"{state or '?'} ({confidence:.0%})"
+                        elif key.startswith("hud.activity."):
+                            from dbd_tracker.timeline_hud import activity
+                            value=activity(crop) or "?"
                         elif key=="hud.generators":
                             digit=recognize_counter_robust(crop);value=str(digit) if digit is not None else "?"
                         elif key in ("hud.exit","hud.hatch"):

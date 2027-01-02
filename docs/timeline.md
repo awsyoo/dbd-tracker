@@ -21,17 +21,17 @@ hook notifications are suppressed.
 
 The live and saved logs share a pictogram catalog and always keep a descriptive text label. Both health improvements (downed to injured and injured to healthy) appear as Healed. Separate mending and duplicate all-generators-completed records are omitted from presentation, not deleted from storage. Exit gates powered remains visible. Nearby markers are clustered; clicking cycles through the cluster and selects the table row.
 
-Built-in images are original generic pictograms. Settings → Appearance opens the local `data/timeline-icons` folder. If you have authorization to use game PNGs, copy them there using their original filenames; restart the app. The exact filename mapping is in `dbd_tracker/timeline_icons.py`. For the agreed mappings use `T_survivorActivity_iconHealing.png`, `IconHelp_safeUnhook.png`, and `Atl_Hud_PB_Kill.png`. Missing or invalid files use built-in pictograms. No game PNGs are downloaded or shipped.
+Settings → Appearance → Import agreed PNGs imports the exact catalog images to the local `data/timeline-icons` directory only after you confirm permission. You can also copy authorized PNGs there manually; restart the app. The approved URL manifest is `assets/timeline-icon-sources.json`. Both health improvements use `T_survivorActivity_iconHealing.png`, unhook uses `IconHelp_safeUnhook.png`, and death/sacrifice use `Atl_Hud_PB_Kill.png`. Missing files leave text labels and simple timestamp markers, not replacement artwork. Game artwork is not bundled.
 
 ## Visibility and uncertainty
 
 - Survivor portraits and health states are visible to both roles. The central
   state glyph is evaluated independently of the permanent obsession outline;
   the current strict template does not attempt to infer chase or other uncalibrated action glyphs.
-- Historical recognition supported activity glyphs (not part of the current calibrated HUD): repair, personal healing/mending, healing/mending another
+- The four attached activity regions recognize visible survivor HUD glyphs: repair, personal healing/mending, healing/mending another
   survivor, blessing/cleansing a totem, killer-power interaction, opening an
   exit gate, recovering while downed, invocation, unlocking a chest.
-  Separate healing from mending only on confirmed evidence of a deep wound.
+  The former separate mending event is not shown. A known killer role disables action recognition; if the role is unknown, a repeated visible glyph establishes survivor HUD evidence.
   The activity HUD is not a source of hidden information for the killer.
 - Personal status effects, proficiency indicators, personal perk effects and
   survivor player intent are distinct visual systems; they are not inferred

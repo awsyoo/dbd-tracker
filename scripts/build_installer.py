@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # Explicit allowlist prevents bundling local downloads or private screenshots.
 ASSETS = ("catalog.json", "characters.json", "counter-digit-templates.json", "hud-state-signatures.json",
           "logo.ico", "logo.png", "perk-models-killer.tsv.gz", "perk-models-survivor.tsv.gz",
-          "perk-names.ru.json", "perk-signatures.tsv", "timeline-hud-features.json")
+          "perk-names.ru.json", "perk-signatures.tsv", "timeline-hud-features.json", "timeline-icon-sources.json")
 
 
 RELEASE_NOTES = ("CHANGELOG.md", "CHANGELOG.en.md")

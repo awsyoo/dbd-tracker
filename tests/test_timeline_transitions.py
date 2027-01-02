@@ -112,7 +112,7 @@ class StateTransitions(unittest.TestCase):
         self.two(3,"injured")
         self.assertFalse(self.events("carried"))
         self.assertEqual(self.r.stable[0],"injured")
-        self.assertFalse(self.events("recovered"))
+        self.assertEqual(len(self.events("recovered")),1)
 
     def test_long_portrait_loss_preserves_visible_gap_and_does_not_infer_release(self):
         self.two(1,"carried")

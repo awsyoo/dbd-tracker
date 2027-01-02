@@ -4,6 +4,7 @@
 !assets/counter-digit-templates.json
 !assets/catalog.json
 !assets/catalog-source-state.json
+!assets/timeline-icon-sources.json
 *.json.tmp
 *.sqlite*
 *.db*

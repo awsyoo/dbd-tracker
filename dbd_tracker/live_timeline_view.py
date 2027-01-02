@@ -34,7 +34,9 @@ LIVE_STATES={"free":("Здоров","Healthy"),"injured":("Ранен","Injured"
 def live_event_visible(event):
     # Initial observations describe an existing condition, not a transition.
     # Intervals are useful in saved chronology, but repeat point events here.
-    return visible_event(event) and not event["type"].endswith("_interval") and not event["payload"].get("initial") and event["type"] not in {"gap","resume","hook_stage","interrupted"}
+    kind=event["type"]
+    action_start=kind in {a+"_start" for a in ("repair","self_heal","heal_other","bless_totem","cleanse_totem","killer_interaction","open_exit","invocation","open_chest")}
+    return visible_event(event) and not kind.endswith("_interval") and (action_start or not event["payload"].get("initial")) and kind not in {"gap","resume","hook_stage","interrupted"}
 
 
 def open_live_timeline(parent,controller,language,embedded=False,set_enabled=None,portraits=None,character_for_name=None,chase_gap=lambda:5,icon_directory=None):

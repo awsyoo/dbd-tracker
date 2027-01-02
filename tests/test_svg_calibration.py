@@ -22,7 +22,7 @@ class TemplateTests(unittest.TestCase):
     def test_all_six_approved_templates(self):
         self.assertEqual({k:len(template(k)) for k in TEMPLATES},
                          {"lobby-killer":4,"lobby-survivor":4,"scoreboard":39,
-                          "match-hud":5,"map-intro":1,"map-tab":1})
+                          "match-hud":9,"map-intro":1,"map-tab":1})
         self.assertEqual(template("lobby-killer")[0].coords,(1131,597,192,35))
         self.assertEqual(template("lobby-survivor")[0].coords,(1966,201,276,72))
         self.assertEqual(template("match-hud")[0].coords,(154.470,686.645,52))

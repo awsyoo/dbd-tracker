@@ -140,7 +140,7 @@ class Recorder:
         return max(0,round((now-self.started)*1000))
 
     def emit(self,kind,category,now,slot=None,**kwargs):
-        if kind=="recovered" or kind.startswith("recover_dying"):return
+        if kind.startswith("recover_dying"):return
         self.events.append(Event(kind,category,self.ms(now),slot,**kwargs))
 
     def begin(self,now,intro=None,match_id=None):

@@ -215,7 +215,9 @@ def open_timeline(parent,match_id,data,language,embedded=False,on_back=None,back
                 buckets.setdefault((lane,previous[1]),[]).append(e)
         for (i,_),bucket in buckets.items():
             x=min(left+w-12,max(left+12,pos(bucket[0]["timestamp_ms"])));y=ys[i];color=COLORS.get(bucket[0]["type"],"#9AA8BD")
-            canvas.create_image(x,y,image=icons.photo(bucket[0]))
+            photo=icons.photo(bucket[0])
+            if photo:canvas.create_image(x,y,image=photo)
+            else:canvas.create_oval(x-4,y-4,x+4,y+4,fill=color,outline="")
             if len(bucket)>1:canvas.create_text(x,y-13,text=str(len(bucket)),fill=theme.TEXT,font=("Segoe UI",8))
             state["marks"].append((x-14,x+14,y,bucket))
         # Draw selection last, at its exact timestamp even inside a cluster.
@@ -229,7 +231,9 @@ def open_timeline(parent,match_id,data,language,embedded=False,on_back=None,back
             else:
                 icon_x=min(left+w-12,max(left+12,x))
                 canvas.create_rectangle(icon_x-14,y-14,icon_x+14,y+14,outline=theme.FOCUS,width=1)
-                canvas.create_image(icon_x,y,image=icons.photo(e))
+                photo=icons.photo(e)
+                if photo:canvas.create_image(icon_x,y,image=photo)
+                else:canvas.create_oval(icon_x-4,y-4,icon_x+4,y+4,fill=icon_spec(e).color,outline="")
             tx=min(left+w-24,max(left+24,x))
             canvas.create_rectangle(tx-31,22,tx+31,38,fill=theme.ACCENT,outline="")
             canvas.create_text(tx,30,text=clock(e["timestamp_ms"]),fill=theme.ACCENT_TEXT,font=("Segoe UI",8,"bold"))

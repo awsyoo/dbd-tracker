@@ -2,6 +2,13 @@
 
 Recent releases and future changes. The complete historical record is available in the [Russian changelog](CHANGELOG.md). New releases require matching version sections in both files.
 
+## 0.20.1
+
+- Restores four attached survivor activity regions in the shared SVG HUD without invalidating prior calibration.
+- Restores visible survivor HUD role evidence and action start/end/duration recording. A confirmed killer role does not scan activity regions.
+- Ground recovery is recorded again. Removes substitute pictograms; authorized users can import the exact approved PNG catalog. Only source references, not game artwork, are bundled.
+- Adds end-to-end calibration, crop and recorder regression checks.
+
 ## 0.20.0
 
 - Unified graphite palette with a violet accent, semantic status colors, readable text and focus states.

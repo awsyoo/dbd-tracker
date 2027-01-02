@@ -159,13 +159,13 @@ def read_text_snapshot(o,kind,images,ocr,*,template_counter=False):
     return result,diagnostic
 
 
-def read_observation(now,rect,capture,ocr,profiles,recording=False,read_names=False,read_end=True,read_banner=True,read_scores=True,read_counter=True,chase_history=None,features=None,sampled=None,name_slot=None,state_reader=None,portrait_detector=None,calibration=None):
+def read_observation(now,rect,capture,ocr,profiles,recording=False,read_names=False,read_end=True,read_banner=True,read_scores=True,read_counter=True,chase_history=None,features=None,sampled=None,name_slot=None,state_reader=None,portrait_detector=None,calibration=None,role_hint=None):
     """Shared screen-region recognition; capture() can read a saved frame."""
     if calibration is not None:
         return read_calibrated_observation(now,rect,capture,ocr,calibration,recording=recording,
             read_names=read_names,read_scores=read_scores,read_counter=read_counter,
             chase_history=chase_history,features=features,sampled=sampled,name_slot=name_slot,
-            state_reader=state_reader,portrait_detector=portrait_detector)
+            state_reader=state_reader,portrait_detector=portrait_detector,role_hint=role_hint)
     l,t,r,b=rect;w=r-l;h=b-t
     def feature(fn,image):return features.read(fn,image) if features is not None else fn(image)
     groups=set(HUD_INTERVALS if sampled is None else sampled)
@@ -316,7 +316,7 @@ def read_observation(now,rect,capture,ocr,profiles,recording=False,read_names=Fa
 
 def read_calibrated_observation(now,rect,capture,ocr,calibration,*,recording=False,read_names=False,
         read_scores=False,read_counter=False,chase_history=None,features=None,sampled=None,
-        name_slot=None,state_reader=None,portrait_detector=None):
+        name_slot=None,state_reader=None,portrait_detector=None,role_hint=None):
     """Only explicitly approved ROIs may be read in the live timeline."""
     l,t,r,b=rect;size=(r-l,b-t)
     profile=calibrated_hud_profile(calibration,rect)
@@ -339,7 +339,7 @@ def read_calibrated_observation(now,rect,capture,ocr,calibration,*,recording=Fal
     count=sum(state is not None for state,_ in states)
     diagnostic["recognized_slots"]=count
     groups=set(HUD_INTERVALS if sampled is None else sampled)
-    role=chase_history.get(("role",profile)) if chase_history is not None else None
+    role=role_hint if role_hint in ("survivor","killer") else chase_history.get(("role",profile)) if chase_history is not None else None
     gen=ready=hatch=collapse=None
     chase=[None]*4;activities=[None]*4;names=[None]*4;bots=[];scores=None
     objective_verified=False
@@ -374,7 +374,7 @@ def read_calibrated_observation(now,rect,capture,ocr,calibration,*,recording=Fal
                 else:
                     if chase_history is not None:chase_history.pop(key,None)
                     chase[i]=False if state is not None else None
-        if "activity" in groups and role=="survivor":
+        if "activity" in groups and (role=="survivor" or (role is None and getattr(calibration,"svg_templates",False))):
             for i,(state,_) in enumerate(states):
                 approved=box("hud.activity."+str(i+1))
                 if approved is None:continue
@@ -382,6 +382,23 @@ def read_calibrated_observation(now,rect,capture,ocr,calibration,*,recording=Fal
                     a=feature(activity,capture(approved))
                     activities[i]="idle" if a=="recover_dying" else a
                 elif state is not None:activities[i]="idle"
+            # The shared SVG counter does not identify the player's role.
+            # A visible, repeated action glyph is positive survivor-HUD
+            # evidence; blank regions and killer HUD never imply an action.
+            if role is None:
+                key=("activity_role_pending",profile)
+                previous=chase_history.get(key) if chase_history is not None else None
+                evidence={(i,a) for i,a in enumerate(activities) if a not in (None,"idle")
+                          and (a!="self_heal" or states[i][0]=="injured")}
+                if previous and 0<now-previous[0]<=1.5 and evidence & previous[1]:
+                    role="survivor"
+                    chase_history[("role",profile)]=role
+                    chase_history.pop(key,None)
+                else:
+                    if chase_history is not None:
+                        if evidence:chase_history[key]=(now,evidence)
+                        else:chase_history.pop(key,None)
+                    activities=[None]*4
     hud_key=("hud_recent",profile)
     recent=chase_history.get(hud_key,-1e9) if chase_history is not None else -1e9
     has_objective=any(box(f"hud.{r}.objective") is not None for r in ("killer","survivor"))
@@ -630,7 +647,13 @@ class TimelineController:
             schedule=self.hud_schedule;groups=schedule.due(now,recording)
             # HUD states, objectives and chase are always evaluated without OCR.
             # Text uses the same captured image but runs in an independent worker.
-            observation,profile,diagnostic=read_observation(now,rect,frame.capture,None,profiles,recording,False,False,False,False,False,self.chase_history,features,groups,state_reader=self.state_reader,portrait_detector=self.portrait_detector,calibration=getattr(self,"calibration",None))
+            role_hint=None
+            bridge=getattr(self,"state_bridge",None)
+            if bridge is not None:
+                session=bridge.engine.snapshot().session
+                if session and session.match_id==self.recorder.id and session.role.value in ("survivor","killer"):
+                    role_hint=session.role.value
+            observation,profile,diagnostic=read_observation(now,rect,frame.capture,None,profiles,recording,False,False,False,False,False,self.chase_history,features,groups,state_reader=self.state_reader,portrait_detector=self.portrait_detector,calibration=getattr(self,"calibration",None),role_hint=role_hint)
             observation=replace(observation,now=frame.captured_at or now)
             foreground_check()
             schedule.mark(now,observation.sampled or groups)
