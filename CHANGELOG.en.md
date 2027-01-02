@@ -2,6 +2,12 @@
 
 Recent releases and future changes. The complete historical record is available in the [Russian changelog](CHANGELOG.md). New releases require matching version sections in both files.
 
+## 0.20.3
+
+- Refines section transitions with an animated accent line, heading and active navigation marker. Pages remain immediately interactive.
+- Adds short color transitions for button hover, overlay workspace tabs, embedded panels and notification feedback.
+- Effects cancel on rapid navigation and respect interface and Windows accessibility settings. In-game overlays, recognition and stored data are unchanged.
+
 ## 0.20.2
 
 - Adds independent generator count placement to Match HUD calibration. Exit, hatch, portraits and activity regions retain their coordinates; existing calibration remains valid.

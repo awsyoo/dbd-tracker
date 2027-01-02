@@ -11,7 +11,7 @@ from dbd_tracker.statistics_view import number,percent
 from dbd_tracker.localization import translate
 from dbd_tracker.personal_stats import summarize,filter_matches
 from datetime import datetime
-from dbd_tracker.ui_motion import Motion
+from dbd_tracker.ui_motion import Motion, ButtonMotion, SECTION_SECONDS, blend
 from dbd_tracker.portrait_view import PortraitRows
 
 
@@ -37,7 +37,7 @@ def search_commands(commands,query):
     return [c for c in commands if matches(c)]
 
 
-def navigation_icon(key,color,master,*,unread=False,marker=None):
+def navigation_icon(key,color,master,*,unread=False,marker=None,marker_progress=1.):
     """Original, restrained 18px monochrome navigation glyphs."""
     scale=3
     im=Image.new("RGBA",(18*scale,18*scale))
@@ -94,7 +94,9 @@ def navigation_icon(key,color,master,*,unread=False,marker=None):
         # operation is needed to draw the active navigation indicator.
         tile=Image.new("RGBA",(24,18))
         tile.alpha_composite(im,(6,0))
-        if marker:ImageDraw.Draw(tile).rounded_rectangle((0,2,2,15),radius=1,fill=marker)
+        if marker:
+            half=max(1,round(7*marker_progress))
+            ImageDraw.Draw(tile).rounded_rectangle((0,9-half,2,8+half),radius=1,fill=marker)
         im=tile
     return ImageTk.PhotoImage(im,master=master)
 
@@ -113,6 +115,11 @@ class Workspace:
         self.root=root;self.L=L;self.pages={};self.nav={};self.commands=[];self.icons={}
         self.active=None;self.palette=None;self.can_open_commands=can_open_commands
         self.animations=animations;self.motion=Motion(root,animations);self.nav_frames={}
+        self.button_motion=ButtonMotion(root,self.motion);self.transition_heading=None
+        self.heading_frames=tuple(f"MotionHeading{i}.Heading.TLabel" for i in range(7))
+        style=ttk.Style(root)
+        for i,name in enumerate(self.heading_frames):
+            style.configure(name,foreground=blend("#B6A8DC",theme.TEXT,i/6))
         self.frame=ttk.Frame(root);self.frame.pack(fill="both",expand=True)
         self.sidebar=ttk.Frame(self.frame,style="Sidebar.TFrame",padding=(12,16,12,10),width=218)
         self.sidebar.pack(side="left",fill="y");self.sidebar.pack_propagate(False)
@@ -136,7 +143,9 @@ class Workspace:
         self.command_button.pack(side="right")
         self.shortcut=ttk.Label(header,text="F9  ·  "+L("Запись матча"),style="Muted.TLabel")
         self.shortcut.pack(side="left")
-        ttk.Separator(main).pack(fill="x")
+        self.section_line=tk.Canvas(main,height=2,bg=theme.LINE,highlightthickness=0,bd=0,takefocus=False)
+        self.section_line.pack(fill="x")
+        self.section_indicator=self.section_line.create_rectangle(0,0,0,2,outline="",fill=theme.LINE)
         bottom=ttk.Frame(main,style="Surface.TFrame",padding=(16,8));bottom.pack(side="bottom",fill="x")
         self.status_label=ttk.Label(bottom,textvariable=status,style="Surface.TLabel",justify="left",wraplength=650)
         self.status_label.pack(side="left",fill="x",expand=True)
@@ -183,7 +192,7 @@ class Workspace:
             if count>previous:
                 def draw(p):
                     if self.notification_button.winfo_exists():
-                        self.notification_button.configure(image=self.notice_frames[min(4,round(p*4))])
+                        self.notification_button.configure(image=self.notification_icons[int(count>0)] if p>=1 else self.notice_frames[min(4,round(p*4))])
                 self.motion.animate("notice",draw,.16)
 
     def install_changelog(self,action,unread=False):
@@ -235,18 +244,56 @@ class Workspace:
         button=item[0]
         if not self.motion.allowed():return
         if key not in self.nav_frames:
-            self.nav_frames[key]=(self.icons[key][0],
-                navigation_icon(key,"#B6A8DC",self.root,marker="#534779"),
-                navigation_icon(key,"#D8CCFF",self.root,marker="#8069CC"),
-                self.icons[key][1])
+            self.nav_frames[key]=tuple(
+                navigation_icon(key,blend(theme.MUTED,theme.TEXT,i/6),self.root,
+                                marker=blend(theme.NAV_ACTIVE,theme.ACCENT,i/6),
+                                marker_progress=i/6)
+                for i in range(6))+(self.icons[key][1],)
         frames=self.nav_frames[key]
         def draw(p):
             if button.winfo_exists():
                 button.configure(image=frames[min(len(frames)-1,round(p*(len(frames)-1)))])
-        self.motion.animate("navigation",draw,.16)
+        self.motion.animate("navigation",draw,SECTION_SECONDS)
+
+    def _reset_section(self):
+        self.motion.cancel("section")
+        if self.transition_heading is not None:
+            label=self.transition_heading
+            self.transition_heading=None
+            if label.winfo_exists():label.configure(style="Heading.TLabel")
+        self.section_line.coords(self.section_indicator,0,0,0,2)
+
+    def animate_section(self,page):
+        """Keep content visible and interactive while the title and accent resolve."""
+        self._reset_section()
+        if not self.motion.allowed():return
+        # Only the first page heading, not all labels/tables or live counters.
+        candidates=[page]
+        for _ in range(4):
+            next_level=[]
+            for container in candidates:
+                for child in container.winfo_children():
+                    if isinstance(child,ttk.Label) and child.cget("style")=="Heading.TLabel":
+                        self.transition_heading=child
+                        break
+                    if isinstance(child,ttk.Frame):next_level.append(child)
+                if self.transition_heading is not None:break
+            if self.transition_heading is not None:break
+            candidates=next_level[:20]
+        def draw(p):
+            if p>=1:
+                self._reset_section()
+                return
+            width=min(max(1,self.section_line.winfo_width()),round(24+120*p))
+            self.section_line.coords(self.section_indicator,0,0,width,2)
+            self.section_line.itemconfigure(self.section_indicator,fill=blend(theme.ACCENT,theme.LINE,p))
+            if self.transition_heading is not None and self.transition_heading.winfo_exists():
+                self.transition_heading.configure(style=self.heading_frames[round(p*6)])
+        self.motion.animate("section",draw,SECTION_SECONDS)
 
     def show(self,key,page):
         if page is None or not page.winfo_exists():return
+        self.button_motion.settle()
         self.pages={k:p for k,p in self.pages.items() if p.winfo_exists()}
         if self.pages.get(key) is not page:
             self.pages[key]=page
@@ -268,6 +315,7 @@ class Workspace:
         if changed:
             active_key="history" if key=="timeline" else "statistics" if key in ("heatmap","map_stats","sessions","matchups") else key
             self.animate_navigation(active_key)
+            self.animate_section(page)
 
     def relocalize(self):
         for b,title in self.nav.values():b.configure(text=self.L(title))

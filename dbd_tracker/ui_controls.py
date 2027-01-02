@@ -2,6 +2,7 @@
 import tkinter as tk
 from tkinter import ttk, font
 from dbd_tracker import desktop_theme as theme
+from dbd_tracker.ui_motion import Motion, preference, blend, PANEL_SECONDS
 
 
 def popup_bounds(owner_width,owner_height,anchor_x,anchor_y,anchor_width,anchor_height,width,height):
@@ -28,6 +29,7 @@ class AnchoredPanel(tk.Frame):
         self.anchor=anchor;self.owner=anchor.winfo_toplevel();self.on_close=on_close
         super().__init__(self.owner,bg=theme.BG,highlightbackground=theme.BORDER,highlightthickness=1,bd=0)
         self._bindings=[];self._closed=False;self._size=None;self._focus_job=None
+        self.motion=Motion(self,lambda:preference(self))
         for widget,event,handler in ((self.owner,"<ButtonPress-1>",self._outside),
                                      (self.owner,"<FocusOut>",self._focus_out),
                                      (self.owner,"<MouseWheel>",self._wheel_outside),
@@ -40,7 +42,15 @@ class AnchoredPanel(tk.Frame):
 
     def show(self,width,height):
         if self._closed:return
-        self._size=(width,height);self._position();self.lift()
+        self._size=(width,height);self._position()
+        if self._closed:return
+        self.lift()
+        def animate_border(event):
+            if event.widget is not self:return
+            self.unbind("<Map>",identifier)
+            self.motion.animate("panel",lambda p:self.configure(
+                highlightbackground=blend(theme.ACCENT,theme.BORDER,p)),PANEL_SECONDS)
+        identifier=self.bind("<Map>",animate_border,add="+")
 
     def _position(self):
         if self._closed or not self._size:return
@@ -77,6 +87,7 @@ class AnchoredPanel(tk.Frame):
     def close(self,restore_focus=False):
         if self._closed:return
         self._closed=True
+        self.motion.cancel_all()
         if self._focus_job is not None:
             try:self.after_cancel(self._focus_job)
             except tk.TclError:pass

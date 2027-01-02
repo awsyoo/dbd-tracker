@@ -22,3 +22,7 @@ References:
 ## 0.20: shared presentation tokens
 
 Graphite background `#101114`, surface `#16171B`, field `#1D1F25`, hover `#292C34`, border `#343740`, text `#EDEEF2`, muted `#9CA3AF`, accent `#9B87F5`. Red indicates danger, green success, amber uncertainty and blue information. Navigation motion is short and non-blocking; the app respects the Windows motion preference and the interface animation setting.
+
+## Motion tokens (0.20.3)
+
+Button hover 120 ms, embedded panel feedback 160 ms, section and tab transitions 200 ms. Ease-out curves, frame updates bounded by elapsed time, cancellable on input or navigation. Pages are shown immediately; title tint, a fixed-size accent line and navigation marker animate without moving or hiding the content. Native button states, window opacity, geometry and keyboard behavior remain unchanged. Reduced motion disables effects, without delaying any interaction. No animation loop while idle, and no changes to the capture or overlay pipelines.
