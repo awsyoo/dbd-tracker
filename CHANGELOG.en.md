@@ -2,6 +2,11 @@
 
 Recent releases and future changes. The complete historical record is available in the [Russian changelog](CHANGELOG.md). New releases require matching version sections in both files.
 
+## 0.20.2
+
+- Adds independent generator count placement to Match HUD calibration. Exit, hatch, portraits and activity regions retain their coordinates; existing calibration remains valid.
+- Tests independent offset persistence and the new crop used by visual and OCR recognition.
+
 ## 0.20.1
 
 - Restores four attached survivor activity regions in the shared SVG HUD without invalidating prior calibration.

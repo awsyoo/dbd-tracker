@@ -3,7 +3,7 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 from PIL import Image, ImageTk, ImageOps
 
-from dbd_tracker.template_calibration import TEMPLATES, template, bounds, placement, initial_placement, hud_auxiliary_shapes, lobby_shapes
+from dbd_tracker.template_calibration import TEMPLATES, template, bounds, placement, initial_placement, hud_auxiliary_shapes, lobby_shapes, HUD_OBJECTIVES
 
 
 class CalibrationPage(ttk.Frame):
@@ -40,8 +40,8 @@ class CalibrationPage(ttk.Frame):
         self.lobby_controls=ttk.Label(controls,text=self.t("Ники: перемещение за центр, размер за края","Names: drag inside to move, edges to resize"))
         self.slot_text=tk.StringVar(master=self)
         self.slot_label=ttk.Label(controls,textvariable=self.slot_text)
-        self.hud_control=ttk.Combobox(controls,state="readonly",width=18,values=(
-            self.t("Весь HUD","Entire HUD"),self.t("Значок выхода","Exit icon"),self.t("Значок люка","Hatch icon")))
+        self.hud_control=ttk.Combobox(controls,state="readonly",width=23,values=(
+            self.t("Весь HUD","Entire HUD"),self.t("Значок выхода","Exit icon"),self.t("Значок люка","Hatch icon"),self.t("Количество генераторов","Generator count")))
         self.hud_control.current(0)
         self.hud_control.bind("<<ComboboxSelected>>",lambda e:self.redraw())
         ttk.Label(controls,textvariable=self.size_text).pack(side="left",padx=8)
@@ -141,10 +141,10 @@ class CalibrationPage(ttk.Frame):
                 else placement(self.name,self.image.size,*self.transform,self.offsets))
 
     def auxiliary_shapes(self,shapes):
-        return hud_auxiliary_shapes(shapes,self.image.size,self.offsets,self.transform[2])
+        return hud_auxiliary_shapes(shapes,self.image.size,self.offsets,self.transform)
 
     def hud_selected(self):
-        return ("", "hud.exit", "hud.hatch")[max(0,self.hud_control.current())] if self.name=="match-hud" else ""
+        return ("", *HUD_OBJECTIVES)[max(0,self.hud_control.current())] if self.name=="match-hud" else ""
 
     def sync_scale(self):
         self.syncing=True
@@ -244,12 +244,14 @@ class CalibrationPage(ttk.Frame):
         x,y,s=self.transform
         def screen(a,b):return ox+a*self.draw_scale,oy+b*self.draw_scale
         shapes=self.shapes()
-        for item in (*shapes,*self.auxiliary_shapes(shapes)):
+        selected=self.hud_selected()
+        items=(*shapes,*self.auxiliary_shapes(shapes))
+        for item in sorted(items,key=lambda item:item.key==selected):
             l,t,r,b=item.bounds
             color="#42ed99"
-            if item.key.startswith("hud.nick.") or item.key in ("hud.exit","hud.hatch"):color="#41cfff"
+            if item.key.startswith("hud.nick.") or item.key in HUD_OBJECTIVES:color="#41cfff"
             if item.key.startswith("hud.activity."):color="#fbbf24"
-            if item.key==self.hud_selected():color="#42ed99"
+            if item.key==selected:color="#42ed99"
             if ".row." in item.key:color="#ffffff"
             if ".perk." in item.key:color="#d7ff91"
             if item.kind=="polygon":

@@ -106,6 +106,57 @@ class TemplateTests(unittest.TestCase):
         self.assertEqual(len(text_snapshot(image,rect,p,"counter",calibration=self.store)),1)
         self.assertEqual(text_snapshot(image,rect,p,"name0",calibration=self.store)[0].size,image.crop(self.store.box("hud.nick.1",self.size)).size)
 
+    def test_generator_selection_moves_only_digit_and_persists(self):
+        from dbd_tracker.template_calibration_view import CalibrationPage
+        from dbd_tracker.hook_timers import calibrated_hud_profile
+        from dbd_tracker.timeline_hud import calibrated_objectives
+        from dbd_tracker.timeline_capture import text_snapshot
+        transform=(12.3,34.1,.9286)
+        offsets={"hud.exit":(13,-6),"hud.hatch":(-7,8)}
+        self.store.save_template("match-hud",self.size,*transform,offsets)
+        keys=[s.key for s in template("match-hud")]+["hud.exit","hud.hatch","hud.nick.1"]
+        before={k:self.store.box(k,self.size) for k in keys}
+        frozen=self.store.frozen()
+
+        # Exercise the same selection and drag handlers as the Tk page.
+        page=CalibrationPage.__new__(CalibrationPage)
+        page.name="match-hud";page.image=Image.new("RGB",self.size)
+        page.transform=transform;page.offsets=dict(offsets);page.draw_scale=.5
+        page.hud_control=SimpleNamespace(current=lambda:3);page.redraw=Mock()
+        self.assertEqual(page.hud_selected(),"hud.generators")
+        page.press(SimpleNamespace(x=100,y=100))
+        page.move(SimpleNamespace(x=60,y=104))
+        self.assertEqual(page.transform,transform)
+        self.assertEqual(page.offsets["hud.exit"],offsets["hud.exit"])
+        self.assertEqual(page.offsets["hud.hatch"],offsets["hud.hatch"])
+        self.store.save_template("match-hud",self.size,*page.transform,page.offsets)
+        after={k:self.store.box(k,self.size) for k in keys}
+        self.assertEqual(after["hud.generators"],tuple(v+(-80 if i%2==0 else 8)
+                         for i,v in enumerate(before["hud.generators"])))
+        self.assertEqual({k:v for k,v in before.items() if k!="hud.generators"},
+                         {k:v for k,v in after.items() if k!="hud.generators"})
+        self.assertEqual(frozen.box("hud.generators",self.size),before["hud.generators"])
+        restored=TemplateCalibration(self.path)
+        self.assertFalse(restored.error)
+        self.assertEqual({k:restored.box(k,self.size) for k in keys},after)
+        self.assertEqual(restored.offsets("match-hud",self.size),page.offsets)
+        # Both visual and OCR paths read only the new digit box.
+        rect=(0,0,*self.size)
+        profile=calibrated_hud_profile(restored,rect)
+        capture=Mock(return_value=Image.new("RGB",(49,71)))
+        with patch("dbd_tracker.timeline_hud.recognize_counter_robust",return_value=5):
+            self.assertEqual(calibrated_objectives(restored,rect,capture,profile,read_digit=True),("generator",5,None))
+        capture.assert_called_once_with(after["hud.generators"])
+        frame=Image.new("RGB",self.size)
+        ImageDraw.Draw(frame).rectangle(after["hud.generators"],fill="white")
+        self.assertEqual(text_snapshot(frame,rect,profile,"counter",calibration=restored)[0].tobytes(),
+                         frame.crop(after["hud.generators"]).tobytes())
+        # Reject a move out of the frame without destroying the previous save.
+        saved=self.path.read_bytes()
+        with self.assertRaises(ValueError):
+            self.store.save_template("match-hud",self.size,*transform,{"hud.generators":(-9999,0)})
+        self.assertEqual(self.path.read_bytes(),saved)
+
     def test_lobby_ocr_only_selected_nick_slots_and_cache(self):
         from dbd_tracker.lobby_streamers import LobbyOCR,Line,Characters,_normalized_box
         self.store.save_template("lobby-survivor",self.size,0,0,1)

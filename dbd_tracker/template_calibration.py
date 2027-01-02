@@ -1,7 +1,8 @@
 """Approved SVG geometry for the legacy Tk interface.
 
 All placements are explicit and resolution-bound. Lobby nickname rectangles
-can be edited independently; other SVGs retain their shared transform.
+and HUD objective positions can be edited independently; other SVGs retain
+their shared transform.
 """
 from dataclasses import dataclass
 from functools import lru_cache
@@ -22,6 +23,7 @@ TEMPLATES = {
     "map-intro": ("Карта в начале матча", "Map intro"),
     "map-tab": ("Карта при Tab", "Map TAB"),
 }
+HUD_OBJECTIVES = ("hud.exit", "hud.hatch", "hud.generators")
 FIXED = {"hud.scores": (1552, 101, 947, 318), "hud.collapse": (442, 23, 1661, 70)}
 ALIASES = {"map_intro": "map.intro", "map_tab": "map.tab", "generators": "hud.generators",
            **{f"survivor_{i}":f"hud.portrait.{i}" for i in range(1,5)}}
@@ -101,7 +103,7 @@ def placement(name,size,x,y,scale,offsets=None):
     if not all(type(v) in (float,int) and math.isfinite(v) for v in (x,y,scale)) or scale<=0:
         raise ValueError("Invalid template transform")
     offsets=offsets or {}
-    keys={s.key for s in template(name)} if name.startswith("lobby-") else {"hud.exit","hud.hatch"} if name=="match-hud" else set()
+    keys={s.key for s in template(name)} if name.startswith("lobby-") else set(HUD_OBJECTIVES) if name=="match-hud" else set()
     if not isinstance(offsets,dict) or set(offsets)-keys:raise ValueError("Invalid individual placement")
     for delta in offsets.values():
         if not isinstance(delta,(tuple,list)) or len(delta)!=2 or not all(type(v) in (int,float) and math.isfinite(v) for v in delta):
@@ -115,8 +117,8 @@ def placement(name,size,x,y,scale,offsets=None):
     if name.startswith("lobby-"):
         _check_lobby_overlap(shapes)
     elif name=="match-hud" and offsets:
-        auxiliaries=hud_auxiliary_shapes(shapes,size,offsets,scale)
-        if not set(offsets)<={s.key for s in auxiliaries}:raise ValueError("Objective outside screenshot")
+        auxiliaries=hud_auxiliary_shapes(shapes,size,offsets,(x,y,scale))
+        if not (set(offsets)-{"hud.generators"})<={s.key for s in auxiliaries}:raise ValueError("Objective outside screenshot")
     return shapes
 
 
@@ -142,17 +144,20 @@ def lobby_shapes(name,size,rectangles):
     return tuple(result)
 
 
-def hud_auxiliary_shapes(shapes,size,offsets=None,scale=1.):
+def hud_auxiliary_shapes(shapes,size,offsets=None,transform=(0,0,1.)):
     # Derived nickname region moves/scales with each confirmed portrait.
+    scale=transform[2]
     result=[]
     for parent in shapes:
         if parent.key.startswith("hud.portrait."):
             x,y,r=parent.coords;d=2*r
             regions=[Shape(parent.key.replace("portrait","nick"),"rect",(x+d*.60,y-d*.01,d*3.20,d*.35))]
         elif parent.key=="hud.generators":
-            x,y,w,h=parent.coords
-            # The current HUD replaces the numeral with an exit glyph and
-            # may show an adjacent hatch glyph. Both move with the digit ROI.
+            # Exit/hatch defaults derive from the original shared SVG anchor,
+            # not the independently moved digit rectangle. This keeps all
+            # three objective positions independent, with no rounding drift.
+            anchor=next(s for s in template("match-hud") if s.key=="hud.generators")
+            x,y,w,h=anchor.transformed(*transform).coords
             regions=[Shape("hud.exit","rect",(x+w*.12,y,w*1.44,h)),
                      Shape("hud.hatch","rect",(x+w*1.70,y,w*1.40,h))]
         else:continue
@@ -260,7 +265,7 @@ class TemplateCalibration:
         with self._lock:
             for p in self._placements.values():
                 if p[0]==size:
-                    for shape in (*p[4],*hud_auxiliary_shapes(p[4],size,p[5],p[3])):
+                    for shape in (*p[4],*hud_auxiliary_shapes(p[4],size,p[5],p[1:4])):
                         if shape.key==key:return shape
         return None
 
