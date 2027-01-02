@@ -1,28 +1,34 @@
 """DBD Tracker desktop palette and standard Tk/ttk control styles."""
 from __future__ import annotations
 
-BG = "#19191C"
-SIDEBAR = "#131315"
-SURFACE = "#202024"
-FIELD = "#29292E"
-BORDER = "#3B3B42"
-LINE = "#2C2C31"
-TEXT = "#F1EEEA"
-MUTED = "#B3AFB3"
-ACCENT = "#B62D38"
-ACCENT_HOVER = "#A12832"
-ACCENT_DOWN = "#791B24"
-FOCUS = "#DB9B91"
-SELECTION = "#523138"
+BG = "#101114"
+SIDEBAR = "#16171B"
+SURFACE = "#16171B"
+FIELD = "#1D1F25"
+HOVER = "#292C34"
+BORDER = "#343740"
+LINE = "#292C34"
+TEXT = "#EDEEF2"
+MUTED = "#9CA3AF"
+ACCENT = "#9B87F5"
+ACCENT_HOVER = "#B4A3FF"
+ACCENT_DOWN = "#8873DE"
+ACCENT_TEXT = "#101114"
+FOCUS = ACCENT
+SELECTION = "#37314F"
+NAV_ACTIVE = "#302843"
 MISSING_BG = "#401D24"
-MISSING_TEXT = "#FFB5B8"
-MISSING_BORDER = "#F1747E"
+MISSING_TEXT = "#F87171"
+MISSING_BORDER = "#F87171"
 UNCERTAIN_BG = "#3B301D"
-UNCERTAIN_TEXT = "#F9D592"
-UNCERTAIN_BORDER = "#D9A34B"
-OK = "#9CD5B4"
-KILLER = "#EA969B"
-SURVIVOR = "#C5D0D8"
+UNCERTAIN_TEXT = "#FBBF24"
+UNCERTAIN_BORDER = "#FBBF24"
+OK = "#4ADE80"
+KILLER = "#F87171"
+SURVIVOR = "#CBD5E1"
+INFO = "#60A5FA"
+SPACING = (4, 8, 12, 16, 24, 32, 48)
+FONT = "Segoe UI"
 
 WARNING = {
     "missing": (MISSING_BG, MISSING_BORDER, MISSING_TEXT),
@@ -170,12 +176,12 @@ def apply_theme(root):
     style.configure("TSeparator",background=LINE)
     style.configure("TButton",background=FIELD,foreground=TEXT,bordercolor=FIELD,borderwidth=1,
                     lightcolor=FIELD,darkcolor=FIELD,padding=(12,7),relief="flat",font=("Segoe UI",10))
-    style.map("TButton",background=[("disabled",SURFACE),("pressed",BG),("active","#373A40")],
-              foreground=[("disabled","#888B90")],bordercolor=[("focus",FOCUS),("active",MUTED)])
-    style.configure("Accent.TButton",background=ACCENT,foreground="#FFFFFF",bordercolor=ACCENT,
+    style.map("TButton",background=[("disabled",SURFACE),("pressed",BG),("active",HOVER)],
+              foreground=[("disabled",MUTED)],bordercolor=[("focus",FOCUS),("active",MUTED)])
+    style.configure("Accent.TButton",background=ACCENT,foreground=ACCENT_TEXT,bordercolor=ACCENT,
                     lightcolor=ACCENT,darkcolor=ACCENT,padding=(12,7),font=("Segoe UI",10))
     style.map("Accent.TButton",background=[("disabled",SURFACE),("pressed",ACCENT_DOWN),("active",ACCENT_HOVER)],
-              foreground=[("disabled","#888B90")],bordercolor=[("focus",FOCUS),("active",FOCUS)],
+              foreground=[("disabled",MUTED)],bordercolor=[("focus",FOCUS),("active",FOCUS)],
               lightcolor=[("active",ACCENT_HOVER)],darkcolor=[("active",ACCENT_HOVER)])
     style.configure("Picker.TButton",padding=(7,5),font=("Segoe UI",10))
     style.configure("Toolbar.TButton",padding=(12,7),font=("Segoe UI",10))
@@ -184,10 +190,10 @@ def apply_theme(root):
     style.map("Nav.TButton",background=[("active",FIELD),("pressed",SURFACE)],
               foreground=[("active",TEXT)],bordercolor=[("focus",FOCUS),("active",FIELD)],
               lightcolor=[("active",FIELD)],darkcolor=[("active",FIELD)])
-    style.configure("NavActive.TButton",background="#36252B",foreground="#F1B6BB",bordercolor="#36252B",borderwidth=1,
-                    lightcolor="#36252B",darkcolor="#36252B",padding=(12,8),anchor="w",font=("Segoe UI Semibold",10))
-    style.map("NavActive.TButton",background=[("active","#432B32")],bordercolor=[("focus",FOCUS)],
-              lightcolor=[("active","#432B32")],darkcolor=[("active","#432B32")])
+    style.configure("NavActive.TButton",background=NAV_ACTIVE,foreground=TEXT,bordercolor=NAV_ACTIVE,borderwidth=1,
+                    lightcolor=NAV_ACTIVE,darkcolor=NAV_ACTIVE,padding=(12,8),anchor="w",font=("Segoe UI Semibold",10))
+    style.map("NavActive.TButton",background=[("active",SELECTION)],bordercolor=[("focus",FOCUS)],
+              lightcolor=[("active",SELECTION)],darkcolor=[("active",SELECTION)])
     style.configure("Tab.TButton",background=BG,foreground=MUTED,bordercolor=BG,lightcolor=BG,darkcolor=BG,padding=(12,7))
     style.map("Tab.TButton",background=[("active",FIELD)],foreground=[("active",TEXT)],bordercolor=[("focus",FOCUS)])
     style.configure("TabActive.TButton",background=FIELD,foreground=TEXT,bordercolor=FIELD,lightcolor=FIELD,darkcolor=FIELD,padding=(12,7),font=("Segoe UI Semibold",10))
@@ -213,17 +219,27 @@ def apply_theme(root):
                   selectbackground=[("disabled",SURFACE),("!disabled",SELECTION)],
                   selectforeground=[("disabled",MUTED),("!disabled",TEXT)],
                   bordercolor=[("focus",FOCUS),("!focus",BORDER)],
-                  background=[("disabled",SURFACE),("active","#373A40"),("!disabled",FIELD)],
+                  background=[("disabled",SURFACE),("active",HOVER),("!disabled",FIELD)],
                   arrowcolor=[("disabled",MUTED),("!disabled",TEXT)],
                   lightcolor=[("disabled",SURFACE),("!disabled",FIELD)],
                   darkcolor=[("disabled",SURFACE),("!disabled",FIELD)])
+    style.configure("TLabelframe",background=BG,bordercolor=BORDER,lightcolor=BORDER,darkcolor=BORDER)
+    style.configure("TLabelframe.Label",background=BG,foreground=TEXT)
+    style.configure("TNotebook",background=BG,bordercolor=BORDER)
+    style.configure("TNotebook.Tab",background=BG,foreground=MUTED,padding=(12,7))
+    style.map("TNotebook.Tab",background=[("selected",FIELD),("active",HOVER)],foreground=[("selected",TEXT),("active",TEXT)])
+    style.configure("TRadiobutton",background=BG,foreground=TEXT,indicatorbackground=FIELD,indicatorforeground=TEXT)
+    style.map("TRadiobutton",indicatorbackground=[("selected",ACCENT)],foreground=[("disabled",MUTED)])
+    style.configure("TProgressbar",background=ACCENT,troughcolor=FIELD,bordercolor=BORDER,lightcolor=ACCENT,darkcolor=ACCENT)
+    style.configure("Danger.TButton",background=MISSING_BG,foreground=MISSING_TEXT,bordercolor=MISSING_BORDER)
+    style.map("Danger.TButton",background=[("disabled",SURFACE),("active","#52252C")],foreground=[("disabled",MUTED)])
     style.configure("TCheckbutton",background=BG,indicatorbackground=FIELD,
                     indicatorforeground=TEXT,indicatormargin=(0,0,6,0),padding=(0,4))
     style.map("TCheckbutton",background=[("active",BG)],indicatorbackground=[("selected",ACCENT)])
     style.configure("Filter.TCheckbutton",background=BG,indicatorbackground=FIELD,
                     indicatorforeground=TEXT,indicatormargin=(0,0,8,0),padding=(7,6),anchor="w")
     style.map("Filter.TCheckbutton",background=[("active",FIELD),("focus",FIELD)],
-              indicatorbackground=[("selected",ACCENT)],indicatorforeground=[("selected","#FFFFFF")])
+              indicatorbackground=[("selected",ACCENT)],indicatorforeground=[("selected",ACCENT_TEXT)])
     for name in ("Vertical.TScrollbar","Horizontal.TScrollbar"):
         style.configure(name,background="#54575F",troughcolor=BG,bordercolor=BG,
                         lightcolor="#54575F",darkcolor="#54575F",arrowcolor=MUTED)

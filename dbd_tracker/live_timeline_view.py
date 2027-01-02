@@ -6,19 +6,20 @@ from tkinter import ttk
 from dbd_tracker import desktop_theme as theme
 from dbd_tracker.timeline_view import LABELS,COLORS,clock,multiselect,visible_event,display_label,player_label,merge_chases,marked_label
 from dbd_tracker.timeline_catalog import GROUPS,event_group,event_label
+from dbd_tracker.timeline_icons import EventIcons
 
 def update_event_rows(tree,previous,rows):
     """Keep existing native rows; fast HUD updates must not rebuild 500 widgets."""
-    wanted={iid:(values,tags) for iid,values,tags in rows}
+    wanted={iid:(values,tags,image) for iid,values,tags,image in rows}
     obsolete=set(previous)-wanted.keys()
     if obsolete:tree.delete(*obsolete)
     current=[iid for iid in tree.get_children() if iid in wanted]
-    for index,(iid,values,tags) in enumerate(rows):
+    for index,(iid,values,tags,image) in enumerate(rows):
         if iid not in previous:
-            tree.insert("",index,iid=iid,values=values,tags=tags)
+            tree.insert("",index,iid=iid,values=values,tags=tags,image=image)
             current.insert(index,iid)
         else:
-            if previous[iid]!=(values,tags):tree.item(iid,values=values,tags=tags)
+            if previous[iid]!=(values,tags,image):tree.item(iid,values=values,tags=tags,image=image)
             if current[index]!=iid:
                 tree.move(iid,"",index)
                 current.remove(iid);current.insert(index,iid)
@@ -36,10 +37,11 @@ def live_event_visible(event):
     return visible_event(event) and not event["type"].endswith("_interval") and not event["payload"].get("initial") and event["type"] not in {"gap","resume","hook_stage","interrupted"}
 
 
-def open_live_timeline(parent,controller,language,embedded=False,set_enabled=None,portraits=None,character_for_name=None,chase_gap=lambda:5):
+def open_live_timeline(parent,controller,language,embedded=False,set_enabled=None,portraits=None,character_for_name=None,chase_gap=lambda:5,icon_directory=None):
     ru=language=="ru"
     L=lambda a,b:a if ru else b
     win=theme.page_window(parent,L("Журнал матча","Live match log"),(1040,620),(640,440),embedded)
+    icons=EventIcons(win,icon_directory)
     body=ttk.Frame(win,padding=16);body.pack(fill="both",expand=True)
     header=ttk.Frame(body);header.pack(fill="x")
     ttk.Label(header,text=L("Журнал матча","Live match log"),style="Heading.TLabel").pack(side="left")
@@ -70,7 +72,9 @@ def open_live_timeline(parent,controller,language,embedded=False,set_enabled=Non
     ttk.Button(filter_row,text=L("Сбросить фильтры","Reset filters"),style="Toolbar.TButton",command=lambda:group_combo.set_selection(set(groups)-{"technical","unknown"})).pack(side="left",padx=8)
     count=tk.StringVar(master=win);ttk.Label(filter_row,textvariable=count,style="Muted.TLabel").pack(side="right")
     table=ttk.Frame(body);table.pack(fill="both",expand=True)
-    tree=ttk.Treeview(table,columns=("time","player","event"),show="headings",selectmode="browse")
+    tree=ttk.Treeview(table,columns=("time","player","event"),show=("tree","headings"),selectmode="browse")
+    tree.column("#0",width=38,minwidth=38,stretch=False)
+    tree.heading("#0",text="")
     for key,title,width in (("time",L("Время","Time"),85),("player",L("Игрок","Player"),170),("event",L("Событие","Event"),320)):
         tree.heading(key,text=title);tree.column(key,width=width,stretch=key=="event")
     for name,color in COLORS.items():tree.tag_configure(name,foreground=color)
@@ -169,7 +173,7 @@ def open_live_timeline(parent,controller,language,embedded=False,set_enabled=Non
                         kind=event_group(e)
                         if not live_event_visible(e) or kind not in group_filter:continue
                         slot=e["participant_id"];player=player_label(data,slot,ru) if slot is not None else L("Мои действия","My actions") if e["type"]=="score" else L("Матч","Match")
-                        rows.append((str(e["id"]),(clock(e["timestamp_ms"]),player,label_event(e)),(e["type"],)))
+                        rows.append((str(e["id"]),(clock(e["timestamp_ms"]),player,label_event(e)),(e["type"],),icons.photo(e)))
                 state["rows"]=update_event_rows(tree,state["rows"],rows)
                 if sel and tree.exists(sel[0]) and tree.selection()!=sel:tree.selection_set(sel[0])
                 tree.yview_moveto(y)

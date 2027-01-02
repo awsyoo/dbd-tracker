@@ -2,6 +2,14 @@
 
 Recent releases and future changes. The complete historical record is available in the [Russian changelog](CHANGELOG.md). New releases require matching version sections in both files.
 
+## 0.20.0
+
+- Unified graphite palette with a violet accent, semantic status colors, readable text and focus states.
+- Saved and live timelines share pictograms, text labels and optional local PNGs. Settings → Appearance opens the PNG folder. No game artwork is bundled.
+- Health improvement is shown as Healed, unhook and death have dedicated icons; duplicate generator completion and separate mending are hidden from the presentation. Original records are preserved.
+- Nearby timeline events are clustered, selection is synchronized with the table, and filtering retains the scroll position.
+- Updated website styling, documentation and regression tests.
+
 ## 0.19.0
 
 - Retires the separate Qt interface, dependencies, tests and installer shortcut. Tkinter is the supported desktop interface; old launch options open it for compatibility. Match history and saved calibrations are preserved.

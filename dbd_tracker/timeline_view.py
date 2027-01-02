@@ -4,13 +4,14 @@ from tkinter import ttk
 from dbd_tracker import desktop_theme as theme
 from dbd_tracker.ui_controls import CheckboxDropdown,search_field
 from dbd_tracker.timeline_catalog import GROUPS,event_group,event_label,notification_details
+from dbd_tracker.timeline_icons import EventIcons, icon_spec
 
 LABELS={
  "repair_interval":("Ремонт генератора","Repairing generator"),"self_heal_interval":("Самолечение","Self-healing"),"heal_other_interval":("Лечение другого","Healing teammate"),
  "hook_stage":("Стадия крюка","Hook stage"),"hatch_open":("Люк открыт","Hatch open"),"hatch_closed":("Люк закрыт","Hatch closed"),
  "repair_start":("Начал ремонт","Repair started"),"repair_end":("Закончил ремонт","Repair ended"),
- "self_heal_start":("Начал самолечение / подлатывание","Self-healing / mending started"),"self_heal_end":("Закончил самолечение / подлатывание","Self-healing / mending ended"),
- "heal_other_start":("Начал лечить / подлатывать другого","Healing / mending teammate started"),"heal_other_end":("Закончил лечить / подлатывать другого","Healing / mending teammate ended"),
+ "self_heal_start":("Начал самолечение","Self-healing started"),"self_heal_end":("Закончил самолечение","Self-healing ended"),
+ "heal_other_start":("Начал лечить другого","Healing teammate started"),"heal_other_end":("Закончил лечить другого","Healing teammate ended"),
  "deep_wound":("Глубокая рана","Deep wound"),"deep_wound_end":("Подлатался","Mended"),
  "chase_start":("Начало погони","Chase started"),"chase_end":("Конец погони","Chase ended"),"chase_interval":("Погоня","Chase"),
  "exit_ready":("Выходы доступны","Exit gates powered"),"gate_open":("Начало коллапса","Endgame collapse started"),
@@ -21,7 +22,7 @@ LABELS={
  "interrupted":("Конец наблюдения","Observation ended"),"gap":("Потеря HUD","HUD unavailable"),
  "resume":("Возобновление","Resumed"),"hooked":("Повешение выжившего","Survivor hooked"),"unhook":("Снятие с крюка","Unhooked"),
  "downed":("Падение","Downed"),"carried":("Переноска","Carried"),"dead":("Смерть","Death"),
- "free":("Обычный портрет","Portrait visible"),"recovered":("Поднятие с земли","Recovered"),
+ "free":("Обычный портрет","Portrait visible"),"recovered":("Излечился","Healed"),
  "released":("Освобождение","Released"),"dropped":("Опущен на землю","Dropped"),"generator":("Генератор","Generator"),"score":("Очки","Score"),
  "hooked_interval":("На крюке","On hook"),"downed_interval":("На земле","Dying"),
  "carried_interval":("Переноска","Carried"),
@@ -39,19 +40,11 @@ for key,ru,eng in [
     LABELS[key+"_end"]=(ru+" · окончание",eng+" ended")
     LABELS[key+"_interval"]=(ru,eng)
 
-COLORS={"repair_interval":theme.OK,"self_heal_interval":theme.OK,"heal_other_interval":theme.OK,"hook_stage":"#A886DB","hatch_open":theme.OK,"hatch_closed":theme.KILLER,"repair_start":theme.OK,"self_heal_start":theme.OK,"heal_other_start":theme.OK,"deep_wound":"#D9A34B","deep_wound_end":theme.OK,"chase_start":"#D9A34B","chase_end":theme.OK,"chase_interval":"#D9A34B","exit_ready":theme.OK,"gate_open":theme.KILLER,"injured":theme.UNCERTAIN_TEXT,"injured_interval":theme.UNCERTAIN_TEXT,"healed":theme.OK,"escaped":theme.OK,"sacrificed":theme.KILLER,"generators_complete":theme.OK,"hooked":"#A886DB","hooked_interval":"#A886DB","unhook":theme.OK,
-        "generator":theme.OK,"downed":theme.KILLER,"downed_interval":theme.KILLER,
-        "dead":"#E16A70","carried":"#D9A34B","carried_interval":"#D9A34B","score":"#E3BC78",
-        "gap":"#E3BC78","recovered":theme.OK,"released":theme.OK,"dropped":theme.KILLER}
+COLORS={kind:icon_spec({"type":kind}).color for kind in LABELS}
 
-KEY_MARKERS={"injured":("✦","#F4B15D"),"hooked":("↪","#C9A4FF"),
-             "generator":("⚙","#76D9BD"),"generators_complete":("⚙","#76D9BD"),
-             "sacrificed":("×","#FF8994")}
-COLORS.update({k:v[1] for k,v in KEY_MARKERS.items()})
-
+# Images and literal labels are shared by both timeline views.
 def marked_label(event,label):
-    marker=KEY_MARKERS.get(event["type"])
-    return f"{marker[0]}  {label}" if marker else label
+    return label
 
 def clock(ms):
     seconds=max(0,int(ms))//1000
@@ -60,7 +53,7 @@ def clock(ms):
 # Internal diagnostics are retained, but the visual timeline contains actions.
 def visible_event(event):
     from dbd_tracker.timeline_catalog import ignored_event
-    return event["type"] not in {"injured_interval","bot_present"} and not ignored_event(event)
+    return event["type"] not in {"injured_interval","bot_present","generators_complete","deep_wound_end"} and not event["type"].startswith("mend_self") and not ignored_event(event)
 
 def player_label(data,slot,ru):
     if slot is None:return ""
@@ -121,10 +114,11 @@ def multiselect(parent,items,caption,on_change,initial=None,ru=True):
     button=CheckboxDropdown(parent,items,caption,on_change,initial,ru)
     return button,button.selected
 
-def open_timeline(parent,match_id,data,language,embedded=False,on_back=None,back_label=None,chase_gap=5):
+def open_timeline(parent,match_id,data,language,embedded=False,on_back=None,back_label=None,chase_gap=5,icon_directory=None):
     ru=language=="ru";L=lambda a,b:a if ru else b
     win=theme.page_window(parent,L("Хронология матча","Match timeline")+f" #{match_id}",(1160,760),(730,480),embedded)
-    panel=ttk.Frame(win,padding=18);panel.pack(fill="both",expand=True)
+    icons=EventIcons(win,icon_directory)
+    panel=ttk.Frame(win,padding=16);panel.pack(fill="both",expand=True)
     header=ttk.Frame(panel);header.pack(fill="x")
     if on_back:ttk.Button(header,text=back_label or L("← История","← History"),command=on_back).pack(side="left",padx=(0,12))
     ttk.Label(header,text=L("Хронология","Timeline")+f" · #{match_id}",style="Heading.TLabel").pack(side="left")
@@ -151,7 +145,7 @@ def open_timeline(parent,match_id,data,language,embedded=False,on_back=None,back
     lane_button,lane_filter=multiselect(controls,lanes,L("Дорожки","Lanes"),lambda:refresh(),ru=ru);lane_button.pack(side="left",padx=6)
     group_button,group_filter=multiselect(controls,groups,L("Группы","Groups"),lambda:refresh(),set(groups)-{"technical","unknown"},ru=ru);group_button.pack(side="left")
     def event_key(e):
-        return "notification:"+str(notification_details(e["payload"].get("event","")).get("semantic") or e["payload"].get("event","")) if e["type"]=="score" else e["type"]
+        return "notification:"+str(notification_details(e["payload"].get("event","")).get("semantic") or e["payload"].get("event","")) if e["type"]=="score" else ("healed" if e["type"]=="recovered" else e["type"])
     types={event_key(e):event_label(e,ru) or LABELS.get(e["type"],(e["type"],e["type"]))[not ru] for e in events}
     types=dict(sorted(types.items(),key=lambda item:item[1].casefold()))
     event_button,event_filter=multiselect(controls,types,L("События","Events"),lambda:refresh(),ru=ru);event_button.pack(side="left",padx=6)
@@ -162,7 +156,9 @@ def open_timeline(parent,match_id,data,language,embedded=False,on_back=None,back
     info=tk.StringVar(master=win,value=L("Выбери событие · колесо: масштаб · перетаскивание: перемещение","Select an event · wheel: zoom · drag: pan"))
     ttk.Label(panel,textvariable=info,style="Muted.TLabel",wraplength=920).pack(anchor="w",pady=(4,8))
     table=ttk.Frame(panel);table.pack(fill="both",expand=True)
-    tree=ttk.Treeview(table,columns=("time","lane","group","event","duration"),show="headings",selectmode="browse")
+    tree=ttk.Treeview(table,columns=("time","lane","group","event","duration"),show=("tree","headings"),selectmode="browse")
+    tree.column("#0",width=38,minwidth=38,stretch=False)
+    tree.heading("#0",text="")
     for key,label,width in [("time",L("Время","Time"),80),("lane",L("Игрок","Player"),130),("group",L("Группа","Group"),145),("event",L("Событие","Event"),260),("duration",L("Длительность","Duration"),95)]:
         tree.heading(key,text=label);tree.column(key,width=width,minwidth=55,stretch=key=="event")
     for name,color in COLORS.items():tree.tag_configure(name,foreground=color)
@@ -200,55 +196,55 @@ def open_timeline(parent,match_id,data,language,embedded=False,on_back=None,back
             x=left+i*w/6;canvas.create_text(x,14,text=clock(offset+span*i/6),fill=theme.MUTED,font=("Segoe UI",9))
             canvas.create_line(x,29,x,plot_bottom,fill=theme.BORDER,dash=(2,4))
         buckets={}
-        for e in state["visible"]:
+        last_point={}
+        for e in sorted(state["visible"],key=lambda x:(x["timestamp_ms"],x["id"])):
             t=e["timestamp_ms"];end=t+(e["duration_ms"] or 0)
             if t>offset+span or end<offset:continue
-            x=max(left,pos(t));y=ys[lane_index(e)];color=COLORS.get(e["type"],"#9AA8BD")
+            x=max(left,pos(t));y=ys[lane_index(e)];color=icon_spec(e).color
             if e["duration_ms"] is not None:
                 x2=min(left+w,pos(end))
                 if x2<x:continue
                 canvas.create_rectangle(x,y-8,max(x+3,x2),y+8,fill=color,outline="",stipple="gray50" if e["payload"].get("complete") is False else "")
                 if x2-x>88:canvas.create_text((x+x2)/2,y,text=LABELS.get(e["type"],(e["type"],e["type"]))[not ru],fill=theme.BG,font=("Segoe UI",8,"bold"))
                 state["marks"].append((x,max(x+3,x2),y,[e]))
-            else:buckets.setdefault((lane_index(e),round(x/15)),[]).append(e)
+            else:
+                lane=lane_index(e)
+                previous=last_point.get(lane)
+                if previous is None or x-previous[0]>=28:
+                    previous=(x,len(buckets));last_point[lane]=previous
+                buckets.setdefault((lane,previous[1]),[]).append(e)
         for (i,_),bucket in buckets.items():
-            x=max(left,pos(bucket[0]["timestamp_ms"]));y=ys[i];color=COLORS.get(bucket[0]["type"],"#9AA8BD")
-            important=next((e for e in bucket if e["type"] in KEY_MARKERS),None)
-            if important:
-                glyph,color=KEY_MARKERS[important["type"]]
-                canvas.create_oval(x-11,y-11,x+11,y+11,fill=color,outline=theme.SURFACE,width=2)
-                canvas.create_text(x,y,text=glyph,fill="#151519",font=("Segoe UI Symbol",13,"bold"))
-            else:canvas.create_polygon(x,y-7,x+7,y,x,y+7,x-7,y,fill=color,outline=theme.SURFACE,width=1)
+            x=min(left+w-12,max(left+12,pos(bucket[0]["timestamp_ms"])));y=ys[i];color=COLORS.get(bucket[0]["type"],"#9AA8BD")
+            canvas.create_image(x,y,image=icons.photo(bucket[0]))
             if len(bucket)>1:canvas.create_text(x,y-13,text=str(len(bucket)),fill=theme.TEXT,font=("Segoe UI",8))
-            state["marks"].append((x-10,x+10,y,bucket))
+            state["marks"].append((x-14,x+14,y,bucket))
         # Draw selection last, at its exact timestamp even inside a cluster.
         e=selected()
         if e and e["timestamp_ms"]<=offset+span and e["timestamp_ms"]+(e["duration_ms"] or 0)>=offset:
             x=max(left,pos(e["timestamp_ms"]));y=ys[lane_index(e)]
-            canvas.create_line(x,28,x,plot_bottom,fill="#F5E3A5",width=2)
+            canvas.create_line(x,28,x,plot_bottom,fill=theme.FOCUS,width=2)
             if e["duration_ms"] is not None:
                 end=min(left+w,pos(e["timestamp_ms"]+e["duration_ms"]))
-                canvas.create_rectangle(x-2,y-12,max(x+6,end+2),y+12,outline="#FFF4CA",width=3)
+                canvas.create_rectangle(x-2,y-12,max(x+6,end+2),y+12,outline=theme.FOCUS,width=3)
             else:
-                canvas.create_oval(x-12,y-12,x+12,y+12,outline="#FFF4CA",width=3)
-                if e["type"] in KEY_MARKERS:
-                    glyph,color=KEY_MARKERS[e["type"]]
-                    canvas.create_oval(x-10,y-10,x+10,y+10,fill=color,outline=theme.BG,width=1)
-                    canvas.create_text(x,y,text=glyph,fill="#151519",font=("Segoe UI Symbol",13,"bold"))
-                else:canvas.create_polygon(x,y-7,x+7,y,x,y+7,x-7,y,fill="#FFF4CA",outline=theme.BG,width=1)
+                icon_x=min(left+w-12,max(left+12,x))
+                canvas.create_rectangle(icon_x-14,y-14,icon_x+14,y+14,outline=theme.FOCUS,width=1)
+                canvas.create_image(icon_x,y,image=icons.photo(e))
             tx=min(left+w-24,max(left+24,x))
-            canvas.create_rectangle(tx-31,22,tx+31,38,fill="#FFF4CA",outline="")
-            canvas.create_text(tx,30,text=clock(e["timestamp_ms"]),fill="#191919",font=("Segoe UI",8,"bold"))
+            canvas.create_rectangle(tx-31,22,tx+31,38,fill=theme.ACCENT,outline="")
+            canvas.create_text(tx,30,text=clock(e["timestamp_ms"]),fill=theme.ACCENT_TEXT,font=("Segoe UI",8,"bold"))
     def refresh(*_):
+        y=tree.yview()[0]
         state["visible"]=filtered();tree.delete(*tree.get_children())
         n=len(state["visible"])
         count.set(L(f"Событий: {n} из {len(events)}",f"Events: {n} of {len(events)}")+
                   (L(" · Нет событий по фильтрам"," · No matching events") if not n else ""))
         for e in state["visible"]:
-            tree.insert("","end",iid=str(e["id"]),values=(clock(e["timestamp_ms"]),lanes[lane_index(e)],groups[event_group(e)],marked_label(e,label(e)),clock(e["duration_ms"]) if e["duration_ms"] is not None else ""),tags=(e["type"],))
+            tree.insert("","end",iid=str(e["id"]),values=(clock(e["timestamp_ms"]),lanes[lane_index(e)],groups[event_group(e)],marked_label(e,label(e)),clock(e["duration_ms"]) if e["duration_ms"] is not None else ""),tags=(e["type"],),image=icons.photo(e))
         if selected():tree.selection_set(str(state["selected"]))
         else:state["selected"]=None;info.set(L("Выбери событие","Select an event"))
         fit_button.configure(state="normal" if selected() else "disabled")
+        tree.yview_moveto(y)
         draw()
     def reset_filters():
         lane_button.set_selection(lanes,notify=False)
@@ -270,6 +266,10 @@ def open_timeline(parent,match_id,data,language,embedded=False,on_back=None,back
     def motion(event):
         canvas.delete("cursor")
         if event.x>=left:canvas.create_line(event.x,39,event.x,canvas.winfo_height()-9,fill=theme.MUTED,dash=(2,4),tags="cursor")
+        group=hit(event)
+        if group:
+            info.set(detail(group[0])+(f" · +{len(group)-1}" if len(group)>1 else ""))
+        elif selected():info.set(detail(selected()))
     def press(event):state["drag"]=(event.x,state["left"])
     def drag(event):
         if state["drag"]:

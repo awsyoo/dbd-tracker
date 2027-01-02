@@ -360,8 +360,8 @@
     "Хронология матча"
   ],
   "timelinedesc": [
-    "Survivor states, visible events and objectives. The journal survives TAB and temporary HUD loss.",
-    "Состояния выживших, видимые события и цели. Журнал сохраняется при TAB и временной потере HUD."
+    "Survivor states, visible events and objectives with labeled icons. The journal survives TAB and temporary HUD loss.",
+    "Состояния выживших, видимые события и цели с подписанными пиктограммами. Журнал сохраняется при TAB и временной потере HUD."
   ],
   "startheading": [
     "Installation and setup",

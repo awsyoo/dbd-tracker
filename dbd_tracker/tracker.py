@@ -33,7 +33,7 @@ from dbd_tracker.capture.window_manager import GameWindow, select_game_window, f
 from dbd_tracker.map_stats import canonical_map_id,map_label,map_choices
 from scripts.update_app import latest_release, validate_checkout, UpdateRateLimited
 
-VERSION = "0.19.0"
+VERSION = "0.20.0"
 FROZEN = bool(getattr(sys, "frozen", False))
 # Bundled assets are in PyInstaller's _internal directory, not beside the exe.
 ROOT = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parents[1]
@@ -622,6 +622,20 @@ def settings_dialog(parent,cfg,transfer=None,catalog_check=None,catalog_status=N
     ttk.Checkbutton(frame,text="Автоматически записывать матчи" if language_of(cfg)=="ru" else "Automatically record matches",variable=auto_record).grid(row=17,column=0,columnspan=2,sticky="w",pady=3)
     auto_catalog=tk.BooleanVar(master=win,value=cfg.get("auto_check_catalog",True))
     ru=language_of(cfg)=="ru"
+    appearance=ttk.Frame(notebook,padding=18)
+    notebook.add(appearance,text="Интерфейс" if ru else "Appearance")
+    ttk.Label(appearance,text="Оформление хронологии" if ru else "Timeline appearance",style="Heading.TLabel").pack(anchor="w",pady=(0,8))
+    ttk.Label(appearance,text="По умолчанию используются встроенные пиктограммы. Если у вас есть разрешённые игровые PNG, поместите их в указанную папку. После перезапуска приложения они заменят соответствующие пиктограммы." if ru else "Built-in pictograms are used by default. Place authorized game PNG files in this folder to replace their corresponding pictograms after restarting the app.",wraplength=440,style="Muted.TLabel").pack(anchor="w",pady=(0,12))
+    ttk.Label(appearance,text="T_survivorActivity_iconHealing.png\nIconHelp_safeUnhook.png\nAtl_Hud_PB_Kill.png",justify="left").pack(anchor="w",pady=(0,12))
+    def open_icons_folder():
+        folder=DATA/"timeline-icons"
+        try:
+            folder.mkdir(parents=True,exist_ok=True)
+            if sys.platform=="win32":os.startfile(str(folder))
+            else:subprocess.Popen(["open" if sys.platform=="darwin" else "xdg-open",str(folder)])
+        except OSError as exc:messagebox.showerror("DBD Tracker",str(exc),parent=win)
+    ttk.Button(appearance,text="Открыть папку PNG" if ru else "Open PNG folder",command=open_icons_folder).pack(anchor="w")
+    ttk.Label(appearance,text=str(DATA/"timeline-icons"),wraplength=440,style="Muted.TLabel").pack(anchor="w",pady=(8,0))
     catalog_page=ttk.Frame(notebook,padding=18)
     notebook.add(catalog_page,text="Каталоги" if ru else "Catalogs")
     ttk.Label(catalog_page,text="Перки и персонажи" if ru else "Perks and characters",style="Heading.TLabel").pack(anchor="w",pady=(0,8))
@@ -3018,7 +3032,7 @@ def run_gui(cfg, store, *, preview_driver=None):
                 # guess a character from an arbitrary nickname.
                 candidate=canonical_character(re.sub(r"_\d{2}$","",name))
                 return candidate if CHARACTERS.get(candidate,{}).get("role")=="survivor" else None
-            live_timeline_window=open_live_timeline(workspace.content,timeline,language_of(cfg),embedded=True,set_enabled=toggle_timeline,portraits=portraits,character_for_name=known_character,chase_gap=lambda:cfg.get("chase_merge_gap",5))
+            live_timeline_window=open_live_timeline(workspace.content,timeline,language_of(cfg),embedded=True,set_enabled=toggle_timeline,portraits=portraits,character_for_name=known_character,chase_gap=lambda:cfg.get("chase_merge_gap",5),icon_directory=DATA/"timeline-icons")
         workspace.show("live_timeline",live_timeline_window)
     def show_history_timeline(mid,from_players=False):
         nonlocal timeline_page
@@ -3026,7 +3040,7 @@ def run_gui(cfg, store, *, preview_driver=None):
         from dbd_tracker.timeline_view import open_timeline
         timeline_page=open_timeline(workspace.content,mid,timeline.store.load(mid),language_of(cfg),embedded=True,
             on_back=open_players_window if from_players else open_history,
-            back_label=("← Игроки" if language_of(cfg)=="ru" else "← Players") if from_players else None,chase_gap=cfg.get("chase_merge_gap",5))
+            back_label=("← Игроки" if language_of(cfg)=="ru" else "← Players") if from_players else None,chase_gap=cfg.get("chase_merge_gap",5),icon_directory=DATA/"timeline-icons")
         workspace.show("timeline",timeline_page)
     root._timeline=timeline
     root._streamers=streamers

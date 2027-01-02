@@ -133,3 +133,7 @@ Open **Settings → Catalogs** to see the active game patch and catalog revision
 ## Release history
 
 Open the release-notes icon in the top bar to read and search bundled release history. A red dot indicates an unread installed version. Older notes without English translations are labeled as Russian originals.
+
+### Timeline appearance
+
+Settings → Appearance opens the optional local PNG folder. The timeline uses built-in pictograms by default and always shows descriptive labels. Both health improvements are shown as Healed; duplicate generator completion is hidden in favor of Exit gates powered. See [timeline](timeline.md) for supported filenames and limitations.

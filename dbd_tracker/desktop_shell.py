@@ -165,7 +165,7 @@ class Workspace:
         self.notification_icons=(navigation_icon("notifications",theme.MUTED,self.root),
                                  navigation_icon("notifications",theme.MISSING_TEXT,self.root))
         self.notice_frames=tuple(navigation_icon("notifications",color,self.root) for color in
-            ("#B3AFB3","#C7A6AB","#DBA1AA","#EEA9B0","#FFB5B8"))
+            ("#A9A2C1","#B6A8DC","#C0AFFF","#D8CCFF","#EDEEF2"))
         self.notification_button=ttk.Button(self.header,compound="left",style="Toolbar.TButton",
                                             command=lambda:self.run_shortcut(action))
         self.notification_button.pack(side="right",padx=(0,8))
@@ -206,7 +206,7 @@ class Workspace:
             self.changelog_tip.text=label + (" · "+self.L("Доступны новые изменения") if unread else "")
 
     def add_nav(self,key,title,action,aliases=(),shortcut=""):
-        self.icons[key]=(navigation_icon(key,theme.MUTED,self.root,marker=""),navigation_icon(key,"#F1B6BB",self.root,marker=theme.KILLER))
+        self.icons[key]=(navigation_icon(key,theme.MUTED,self.root,marker=""),navigation_icon(key,theme.TEXT,self.root,marker=theme.ACCENT))
         b=ttk.Button(self.navigation,text=self.L(title),image=self.icons[key][0],compound="left",command=action,style="Nav.TButton",takefocus=True)
         b.pack(fill="x",pady=2)
         self.nav[key]=(b,title)
@@ -217,7 +217,7 @@ class Workspace:
 
     def add_tool(self,key,title,action,aliases=(),visible=True):
         if visible:
-            self.icons[key]=(navigation_icon(key,theme.MUTED,self.root,marker=""),navigation_icon(key,"#F1B6BB",self.root,marker=theme.KILLER))
+            self.icons[key]=(navigation_icon(key,theme.MUTED,self.root,marker=""),navigation_icon(key,theme.TEXT,self.root,marker=theme.ACCENT))
             b=ttk.Button(self.tools,text=self.L(title),image=self.icons[key][0],compound="left",command=action,style="Nav.TButton",takefocus=True)
             b.pack(fill="x",pady=2)
             self.nav[key]=(b,title)
@@ -236,14 +236,14 @@ class Workspace:
         if not self.motion.allowed():return
         if key not in self.nav_frames:
             self.nav_frames[key]=(self.icons[key][0],
-                navigation_icon(key,"#C7A6AB",self.root,marker="#69434A"),
-                navigation_icon(key,"#DBA1AA",self.root,marker="#A46169"),
+                navigation_icon(key,"#B6A8DC",self.root,marker="#534779"),
+                navigation_icon(key,"#D8CCFF",self.root,marker="#8069CC"),
                 self.icons[key][1])
         frames=self.nav_frames[key]
         def draw(p):
             if button.winfo_exists():
                 button.configure(image=frames[min(len(frames)-1,round(p*(len(frames)-1)))])
-        self.motion.animate("navigation",draw,.14)
+        self.motion.animate("navigation",draw,.16)
 
     def show(self,key,page):
         if page is None or not page.winfo_exists():return

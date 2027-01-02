@@ -130,7 +130,7 @@ class ThemeTests(unittest.TestCase):
     def test_important_text_contrast(self):
         pairs=[(theme.TEXT,theme.BG),(theme.MUTED,theme.BG),
                (theme.TEXT,theme.FIELD),(theme.MUTED,theme.SURFACE),
-               ("#FFFFFF",theme.ACCENT),("#FFFFFF",theme.ACCENT_HOVER),
+               (theme.ACCENT_TEXT,theme.ACCENT),(theme.ACCENT_TEXT,theme.ACCENT_HOVER),
                (theme.OK,theme.BG),(theme.KILLER,theme.BG),
                (theme.TEXT,theme.SELECTION)]
         pairs.extend((fg,bg) for bg,_,fg in theme.WARNING.values())

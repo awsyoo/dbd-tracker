@@ -1,15 +1,16 @@
 :root {
   color-scheme:dark;
-  --bg:#121313;
-  --surface:#191b1b;
-  --panel:#202222;
-  --line:#353838;
-  --ink:#f0ede7;
-  --muted:#aeb2b0;
-  --red:#f04b4b;
-  --red-dark:#a9272d;
-  --cyan:#a1c9db;
-  --green:#a1cfad;
+  --bg:#101114;
+  --surface:#16171B;
+  --panel:#1D1F25;
+  --line:#343740;
+  --ink:#EDEEF2;
+  --muted:#9CA3AF;
+  --accent:#9B87F5;
+  --red:#F87171;
+  --red-dark:#B91C1C;
+  --cyan:#60A5FA;
+  --green:#4ADE80;
   --max:1200px;
   --gutter:clamp(20px,4vw,64px);
   --radius:10px;
@@ -48,7 +49,7 @@ a:focus-visible,button:focus-visible,summary:focus-visible,[tabindex]:focus-visi
   outline-offset:4px
 }
 a:hover {
-  color:var(--red)
+  color:var(--accent)
 }
 .wrap {
   max-width:calc(var(--max) + var(--gutter)*2);
@@ -89,7 +90,7 @@ a:hover {
   object-fit:contain
 }
 .brand-red {
-  color:var(--red)
+  color:var(--accent)
 }
 nav,.header-actions {
   display:flex;
@@ -137,7 +138,7 @@ nav a,.header-actions a {
   width:23px;
   height:2px;
   flex:none;
-  background:var(--red)
+  background:var(--accent)
 }
 h1,h2,h3,p {
   margin-top:0
@@ -151,7 +152,7 @@ h1 {
 }
 h1 span {
   display:block;
-  color:var(--red)
+  color:var(--accent)
 }
 .intro {
   font-size:clamp(16px,1.4vw,19px);
@@ -182,17 +183,17 @@ h1 span {
   transform:translateY(1px)
 }
 .button.primary {
-  background:#b52c33;
-  color:white;
-  border-color:#b52c33
+  background:var(--accent);
+  color:var(--bg);
+  border-color:var(--accent)
 }
 .button.primary:hover {
-  background:#98252b;
-  border-color:#e66d6d;
-  color:white
+  background:#B4A3FF;
+  border-color:#B4A3FF;
+  color:var(--bg)
 }
 .button.secondary {
-  border-color:#515555;
+  border-color:var(--line);
   color:var(--ink)
 }
 .button.secondary:hover {
@@ -308,7 +309,7 @@ h1 span {
   font-weight:650
 }
 .app-nav button.selected span {
-  color:var(--red)
+  color:var(--accent)
 }
 .app-nav button:hover {
   background:#2c3030
@@ -597,7 +598,7 @@ h2 {
 }
 .feature-number {
   font:500 25px/1 ui-monospace,Consolas,monospace;
-  color:var(--red)
+  color:var(--accent)
 }
 h3 {
   font-size:20px;
@@ -624,11 +625,11 @@ h3 {
   text-align:right
 }
 .feature-list article>a:hover,.text-link:hover {
-  color:var(--red);
-  text-decoration-color:var(--red)
+  color:var(--accent);
+  text-decoration-color:var(--accent)
 }
 .tools-section {
-  background:#191b1b;
+  background:#16171B;
   border-block:1px solid var(--line)
 }
 .tools-layout {
@@ -648,7 +649,7 @@ h3 {
   align-items:flex-start
 }
 .tool-icon {
-  color:var(--red);
+  color:var(--accent);
   font-size:27px;
   line-height:1;
   width:27px;
@@ -677,7 +678,7 @@ h3 {
 }
 .steps li>span {
   font:500 20px/1 ui-monospace,Consolas,monospace;
-  color:var(--red);
+  color:var(--accent);
   display:block;
   margin-bottom:17px
 }
@@ -723,14 +724,14 @@ summary::-webkit-details-marker {
 summary::after {
   content:"+";
   font-size:23px;
-  color:var(--red);
+  color:var(--accent);
   font-weight:400
 }
 details[open] summary::after {
   content:"−"
 }
 summary:hover {
-  color:var(--red)
+  color:var(--accent)
 }
 details p {
   color:var(--muted);

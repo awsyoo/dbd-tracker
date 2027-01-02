@@ -1,6 +1,6 @@
 # Desktop interface design
 
-The desktop UI uses the existing project banner, graphite surfaces, warm off-white text and a restrained red accent. It is organized around the real task: press F9, review the five players and save. The six core sections stay in a single workspace with persistent filters; settings and match review use separate dialogs. Secondary actions are available through a searchable command menu (Ctrl+K). The sidebar carries the project’s own logo and original line icons. A graphite palette and reserved red selection distinguish the app from its references.
+The desktop UI uses the existing project banner, graphite surfaces, high-contrast light text and a restrained violet accent. It is organized around the real task: press F9, review the five players and save. The six core sections stay in a single workspace with persistent filters; settings and match review use separate dialogs. Secondary actions are available through a searchable command menu (Ctrl+K). The sidebar carries the project’s own logo and original line icons. A graphite palette and violet selection distinguish the app from its references.
 
 The 0.5.0 update takes navigation hierarchy and visual restraint from [Linear](https://linear.app/), and keyboard-first action discovery from [Raycast](https://www.raycast.com/). It does not replicate either interface. See [competitor analysis and priorities](design-and-roadmap.md).
 
@@ -18,3 +18,7 @@ References:
 - [Microsoft: Color in Windows](https://learn.microsoft.com/en-us/windows/apps/design/style/color)
 - [Microsoft: Accessible text requirements](https://learn.microsoft.com/en-us/windows/uwp/design/accessibility/accessible-text-requirements)
 - [Microsoft: Support Dark and Light themes in Win32 apps](https://learn.microsoft.com/windows/apps/desktop/modernize/apply-windows-themes)
+
+## 0.20: shared presentation tokens
+
+Graphite background `#101114`, surface `#16171B`, field `#1D1F25`, hover `#292C34`, border `#343740`, text `#EDEEF2`, muted `#9CA3AF`, accent `#9B87F5`. Red indicates danger, green success, amber uncertainty and blue information. Navigation motion is short and non-blocking; the app respects the Windows motion preference and the interface animation setting.

@@ -207,9 +207,9 @@ class ChasePresentationTests(unittest.TestCase):
         self.assertEqual(result[0]["duration_ms"],8000)
         self.assertFalse(result[0]["payload"]["complete"])
 
-    def test_recovery_hidden_and_markers_distinct(self):
-        from dbd_tracker.timeline_view import visible_event,KEY_MARKERS,marked_label
-        for name in ("recovered","recover_dying_start","recover_dying_end","recover_dying_interval"):
+    def test_recovery_visible_and_activity_hidden(self):
+        from dbd_tracker.timeline_view import visible_event,marked_label
+        self.assertTrue(visible_event({"type":"recovered","payload":{}}))
+        for name in ("recover_dying_start","recover_dying_end","recover_dying_interval"):
             self.assertFalse(visible_event({"type":name,"payload":{}}))
-        self.assertEqual(len({v[1] for k,v in KEY_MARKERS.items() if k!="generators_complete"}),4)
-        self.assertIn("⚙",marked_label({"type":"generator"},"Generator"))
+        self.assertEqual(marked_label({"type":"generator"},"Generator"),"Generator")

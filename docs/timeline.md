@@ -17,6 +17,12 @@ selected event. Injury is displayed as points, not a duration band. Hook and car
 Score notices supply action labels, not bloodpoint amounts; redundant chase and
 hook notifications are suppressed.
 
+### Event pictograms
+
+The live and saved logs share a pictogram catalog and always keep a descriptive text label. Both health improvements (downed to injured and injured to healthy) appear as Healed. Separate mending and duplicate all-generators-completed records are omitted from presentation, not deleted from storage. Exit gates powered remains visible. Nearby markers are clustered; clicking cycles through the cluster and selects the table row.
+
+Built-in images are original generic pictograms. Settings → Appearance opens the local `data/timeline-icons` folder. If you have authorization to use game PNGs, copy them there using their original filenames; restart the app. The exact filename mapping is in `dbd_tracker/timeline_icons.py`. For the agreed mappings use `T_survivorActivity_iconHealing.png`, `IconHelp_safeUnhook.png`, and `Atl_Hud_PB_Kill.png`. Missing or invalid files use built-in pictograms. No game PNGs are downloaded or shipped.
+
 ## Visibility and uncertainty
 
 - Survivor portraits and health states are visible to both roles. The central
